@@ -59,7 +59,7 @@ const logout = async () => {
                   {{ user.full_name }}
                 </div>
                 <div class="text-capitalize text-caption text-disabled">
-                  {{ user.role.name }}
+                  {{ user.role?.name || 'Sin rol' }}
                 </div>
               </div>
             </div>

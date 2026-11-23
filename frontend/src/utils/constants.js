@@ -71,50 +71,6 @@ export const PERMISOS = [
         ]
     },
     {
-        'name': 'Categorias',
-        'permisos': [
-            {
-                name: 'Listado',
-                permiso: 'listar_categoria',
-            },
-            {
-                name: 'Registrar',
-                permiso: 'registrar_categoria',
-            },
-
-            {
-                name: 'Editar',
-                permiso: 'editar_categoria',
-            },
-            {
-                name: 'Eliminar',
-                permiso: 'eliminar_categoria',
-            },
-        ]
-    },
-    {
-        'name': 'Tipos de Documentos',
-        'permisos': [
-            {
-                name: 'Listado',
-                permiso: 'listar_tipo_documento',
-            },
-            {
-                name: 'Registrar',
-                permiso: 'registrar_tipo_documento',
-            },
-
-            {
-                name: 'Editar',
-                permiso: 'editar_tipo_documento',
-            },
-            {
-                name: 'Eliminar',
-                permiso: 'eliminar_tipo_documento',
-            },
-        ]
-    },
-    {
         'name': 'Documentos',
         'permisos': [
             {

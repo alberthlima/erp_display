@@ -145,15 +145,6 @@ const authV2LoginIllustration = useGenerateImageVariant(authV2LoginIllustrationL
 </script>
 
 <template>
-  <RouterLink to="/">
-    <div class="app-logo auth-logo">
-      <VNodeRenderer :nodes="themeConfig.app.logo" />
-      <h1 class="app-logo-title">
-        {{ themeConfig.app.title }}
-      </h1>
-    </div>
-  </RouterLink>
-
   <VRow
     no-gutters
     class="auth-wrapper"
@@ -186,9 +177,18 @@ const authV2LoginIllustration = useGenerateImageVariant(authV2LoginIllustrationL
         :max-width="500"
         class="mt-12 mt-sm-0 pa-5 pa-lg-7"
       >
+
+      <RouterLink to="/" class="auth-brand-link">
+        <div class="app-logo auth-brand">
+          <VNodeRenderer
+            :nodes="themeConfig.app.logo"
+            class="auth-brand-icon"
+          />
+        </div>
+      </RouterLink>
         <VCardText>
           <h4 class="text-h4 mb-1">
-            Bienvenido a <span class="text-capitalize">{{ themeConfig.app.title }}! 👋🏻</span>
+            Bienvenido a <span class="text-capitalize">{{ themeConfig.app.title }}!</span>
           </h4>
 
           <p class="mb-0">
@@ -240,4 +240,47 @@ const authV2LoginIllustration = useGenerateImageVariant(authV2LoginIllustrationL
 
 <style lang="scss">
 @use "@core/scss/template/pages/page-auth.scss";
+
+.auth-brand-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-block-end: 1.5rem;
+  text-decoration: none;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.95;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+
+  &:hover {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+.auth-brand-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 4.5rem;
+  line-height: 1;
+  color: #00a0f0 !important;
+  filter: drop-shadow(0 0 12px rgba(0, 160, 240, 0.35));
+  transition: filter 0.2s ease;
+}
+
+.auth-brand-name {
+  color: #00a0f0;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  text-transform: uppercase;
+  text-shadow: 0 0 10px rgba(0, 160, 240, 0.35);
+}
 </style>

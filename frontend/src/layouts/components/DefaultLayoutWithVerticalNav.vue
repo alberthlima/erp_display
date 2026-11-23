@@ -48,9 +48,9 @@ onMounted(() => {
   let user = localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')) : null;
   if(user){
     //traer la lista de permisos del usuario autenticado
-    let permissions = user.permissions;
+    let permissions = Array.isArray(user.permissions) ? user.permissions : [];
     navItems.forEach((nav) => {
-      if(user.role.name == "Super-Admin"){
+      if(user.role?.name == "Super-Admin"){
         NavItemsValidated.value.push(nav)
       }else{
         //los navs que tengan el permiso all puede ver por cualquier usuario

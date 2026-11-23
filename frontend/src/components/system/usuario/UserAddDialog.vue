@@ -105,7 +105,9 @@ const store = async() => {
     })
   } catch (error) {
     toast.showError(
-      'Error al conectar con el servidor',
+      error?.data?.message
+        || Object.values(error?.data?.errors || {}).flat().join('\n')
+        || 'Error al conectar con el servidor',
       'Error'
     );
   } finally {

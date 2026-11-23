@@ -2,77 +2,109 @@ export default [
   {
     title: 'Escritorio',
     to: { name: 'dashboard' },
-    permission: "all",
+    permission: 'all',
     icon: { icon: 'ri-pie-chart-box-line' },
   },
-  { heading: 'Gestión Documental', permissions: ['listar_categoria', 'listar_documento'] },
+
+  // ==========================================
+  // CATÁLOGO
+  // ==========================================
   {
-    title: 'Gestión de Documentos',
-    icon: { icon: 'ri-file-pdf-2-fill' },
-    children: [
-      {
-        title: 'Categorías',
-        to: 'second-page',
-        permission: 'listar_categoria',
-        icon: { icon: 'ri-radio-button-line' },
-      },
-      {
-        title: 'Tipos de Documentos',
-        to: 'second-page',
-        permission: 'listar_tipo_documento',
-        icon: { icon: 'ri-radio-button-line' },
-      },
-      {
-        title: 'Biblioteca',
-        to: 'second-page',
-        permission: 'listar_documento',
-        icon: { icon: 'ri-radio-button-line' },
-      },
-    ],
+    heading: 'Catálogo',
+    permissions: ['listar_marca', 'listar_categoria', 'listar_tipo_equipo', 'listar_ficha_tecnica', 'all'],
   },
-  { heading: 'Suscripciones y Clientes', permissions: ['listar_plan', 'listar_cliente', 'suscripciones'] },
   {
-    title: 'Planes',
+    title: 'Marcas',
+    to: { name: 'marcas' },
+    permission: 'listar_marca',
+    icon: { icon: 'ri-price-tag-3-line' },
+  },
+  {
+    title: 'Categorías / Tipos',
+    to: { name: 'categorias' },
+    permission: 'listar_categoria',
+    icon: { icon: 'ri-apps-2-line' },
+  },
+  {
+    title: 'Fichas Técnicas',
+    to: { name: 'fichas-tecnicas' },
+    permission: 'listar_ficha_tecnica',
+    icon: { icon: 'ri-file-list-3-line' },
+  },
+
+  // ==========================================
+  // INVENTARIOS
+  // ==========================================
+  {
+    heading: 'Inventarios',
+    permissions: ['listar_almacen', 'all'],
+  },
+  {
+    title: 'Almacenes',
+    to: { name: 'almacenes' },
+    permission: 'listar_almacen',
+    icon: { icon: 'ri-building-line' },
+  },
+  {
+    title: 'Ingresos',
     to: { name: 'second-page' },
-    permission: 'listar_plan',
-    icon: { icon: 'ri-list-check-3' },
+    permission: 'all',
+    icon: { icon: 'ri-inbox-archive-line' },
   },
   {
-    title: 'Clientes',
+    title: 'Testing',
+    to: { name: 'testing' },
+    permission: 'all',
+    icon: { icon: 'ri-check-double-line' },
+  },
+  {
+    title: 'Traspasos',
     to: { name: 'second-page' },
-    permission: 'listar_cliente',
-    icon: { icon: 'ri-group-fill' },
+    permission: 'all',
+    icon: { icon: 'ri-truck-line' },
+  },
+
+  // ==========================================
+  // CONFIGURACIÓN
+  // ==========================================
+  {
+    heading: 'Config',
+    permissions: ['listar_sucursal', 'listar_rol', 'listar_usuario', 'all'],
   },
   {
-    title: 'Suscripciones',
+    title: 'Categorías',
     to: { name: 'second-page' },
-    permission: 'suscripciones',
-    icon: { icon: 'ri-cash-fill' },
-  },
-  { heading: 'Reportes', permissions: ['reportes'] },
-  {
-    title: 'Reporte por cliente',
-    to: 'second-page',
-    permission: 'reportes',
-    icon: { icon: 'ri-folder-chart-line' },
+    permission: 'all',
+    icon: { icon: 'ri-apps-2-line' },
   },
   {
-    title: 'Reporte por planes',
+    title: 'Garantía',
     to: { name: 'second-page' },
-    permission: 'reportes',
-    icon: { icon: 'ri-draft-line' },
+    permission: 'all',
+    icon: { icon: 'ri-shield-check-line' },
   },
-  { heading: 'Accesos', permissions: ['listar_rol', 'listar_usuario'] },
   {
-    title: 'Roles y Permisos',
+    title: 'Sucursales',
+    to: { name: 'sucursales' },
+    permission: 'listar_sucursal',
+    icon: { icon: 'ri-store-2-line' },
+  },
+  {
+    title: 'Roles',
     to: { name: 'roles-permisos' },
     permission: 'listar_rol',
-    icon: { icon: 'ri-lock-password-line' },
+    icon: { icon: 'ri-shield-user-line' },
   },
   {
     title: 'Usuarios',
     to: { name: 'usuarios' },
     permission: 'listar_usuario',
     icon: { icon: 'ri-user-settings-line' },
+  },
+  {
+    title: 'Permisos',
+    to: { name: 'roles-permisos' },
+    permission: 'listar_rol',
+    icon: { icon: 'ri-lock-password-line' },
   },
 ]

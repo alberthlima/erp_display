@@ -76,7 +76,6 @@ const update = async() => {
       method: "POST",
       body: formData,
       onResponse({ response }){
-        console.log(response);
         if(response.status === 200){
           toast.showSuccess(
             response._data.message || 'Usuario actualizado correctamente',
@@ -106,7 +105,9 @@ const update = async() => {
     })
   } catch (error) {
     toast.showError(
-      'Error al conectar con el servidor',
+      error?.data?.message
+        || Object.values(error?.data?.errors || {}).flat().join('\n')
+        || 'Error al conectar con el servidor',
       'Error'
     );
   } finally {

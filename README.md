@@ -1,74 +1,76 @@
-# SaaS Legal IA ⚖️
+# ERP Display
 
-SaaS Legal IA is a comprehensive platform for legal document management and case analysis, powered by AI.
+ERP foundation developed in phases. The backend is a Laravel API; the Vue frontend runs locally on the host.
 
-## 🚀 Main Features
+## Stack
 
-- **Document Management:** Secure storage and categorization of legal files.
-- **Roles & Permissions:** Granular access control using Spatie's Laravel-permission.
-- **User Management:** Complete system for managing clients and internal users.
-- **Subscription Engine:** Management of plans and client billing.
-- **Professional Dashboard:** Real-time analytics and economic activity monitoring.
+- PHP 8.2 and Laravel 12
+- PostgreSQL
+- JWT authentication and Spatie Laravel Permission
+- Vue 3, Vite, Vuetify, and Pinia
+- Docker Compose for the backend
 
-## 🛠️ Tech Stack
+## Development setup
+
+### Requirements
+
+- Docker with Compose
+- Node.js and pnpm 9
+- The PostgreSQL container reachable on the Docker network `docker-databases_default` with the network alias `postgres_server`
 
 ### Backend
-- **Laravel 11+**
-- **MySQL**
-- **Spatie Laravel-permission**
-- **JWT Authentication**
+
+In PowerShell, create the Laravel environment file:
+
+```powershell
+Copy-Item backend\.env.example backend\.env
+```
+
+Set the database values in `backend\.env` to match the PostgreSQL database and user:
+
+```dotenv
+DB_CONNECTION=pgsql
+DB_HOST=postgres_server
+DB_PORT=5432
+DB_DATABASE=your_database
+DB_USERNAME=your_app_user
+DB_PASSWORD=your_app_password
+```
+
+To create the initial administrator when seeding, also set:
+
+```dotenv
+INITIAL_ADMIN_NAME=System Administrator
+INITIAL_ADMIN_EMAIL=admin@example.test
+INITIAL_ADMIN_PASSWORD=use-a-unique-password-of-at-least-12-characters
+```
+
+The password is required only when creating the local administrator; there is no hard-coded default account.
+
+Create the database in PostgreSQL first, then build and start the API:
+
+```powershell
+docker compose up -d --build
+docker compose exec laravel php artisan key:generate
+docker compose exec laravel php artisan migrate --seed
+```
+
+The API is available at <http://localhost:8002>. Use `migrate` for normal setup; `migrate:fresh` drops existing tables and data.
 
 ### Frontend
-- **Vue.js 3**
-- **Vite**
-- **Vuetify**
-- **Pinia** (State Management)
 
-### DevOps
-- **Docker & Docker Compose**
+Create `frontend\.env.local` with:
 
-## ⚙️ Project Setup
+```dotenv
+VITE_API_BASE_URL=http://localhost:8002/api
+```
 
-### Prerequisites
-- Docker & Docker Compose installed on your machine.
+Then install and run the frontend locally:
 
-### Installation
+```powershell
+Set-Location frontend
+pnpm install
+pnpm dev
+```
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/alberthlima/saas_legal.git
-   cd saas_legal
-   ```
-
-2. **Start the containers:**
-   ```bash
-   docker compose up -d
-   ```
-
-3. **Install Backend dependencies and setup database:**
-   ```bash
-   docker compose exec laravel composer install
-   docker compose exec laravel php artisan migrate:fresh --seed
-   ```
-
-4. **Install Frontend dependencies:**
-   The frontend installs automatically on startup, but you can manually run:
-   ```bash
-   docker compose exec frontend npm install
-   ```
-
-## 🔑 Default Credentials
-
-After seeding the database, you can log in with:
-
-- **Email:** `mlima@gmail.com`
-- **Password:** `12345678`
-- **Role:** Super-Admin
-
-## 🌐 Access URLs
-
-- **API:** [http://localhost:8000](http://localhost:8000)
-- **Frontend:** [http://localhost:5173](http://localhost:5173)
-
----
-Developed by **Alberth Lima**
+The frontend is available at <http://localhost:5173>. If the browser reports a CORS error, allow the Vite origin `http://localhost:5173` in Laravel.
