@@ -2,30 +2,34 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\BuildsVariantRules;
+use App\Models\Category;
+use App\Models\Product;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class StoreProductVariantRequest extends FormRequest
 {
+    use BuildsVariantRules;
+
     public function authorize(): bool
     {
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $this->decodeJsonInputs(['variant_attrs', 'prices']);
+    }
+
     public function rules(): array
     {
-        return [
+        $category = Product::with('category')->find($this->input('product_id'))?->category;
+
+        return array_merge([
             'product_id' => ['required', 'exists:products,id'],
             'sku' => ['sometimes', 'nullable', 'string', 'max:100', Rule::unique('product_variants', 'sku')],
-            'cpu' => ['nullable', 'string', 'max:100'],
-            'ram_gb' => ['nullable', 'integer', 'min:0', 'max:512'],
-            'storage_capacity' => ['nullable', 'string', 'max:50'],
-            'storage_type' => ['nullable', 'string', 'max:50'],
-            'gpu' => ['nullable', 'string', 'max:100'],
-            'condition_grade' => ['required', 'string', Rule::in(['A', 'B', 'C', 'D'])],
-            'price' => ['required', 'numeric', 'min:0'],
-            'warranty_months' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:120'],
             'is_active' => ['sometimes', 'boolean'],
-        ];
+        ], $this->variantRules($category), $this->pricesRules());
     }
 }

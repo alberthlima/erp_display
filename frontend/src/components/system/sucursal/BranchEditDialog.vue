@@ -1,5 +1,5 @@
 <script setup>
-import { requiredValidator } from '@/utils/validators'
+import { requiredValidator } from "@/utils/validators";
 
 const props = defineProps({
   isDialogVisible: {
@@ -10,74 +10,74 @@ const props = defineProps({
     type: Object,
     required: true,
   },
-})
+});
 
-const emit = defineEmits([
-  'update:isDialogVisible',
-  'editBranch',
-])
+const emit = defineEmits(["update:isDialogVisible", "editBranch"]);
 
-const id = ref(null)
-const code = ref('')
-const name = ref('')
-const type = 'store' // Fijo como tienda comercial
-const city = ref('La Paz')
-const zone = ref('')
-const address = ref('')
-const phone = ref('')
-const email = ref('')
-const google_maps_url = ref('')
-const facebook_url = ref('')
-const schedule_weekdays = ref('')
-const schedule_saturday = ref('')
-const schedule_sunday = ref('')
-const is_public = ref(true)
-const is_active = ref(true)
+const id = ref(null);
+const code = ref("");
+const name = ref("");
+const type = "store"; // Fijo como tienda comercial
+const city = ref("La Paz");
+const zone = ref("");
+const address = ref("");
+const phone = ref("");
+const email = ref("");
+const google_maps_url = ref("");
+const facebook_url = ref("");
+const schedule_weekdays = ref("");
+const schedule_saturday = ref("");
+const schedule_sunday = ref("");
+const is_public = ref(true);
+const is_active = ref(true);
 
-const isLoading = ref(false)
-const toast = useMaterializeToast()
+const isLoading = ref(false);
+const toast = useMaterializeToast();
 
 const cityOptions = [
-  'La Paz',
-  'Cochabamba',
-  'Santa Cruz',
-  'El Alto',
-  'Oruro',
-  'Potosí',
-  'Sucre',
-  'Tarija',
-  'Beni',
-  'Pando',
-]
+  "La Paz",
+  "Cochabamba",
+  "Santa Cruz",
+  "El Alto",
+  "Oruro",
+  "Potosí",
+  "Sucre",
+  "Tarija",
+  "Beni",
+  "Pando",
+];
 
 watch(
   () => props.branchSelected,
-  newVal => {
+  (newVal) => {
     if (newVal) {
-      id.value = newVal.id
-      code.value = newVal.code || ''
-      name.value = newVal.name || ''
-      city.value = newVal.city || 'La Paz'
-      zone.value = newVal.zone || ''
-      address.value = newVal.address || newVal.street || ''
-      phone.value = newVal.phone || ''
-      email.value = newVal.email || ''
-      google_maps_url.value = newVal.googleMaps || newVal.google_maps_url || ''
-      facebook_url.value = newVal.facebook || newVal.facebook_url || ''
-      schedule_weekdays.value = newVal.scheduleWeekdays || newVal.schedule_weekdays || ''
-      schedule_saturday.value = newVal.scheduleSaturday || newVal.schedule_saturday || ''
-      schedule_sunday.value = newVal.scheduleSunday || newVal.schedule_sunday || ''
-      is_public.value = Boolean(newVal.is_public)
-      is_active.value = Boolean(newVal.is_active)
+      id.value = newVal.id;
+      code.value = newVal.code || "";
+      name.value = newVal.name || "";
+      city.value = newVal.city || "La Paz";
+      zone.value = newVal.zone || "";
+      address.value = newVal.address || newVal.street || "";
+      phone.value = newVal.phone || "";
+      email.value = newVal.email || "";
+      google_maps_url.value = newVal.googleMaps || newVal.google_maps_url || "";
+      facebook_url.value = newVal.facebook || newVal.facebook_url || "";
+      schedule_weekdays.value =
+        newVal.scheduleWeekdays || newVal.schedule_weekdays || "";
+      schedule_saturday.value =
+        newVal.scheduleSaturday || newVal.schedule_saturday || "";
+      schedule_sunday.value =
+        newVal.scheduleSunday || newVal.schedule_sunday || "";
+      is_public.value = Boolean(newVal.is_public);
+      is_active.value = Boolean(newVal.is_active);
     }
   },
   { immediate: true },
-)
+);
 
 const update = async () => {
   if (!code.value || !name.value || !city.value) {
-    toast.showError('Completa los campos obligatorios (*)', 'Validación')
-    return
+    toast.showError("Completa los campos obligatorios (*)", "Validación");
+    return;
   }
 
   const payload = {
@@ -97,38 +97,44 @@ const update = async () => {
     allows_sales: true,
     is_public: Boolean(is_public.value),
     is_active: Boolean(is_active.value),
-  }
+  };
 
   try {
-    isLoading.value = true
-    const response = await $api('/branches/' + props.branchSelected.id, {
-      method: 'POST',
+    isLoading.value = true;
+    const response = await $api("/branches/" + props.branchSelected.id, {
+      method: "POST",
       body: payload,
       onResponse({ response }) {
         if (response.status === 200) {
-          toast.showSuccess(response._data.message || 'Sucursal actualizada correctamente', 'Éxito')
-          emit('update:isDialogVisible', false)
-          emit('editBranch', response._data.data)
+          toast.showSuccess(
+            response._data.message || "Sucursal actualizada correctamente",
+            "Éxito",
+          );
+          emit("update:isDialogVisible", false);
+          emit("editBranch", response._data.data);
         } else {
-          toast.showError(response._data.message || 'Error al actualizar la sucursal', 'Error')
+          toast.showError(
+            response._data.message || "Error al actualizar la sucursal",
+            "Error",
+          );
         }
       },
-    })
+    });
   } catch (error) {
-    console.error(error)
-    toast.showError('Error de conexión con el servidor', 'Error')
+    console.error(error);
+    toast.showError("Error de conexión con el servidor", "Error");
   } finally {
-    isLoading.value = false
+    isLoading.value = false;
   }
-}
+};
 
 const onFormReset = () => {
-  emit('update:isDialogVisible', false)
-}
+  emit("update:isDialogVisible", false);
+};
 
-const dialogVisibleUpdate = val => {
-  emit('update:isDialogVisible', val)
-}
+const dialogVisibleUpdate = (val) => {
+  emit("update:isDialogVisible", val);
+};
 </script>
 
 <template>
@@ -139,21 +145,26 @@ const dialogVisibleUpdate = val => {
   >
     <VCard class="pa-sm-8 pa-4">
       <DialogCloseBtn variant="text" size="default" @click="onFormReset" />
-      <VCardItem class="text-center pb-2">
-        <VCardTitle class="text-h4 font-weight-bold mb-2">
-          Editar Sucursal Comercial
-        </VCardTitle>
-        <p class="text-body-1 text-medium-emphasis">
-          Modificando {{ props.branchSelected.name }} ({{ props.branchSelected.code }})
-        </p>
-      </VCardItem>
 
       <VCardText>
+        <div class="text-center pb-8">
+          <VIcon
+            icon="ri-store-2-line"
+            size="48"
+            color="primary"
+            class="mb-3"
+          />
+          <h4 class="text-h4 font-weight-bold mb-2">
+            Actualizar Sucursal: {{ props.branchSelected.name }}
+          </h4>
+        </div>
         <VForm @submit.prevent="update">
           <VRow>
             <!-- 1. IDENTIFICACIÓN -->
             <VCol cols="12">
-              <span class="text-subtitle-1 font-weight-bold text-primary">1. Datos de la Tienda</span>
+              <span class="text-subtitle-1 font-weight-bold text-primary"
+                >1. Datos de la Tienda</span
+              >
               <VDivider class="mt-1 mb-2" />
             </VCol>
 
@@ -208,7 +219,9 @@ const dialogVisibleUpdate = val => {
 
             <!-- 2. CONTACTO -->
             <VCol cols="12" class="mt-2">
-              <span class="text-subtitle-1 font-weight-bold text-primary">2. Contacto y Atención</span>
+              <span class="text-subtitle-1 font-weight-bold text-primary"
+                >2. Contacto y Atención</span
+              >
               <VDivider class="mt-1 mb-2" />
             </VCol>
 
@@ -250,27 +263,20 @@ const dialogVisibleUpdate = val => {
 
             <!-- Horarios -->
             <VCol cols="12" sm="4">
-              <VTextField
-                v-model="schedule_weekdays"
-                label="Lunes a Viernes"
-              />
+              <VTextField v-model="schedule_weekdays" label="Lunes a Viernes" />
             </VCol>
             <VCol cols="12" sm="4">
-              <VTextField
-                v-model="schedule_saturday"
-                label="Sábados"
-              />
+              <VTextField v-model="schedule_saturday" label="Sábados" />
             </VCol>
             <VCol cols="12" sm="4">
-              <VTextField
-                v-model="schedule_sunday"
-                label="Domingos"
-              />
+              <VTextField v-model="schedule_sunday" label="Domingos" />
             </VCol>
 
             <!-- 3. CONFIGURACIÓN -->
             <VCol cols="12" class="mt-2">
-              <span class="text-subtitle-1 font-weight-bold text-primary">3. Configuración y Visibilidad</span>
+              <span class="text-subtitle-1 font-weight-bold text-primary"
+                >3. Configuración y Visibilidad</span
+              >
               <VDivider class="mt-1 mb-2" />
             </VCol>
 
@@ -297,13 +303,28 @@ const dialogVisibleUpdate = val => {
             </VCol>
 
             <!-- Botones -->
-            <VCol cols="12" class="d-flex gap-3 justify-end mt-4">
-              <VBtn color="secondary" variant="outlined" :disabled="isLoading" @click="onFormReset">
-                Cancelar
+            <VCol cols="12" class="d-flex flex-wrap justify-center gap-4 mt-6">
+              <VBtn
+                type="submit"
+                color="info"
+                class="px-8"
+                :loading="isLoading"
+                :disabled="isLoading"
+              >
+                <VIcon start icon="ri-refresh-line" />
+                <span class="font-weight-bold">{{
+                  isLoading ? "Actualizando..." : "Actualizar Sucursal"
+                }}</span>
               </VBtn>
-              <VBtn type="submit" color="primary" :loading="isLoading" :disabled="isLoading">
-                <VIcon start icon="ri-save-line" />
-                Actualizar Sucursal
+
+              <VBtn
+                color="secondary"
+                class="px-8"
+                :disabled="isLoading"
+                @click="onFormReset"
+              >
+                <VIcon start icon="ri-arrow-left-line" />
+                <span class="font-weight-bold">Cancelar</span>
               </VBtn>
             </VCol>
           </VRow>

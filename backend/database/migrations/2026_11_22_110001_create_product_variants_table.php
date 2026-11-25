@@ -6,42 +6,38 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
+        // NIVEL 2: variante técnica (solo hardware). El CAT, el precio y la
+        // garantía NO viven aquí: el CAT está en la unidad física y el precio
+        // en variant_prices.
         Schema::create('product_variants', function (Blueprint $table) {
             $table->id();
 
-            // Relación con el Producto Master (Ficha Técnica)
             $table->foreignId('product_id')->constrained('products')->cascadeOnDelete();
+            $table->string('sku', 100)->unique();
 
-            // Identificación Comercial / SKU único
-            $table->string('sku', 100)->unique(); // Ej: LEN-T490-I5-16-256-A
+            // Ejes de variación frecuentes (se filtran y cotizan mucho)
+            $table->string('cpu', 100)->nullable();
+            $table->unsignedSmallInteger('ram_gb')->nullable();
+            $table->string('storage_capacity', 50)->nullable();
+            $table->string('storage_type', 50)->nullable();
+            $table->string('gpu', 100)->nullable();
 
-            // Hardware Puro (Variaciones en caja)
-            $table->string('cpu', 100)->nullable(); // Ej: Core i5-8365U, Ryzen 5 PRO 4650U
-            $table->unsignedSmallInteger('ram_gb')->nullable(); // Ej: 8, 16, 32
-            $table->string('storage_capacity', 50)->nullable(); // Ej: 256GB, 512GB, 1TB
-            $table->string('storage_type', 50)->nullable()->default('SSD'); // SSD NVMe, SSD SATA, HDD
-            $table->string('gpu', 100)->nullable()->default('Integrada'); // Intel UHD, NVIDIA Quadro, etc.
+            // Ejes propios de otras categorías (definidos por categories.variant_schema)
+            $table->jsonb('variant_attrs')->nullable();
 
-            // Condición Cosmética / Grado Comercial y Precio
-            $table->enum('condition_grade', ['A', 'B', 'C', 'D'])->default('A');
-            $table->decimal('price', 10, 2)->default(0.00); // Precio oficial en Bs
-            $table->unsignedSmallInteger('warranty_months')->default(12); // Tiempo de garantía asignado
+            // Huella de la combinación técnica: evita duplicados al crear "al vuelo"
+            $table->string('signature', 40);
 
-            // Estado y Auditoría
             $table->boolean('is_active')->default(true);
             $table->timestamps();
             $table->softDeletes();
+
+            $table->unique(['product_id', 'signature']);
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::dropIfExists('product_variants');

@@ -16,6 +16,7 @@ class InventoryUnit extends Model
         'product_id',
         'variant_id',
         'branch_id',
+        'batch_id',
         'serial',
         'serial_tapa',
         'serial_alias',
@@ -73,6 +74,30 @@ class InventoryUnit extends Model
     }
 
     /**
+     * Lote de importación / manifiesto de origen.
+     */
+    public function batch(): BelongsTo
+    {
+        return $this->belongsTo(InventoryBatch::class, 'batch_id');
+    }
+
+    /**
+     * Historial de traspasos.
+     */
+    public function transferUnits(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(TransferUnit::class);
+    }
+
+    /**
+     * Registro de salida o venta.
+     */
+    public function exitUnits(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(InventoryExitUnit::class);
+    }
+
+    /**
      * Técnico que realizó el testeo físico.
      */
     public function tester(): BelongsTo
@@ -86,6 +111,37 @@ class InventoryUnit extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    /**
+     * Precio vigente: precio manual autorizado, o el de la matriz (variante × CAT).
+     */
+    public function effectivePrice(): ?float
+    {
+        return $this->price_override ?? $this->variant?->priceForGrade($this->condition_grade);
+    }
+
+    /**
+     * Garantía vigente según el WarrantyCalculatorService.
+     */
+    public function warrantyInfo(): array
+    {
+        $calculator = app(\App\Services\WarrantyCalculatorService::class);
+
+        return $calculator->calculate(
+            categoryId: $this->product?->category_id,
+            grade: $this->condition_grade,
+            price: $this->effectivePrice(),
+            productId: $this->product_id
+        );
+    }
+
+    /**
+     * Meses de garantía de hardware para compatibilidad.
+     */
+    public function warrantyMonths(): int
+    {
+        return $this->warrantyInfo()['hardware_months'];
     }
 
     /**

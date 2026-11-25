@@ -21,13 +21,7 @@ class Product extends Model
         'sku_base',
         'commercial_tier',
         'form_factor',
-        'screen_size',
-        'screen_resolution',
-        'screen_type',
-        'is_touch',
-        'keyboard_type',
-        'has_webcam',
-        'connectivity_ports',
+        'specs',
         'cover_image_path',
         'official_images',
         'commercial_description',
@@ -38,67 +32,50 @@ class Product extends Model
     protected function casts(): array
     {
         return [
-            'is_touch' => 'boolean',
-            'has_webcam' => 'boolean',
+            'specs' => 'array',
             'official_images' => 'array',
             'warranty_override_months' => 'integer',
             'is_active' => 'boolean',
         ];
     }
 
-    /**
-     * Marca del producto.
-     */
     public function brand(): BelongsTo
     {
         return $this->belongsTo(Brand::class);
     }
 
-    /**
-     * Categoría / Tipo de producto.
-     */
     public function category(): BelongsTo
     {
         return $this->belongsTo(Category::class);
     }
 
-    /**
-     * Variantes de hardware y condición (CAT A, B, C, D).
-     */
     public function variants(): HasMany
     {
         return $this->hasMany(ProductVariant::class);
     }
 
-    /**
-     * Scope para productos activos.
-     */
+    public function units(): HasMany
+    {
+        return $this->hasMany(InventoryUnit::class);
+    }
+
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
     }
 
     /**
-     * Calcula la garantía (en meses) correspondiente a un grado (CAT A, B, C, D).
-     * Si el modelo tiene override, lo utiliza; si no, toma la regla de su categoría.
+     * Garantía (meses de hardware) calculada mediante el WarrantyCalculatorService.
      */
-    public function calculateWarrantyForGrade(string $grade): int
+    public function calculateWarrantyForGrade(string $grade, ?float $price = null): int
     {
         if ($this->warranty_override_months !== null) {
             return $this->warranty_override_months;
         }
 
-        $category = $this->category;
-        if (! $category) {
-            return 12;
-        }
+        $calculator = app(\App\Services\WarrantyCalculatorService::class);
+        $res = $calculator->calculate($this->category_id, $grade, $price, $this->id);
 
-        return match (strtoupper($grade)) {
-            'A' => $category->warranty_a_months,
-            'B' => $category->warranty_b_months,
-            'C' => $category->warranty_c_months,
-            'D' => $category->warranty_d_months,
-            default => 12,
-        };
+        return $res['hardware_months'];
     }
 }

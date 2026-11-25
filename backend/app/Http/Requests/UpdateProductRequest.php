@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Category;
+use App\Support\DynamicSchema;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -12,11 +14,21 @@ class UpdateProductRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('specs')) {
+            $this->merge(['specs' => DynamicSchema::decode($this->input('specs'))]);
+        }
+    }
+
     public function rules(): array
     {
         $product = $this->route('product');
+        $category = $this->filled('category_id')
+            ? Category::find($this->input('category_id'))
+            : $product?->category;
 
-        return [
+        return array_merge([
             'brand_id' => ['sometimes', 'required', 'exists:brands,id'],
             'category_id' => ['sometimes', 'required', 'exists:categories,id'],
             'model_name' => ['sometimes', 'required', 'string', 'max:150'],
@@ -24,17 +36,10 @@ class UpdateProductRequest extends FormRequest
             'sku_base' => ['nullable', 'string', 'max:50'],
             'commercial_tier' => ['sometimes', 'string', 'max:50'],
             'form_factor' => ['nullable', 'string', 'max:50'],
-            'screen_size' => ['nullable', 'string', 'max:20'],
-            'screen_resolution' => ['nullable', 'string', 'max:50'],
-            'screen_type' => ['nullable', 'string', 'max:50'],
-            'is_touch' => ['sometimes', 'boolean'],
-            'keyboard_type' => ['nullable', 'string', 'max:50'],
-            'has_webcam' => ['sometimes', 'boolean'],
-            'connectivity_ports' => ['nullable', 'string', 'max:255'],
             'cover_image' => ['sometimes', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'commercial_description' => ['nullable', 'string'],
             'warranty_override_months' => ['nullable', 'integer', 'min:0', 'max:120'],
             'is_active' => ['sometimes', 'boolean'],
-        ];
+        ], DynamicSchema::valueRules($category?->attributes_schema, 'specs', [], true));
     }
 }

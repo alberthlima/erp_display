@@ -2,65 +2,98 @@ import { ofetch } from 'ofetch'
 
 function parseJwt(token) {
   try {
-    // Aquí separamos la segunda parte (el payload) que contiene los datos como la fecha de expiración
-    const base64Url = token.split('.')[1]; // Obtenemos el payload que está en formato base64Url
+    if (!token || typeof token !== 'string') return null
+    const parts = token.split('.')
+    if (parts.length < 2) return null
 
-    // El formato base64Url usa '-' y '_' en lugar de '+' y '/' respectivamente
-    // Necesitamos reemplazarlos para que sea decodificable en base64
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const base64Url = parts[1]
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/')
+    const jsonPayload = decodeURIComponent(
+      atob(base64)
+        .split('')
+        .map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+        .join('')
+    )
 
-    // Decodificamos la cadena base64
-    // atob() convierte la cadena base64 a texto legible
-    // Luego usamos decodeURIComponent para manejar correctamente los caracteres especiales
-    const jsonPayload = decodeURIComponent(atob(base64).split('').map(function (c) {
-      return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2); // Convertimos a formato URI
-    }).join(''));
-
-    // Finalmente convertimos el payload decodificado a un objeto JSON y lo retornamos
-    return JSON.parse(jsonPayload);
+    return JSON.parse(jsonPayload)
   } catch (e) {
-    return null;
+    return null
   }
 }
 
 function isTokenExpired(token) {
-  const decodedToken = parseJwt(token);
+  const decodedToken = parseJwt(token)
   if (!decodedToken || !decodedToken.exp) {
-    return true; // Token inválido o sin fecha de expiración
+    return true
   }
-  const currentTime = Math.floor(Date.now() / 1000); // Tiempo actual en segundos
-  return decodedToken.exp < currentTime; // Retorna true si el token ha expirado
+  // Margen de seguridad de 30 segundos
+  const currentTime = Math.floor(Date.now() / 1000)
+  return decodedToken.exp - 30 < currentTime
+}
+
+// Candado para evitar mensajes triplicados y bucles de recarga en llamadas paralelas
+let isHandlingExpiry = false
+
+function handleSessionExpired() {
+  if (isHandlingExpiry) return
+  isHandlingExpiry = true
+
+  // Limpiar credenciales
+  localStorage.removeItem('token')
+  localStorage.removeItem('user')
+
+  try {
+    const toast = useMaterializeToast()
+    toast.showError(
+      'Tu sesión ha expirado por inactividad.',
+      'Por favor, ingresa nuevamente'
+    )
+  } catch (e) {
+    console.warn('Toast no disponible fuera de contexto Vue:', e)
+  }
+
+  // Redireccionar limpiamente a login tras mostrar el toast
+  setTimeout(() => {
+    isHandlingExpiry = false
+    if (window.location.pathname !== '/login') {
+      window.location.href = '/login'
+    }
+  }, 1200)
 }
 
 export const $api = ofetch.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
-  async onRequest(response) {
-    const accessToken = localStorage.getItem("token"); //useCookie('accessToken').value
-    if (isTokenExpired(accessToken) && response.request != 'auth/login') {
-      localStorage.removeItem("token");
-      localStorage.removeItem("user");
 
-      // Se puede importar o usar directamente si hay auto-import, 
-      // pero fuera de componentes es mejor llamar al hook o usar la interfaz directamente.
-      // En este contexto, si useMaterializeToast está auto-importado:
-      const toast = useMaterializeToast()
+  async onRequest(context) {
+    const requestUrl = typeof context.request === 'string' ? context.request : ''
+    const isAuthRoute = requestUrl.includes('auth/login') || requestUrl.includes('auth/register')
 
-      toast.showError(
-        'El TOKEN ha expirado.',
-        'Ingrese de nuevo al sistema'
-      );
+    // Si es ruta de login/registro, no validar token
+    if (isAuthRoute) return
 
-      setTimeout(() => {
-        window.location.reload();
-      }, 1000); // 1 segundo para que el usuario vea el mensaje
+    const accessToken = localStorage.getItem('token')
+
+    // Validar expiración local del token antes de enviar la petición
+    if (!accessToken || isTokenExpired(accessToken)) {
+      handleSessionExpired()
+      // Cancelar petición arrojando excepción controlada
+      throw new Error('SESSION_EXPIRED')
     }
 
-    let options = response.options;
-    if (accessToken) {
-      options.headers = {
-        ...options.headers,
-        Authorization: `Bearer ${accessToken}`,
-      }
+    // Adjuntar cabecera de autorización Bearer
+    context.options.headers = {
+      ...context.options.headers,
+      Authorization: `Bearer ${accessToken}`,
+    }
+  },
+
+  async onResponseError({ request, response }) {
+    const requestUrl = typeof request === 'string' ? request : ''
+    const isAuthRoute = requestUrl.includes('auth/login')
+
+    // Si el servidor responde 401 Unauthorized (token revocado o expirado)
+    if (!isAuthRoute && response?.status === 401) {
+      handleSessionExpired()
     }
   },
 })

@@ -16,7 +16,7 @@ class BranchController extends Controller
     public function index(Request $request): JsonResponse
     {
         $filters = $request->validate([
-            'search' => ['sometimes', 'string', 'max:255'],
+            'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'type' => ['sometimes', 'string', 'in:warehouse,store,workshop'],
             'city' => ['sometimes', 'string', 'max:100'],
             'is_active' => ['sometimes', 'boolean'],
@@ -29,10 +29,10 @@ class BranchController extends Controller
             ->when(
                 ! empty($filters['search']),
                 fn ($query) => $query->where(function ($query) use ($filters) {
-                    $query->where('name', 'like', '%'.$filters['search'].'%')
-                        ->orWhere('code', 'like', '%'.$filters['search'].'%')
-                        ->orWhere('city', 'like', '%'.$filters['search'].'%')
-                        ->orWhere('address', 'like', '%'.$filters['search'].'%');
+                    $query->where('name', 'ilike', '%'.$filters['search'].'%')
+                        ->orWhere('code', 'ilike', '%'.$filters['search'].'%')
+                        ->orWhere('city', 'ilike', '%'.$filters['search'].'%')
+                        ->orWhere('address', 'ilike', '%'.$filters['search'].'%');
                 })
             )
             ->when(

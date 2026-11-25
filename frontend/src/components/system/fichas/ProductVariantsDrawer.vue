@@ -1,4 +1,6 @@
 <script setup>
+import { formatBs, GRADE_COLORS } from '@/utils/schema'
+
 const props = defineProps({
   isDrawerVisible: {
     type: Boolean,
@@ -18,106 +20,147 @@ const emit = defineEmits([
 const toast = useMaterializeToast()
 const isLoading = ref(false)
 const isSubmitting = ref(false)
-const variants = ref([])
+const isSavingMatrix = ref(false)
 
-// Formulario para nueva variante
+const matrix = ref({
+  product: null,
+  grades: [],
+  variants: [],
+})
+
+// Matriz local de edición de precios: pricesMap[variantId][grade] = precio
+const pricesMap = ref({})
+
+// Formulario para crear una nueva combinación técnica de hardware
 const showAddForm = ref(false)
-const selectedGrade = ref('A')
-const cpu = ref(null)
-const ram_gb = ref(16)
-const storage_capacity = ref('256GB')
-const storage_type = ref('SSD NVMe')
-const gpu = ref('Integrada')
-const price = ref(null)
-const warranty_months = ref(null)
+const newVariant = ref({
+  cpu: '',
+  ram_gb: null,
+  storage_capacity: '',
+  storage_type: 'SSD NVMe',
+  gpu: 'Integrada',
+  prices: { A: null, B: null, C: null, D: null },
+})
 
-const grades = [
-  { value: 'A', title: 'CAT A (Excelente / 2 años)', color: 'success' },
-  { value: 'B', title: 'CAT B (Muy Bueno / 1 año)', color: 'info' },
-  { value: 'C', title: 'CAT C (Detalles / 6 meses)', color: 'warning' },
-  { value: 'D', title: 'CAT D (Outlet / 3 meses)', color: 'secondary' },
-]
-
+const commonRams = [4, 8, 16, 32, 64]
+const commonStorages = ['128GB', '256GB', '512GB', '1TB', '2TB']
 const storageTypes = ['SSD NVMe', 'SSD SATA', 'HDD', 'eMMC']
 
-// Cargar variantes completas desde el endpoint show
-const loadProductVariants = async () => {
+const loadPriceMatrix = async () => {
   if (!props.product?.id) return
   try {
     isLoading.value = true
-    const response = await $api('/products/' + props.product.id, {
+    const response = await $api(`/products/${props.product.id}/price-matrix`, {
       method: 'GET',
     })
-    variants.value = response.data?.variants || []
-    calculateDefaultWarranty()
+
+    matrix.value = response.data || { product: null, grades: [], variants: [] }
+
+    // Inicializar mapa de edición reactiva
+    const map = {}
+    ;(matrix.value.variants || []).forEach(v => {
+      map[v.id] = { ...(v.prices || {}) }
+    })
+    pricesMap.value = map
   } catch (error) {
     console.error(error)
+    toast.showError('Error al cargar la matriz de precios', 'Error')
   } finally {
     isLoading.value = false
   }
 }
 
-// Auto-calcular garantía según la categoría del producto o override
-const calculateDefaultWarranty = () => {
-  if (props.product.warranty_override_months) {
-    warranty_months.value = props.product.warranty_override_months
-    return
-  }
+watch(
+  () => props.product,
+  () => {
+    if (props.isDrawerVisible) {
+      loadPriceMatrix()
+    }
+  },
+  { immediate: true },
+)
 
-  const categoryWarranties = props.product.category?.warranties
-  if (categoryWarranties && categoryWarranties[selectedGrade.value]) {
-    warranty_months.value = categoryWarranties[selectedGrade.value]
-  } else {
-    warranty_months.value = selectedGrade.value === 'A' ? 24 : (selectedGrade.value === 'B' ? 12 : (selectedGrade.value === 'C' ? 6 : 3))
-  }
-}
-
-watch(() => props.product, () => {
-  if (props.isDrawerVisible) {
-    loadProductVariants()
-  }
-}, { immediate: true })
-
-watch(selectedGrade, () => {
-  calculateDefaultWarranty()
-})
-
-const storeVariant = async () => {
-  if (!price.value || price.value <= 0) {
-    toast.showError('El precio de venta en Bs es obligatorio', 'Validación')
-    return
-  }
-
+const savePriceMatrix = async () => {
   try {
-    isSubmitting.value = true
-    await $api('/variants', {
-      method: 'POST',
-      body: {
-        product_id: props.product.id,
-        condition_grade: selectedGrade.value,
-        cpu: cpu.value ? cpu.value.trim() : null,
-        ram_gb: ram_gb.value ? Number(ram_gb.value) : null,
-        storage_capacity: storage_capacity.value ? storage_capacity.value.trim() : null,
-        storage_type: storage_type.value,
-        gpu: gpu.value ? gpu.value.trim() : 'Integrada',
-        price: Number(price.value),
-        warranty_months: Number(warranty_months.value),
-        is_active: true,
-      },
+    isSavingMatrix.value = true
+
+    const priceRows = []
+    Object.entries(pricesMap.value).forEach(([variantId, gradesObj]) => {
+      Object.entries(gradesObj || {}).forEach(([grade, priceVal]) => {
+        if (priceVal !== null && priceVal !== undefined && priceVal !== '') {
+          priceRows.push({
+            variant_id: Number(variantId),
+            grade: grade,
+            price: Number(priceVal),
+          })
+        }
+      })
+    })
+
+    if (priceRows.length === 0) {
+      toast.showWarning('No hay precios válidos para actualizar', 'Atención')
+      return
+    }
+
+    await $api(`/products/${props.product.id}/price-matrix`, {
+      method: 'PUT',
+      body: { prices: priceRows },
       onResponse({ response }) {
-        if (response.status === 201 || response.status === 200) {
-          toast.showSuccess('Variante creada correctamente', 'Éxito')
-          showAddForm.value = false
-          loadProductVariants()
+        if (response.status === 200) {
+          toast.showSuccess(response._data.message || 'Precios actualizados en bloque', 'Éxito')
+          loadPriceMatrix()
           emit('variantsUpdated')
         } else {
-          toast.showError(response._data.message || 'Error al crear variante', 'Error')
+          toast.showError(response._data.message || 'Error al actualizar precios', 'Error')
         }
       },
     })
   } catch (error) {
     console.error(error)
-    toast.showError('Error al guardar variante', 'Error')
+    toast.showError('Error al guardar la matriz de precios', 'Error')
+  } finally {
+    isSavingMatrix.value = false
+  }
+}
+
+const storeVariant = async () => {
+  try {
+    isSubmitting.value = true
+
+    // Extraer precios definidos en el formulario
+    const pricesArray = []
+    Object.entries(newVariant.value.prices || {}).forEach(([grade, p]) => {
+      if (p !== null && p !== undefined && p !== '') {
+        pricesArray.push({ grade, price: Number(p) })
+      }
+    })
+
+    await $api('/variants', {
+      method: 'POST',
+      body: {
+        product_id: props.product.id,
+        cpu: newVariant.value.cpu ? newVariant.value.cpu.trim() : null,
+        ram_gb: newVariant.value.ram_gb ? Number(newVariant.value.ram_gb) : null,
+        storage_capacity: newVariant.value.storage_capacity ? newVariant.value.storage_capacity.trim() : null,
+        storage_type: newVariant.value.storage_type || null,
+        gpu: newVariant.value.gpu ? newVariant.value.gpu.trim() : null,
+        prices: pricesArray,
+      },
+      onResponse({ response }) {
+        if (response.status === 201 || response.status === 200) {
+          toast.showSuccess('Variante técnica registrada', 'Éxito')
+          showAddForm.value = false
+          resetNewVariant()
+          loadPriceMatrix()
+          emit('variantsUpdated')
+        } else {
+          toast.showError(response._data.message || 'Error al registrar variante', 'Error')
+        }
+      },
+    })
+  } catch (error) {
+    console.error(error)
+    toast.showError('Error de conexión al registrar variante', 'Error')
   } finally {
     isSubmitting.value = false
   }
@@ -125,12 +168,12 @@ const storeVariant = async () => {
 
 const deleteVariant = async variantId => {
   try {
-    await $api('/variants/' + variantId, {
+    await $api(`/variants/${variantId}`, {
       method: 'DELETE',
       onResponse({ response }) {
         if (response.status === 200) {
-          toast.showSuccess('Variante eliminada', 'Éxito')
-          loadProductVariants()
+          toast.showSuccess('Variante técnica eliminada', 'Éxito')
+          loadPriceMatrix()
           emit('variantsUpdated')
         }
       },
@@ -140,18 +183,14 @@ const deleteVariant = async variantId => {
   }
 }
 
-const formatPrice = value => {
-  if (!value) return 'Bs 0.00'
-  return 'Bs ' + Number(value).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-const gradeColor = grade => {
-  switch (grade) {
-    case 'A': return 'success'
-    case 'B': return 'info'
-    case 'C': return 'warning'
-    case 'D': return 'secondary'
-    default: return 'primary'
+const resetNewVariant = () => {
+  newVariant.value = {
+    cpu: '',
+    ram_gb: null,
+    storage_capacity: '',
+    storage_type: 'SSD NVMe',
+    gpu: 'Integrada',
+    prices: { A: null, B: null, C: null, D: null },
   }
 }
 
@@ -163,18 +202,18 @@ const close = () => {
 <template>
   <VDialog
     :model-value="props.isDrawerVisible"
-    max-width="950"
+    max-width="1050"
     @update:model-value="close"
   >
     <VCard class="pa-4 pa-sm-6">
       <DialogCloseBtn variant="text" size="default" @click="close" />
 
       <!-- Encabezado del Modelo Master -->
-      <VCardTitle class="d-flex align-center justify-space-between pb-2">
+      <VCardTitle class="d-flex flex-wrap align-center justify-space-between gap-3 pb-2">
         <div class="d-flex align-center gap-3">
           <VAvatar
             rounded
-            size="48"
+            size="52"
             color="primary"
             variant="tonal"
           >
@@ -183,7 +222,7 @@ const close = () => {
           </VAvatar>
           <div>
             <h4 class="text-h5 font-weight-bold mb-0">{{ props.product.model_name }}</h4>
-            <div class="d-flex gap-2 align-center mt-1">
+            <div class="d-flex flex-wrap gap-2 align-center mt-1">
               <VChip size="x-small" color="primary" variant="flat">{{ props.product.brand?.name }}</VChip>
               <VChip size="x-small" color="secondary" variant="tonal">{{ props.product.category?.name }}</VChip>
               <span v-if="props.product.sku_base" class="text-caption text-medium-emphasis">SKU: {{ props.product.sku_base }}</span>
@@ -191,26 +230,44 @@ const close = () => {
           </div>
         </div>
 
-        <VBtn
-          v-if="!showAddForm"
-          color="primary"
-          size="small"
-          prepend-icon="ri-add-line"
-          @click="showAddForm = true; calculateDefaultWarranty()"
-        >
-          Nueva Variante
-        </VBtn>
+        <div class="d-flex gap-2">
+          <VBtn
+            v-if="!showAddForm"
+            color="primary"
+            variant="tonal"
+            size="small"
+            prepend-icon="ri-add-line"
+            @click="showAddForm = true"
+          >
+            Nueva Configuración
+          </VBtn>
+          <VBtn
+            v-if="(matrix.variants || []).length > 0"
+            color="primary"
+            size="small"
+            prepend-icon="ri-save-3-line"
+            :loading="isSavingMatrix"
+            :disabled="isSavingMatrix"
+            @click="savePriceMatrix"
+          >
+            Guardar Precios
+          </VBtn>
+        </div>
       </VCardTitle>
+
+      <VCardSubtitle class="pb-1">
+        Matriz de Precios Nacional (Variante de Hardware &times; Condición CAT A, B, C, D). Las unidades físicas heredan automáticamente estos valores.
+      </VCardSubtitle>
 
       <VDivider class="my-3" />
 
-      <!-- Formulario para Agregar Variante (Hardware + Grado + Precio) -->
+      <!-- Formulario para Agregar Nueva Configuración de Hardware -->
       <VExpandTransition>
         <div v-if="showAddForm" class="mb-5 border rounded pa-4 bg-var-theme-background">
           <div class="d-flex align-center justify-space-between mb-3">
             <span class="text-subtitle-1 font-weight-bold d-flex align-center gap-1">
               <VIcon icon="ri-cpu-line" size="18" color="primary" />
-              Nueva Combinación de Hardware & Precio
+              Nueva Combinación de Hardware (Variante Técnica)
             </span>
             <VBtn icon size="x-small" variant="text" @click="showAddForm = false">
               <VIcon icon="ri-close-line" />
@@ -218,185 +275,191 @@ const close = () => {
           </div>
 
           <VRow>
-            <!-- Selector de Grado Físico (CAT A/B/C/D) -->
-            <VCol cols="12" sm="6">
+            <VCol cols="12" sm="4">
+              <VTextField
+                v-model="newVariant.cpu"
+                label="Procesador (CPU)"
+                placeholder="Ej: Core i5-8365U"
+                density="compact"
+              />
+            </VCol>
+
+            <VCol cols="6" sm="2">
               <VSelect
-                v-model="selectedGrade"
-                :items="grades"
-                item-title="title"
-                item-value="value"
-                label="Condición Cosmética (Grado) *"
+                v-model.number="newVariant.ram_gb"
+                :items="commonRams"
+                label="RAM (GB)"
                 density="compact"
-              >
-                <template #selection="{ item }">
-                  <VChip size="small" :color="gradeColor(item.value)" variant="flat">
-                    CAT {{ item.value }}
-                  </VChip>
-                  <span class="ms-2 text-body-2">{{ item.title.split('(')[1]?.replace(')', '') }}</span>
-                </template>
-              </VSelect>
-            </VCol>
-
-            <!-- Precio en Bolivianos -->
-            <VCol cols="12" sm="3">
-              <VTextField
-                v-model.number="price"
-                label="Precio Oficial (Bs) *"
-                placeholder="Ej: 3800"
-                type="number"
-                min="0"
-                density="compact"
-                prefix="Bs"
+                clearable
               />
             </VCol>
 
-            <!-- Meses de Garantía Calculados -->
-            <VCol cols="12" sm="3">
-              <VTextField
-                v-model.number="warranty_months"
-                label="Garantía"
-                type="number"
-                min="0"
+            <VCol cols="6" sm="3">
+              <VCombobox
+                v-model="newVariant.storage_capacity"
+                :items="commonStorages"
+                label="Almacenamiento"
+                placeholder="256GB"
                 density="compact"
-                suffix="meses"
-                hint="Autocalculado según Grado"
-                persistent-hint
+                clearable
               />
             </VCol>
 
-            <!-- Hardware (Solo si la categoría requiere specs o es Laptop/PC) -->
-            <template v-if="props.product.category?.requires_specs">
-              <VCol cols="12" sm="4">
-                <VTextField
-                  v-model="cpu"
-                  label="Procesador (CPU)"
-                  placeholder="Ej: Core i5-8365U"
-                  density="compact"
-                />
-              </VCol>
+            <VCol cols="6" sm="3">
+              <VSelect
+                v-model="newVariant.storage_type"
+                :items="storageTypes"
+                label="Tipo Disco"
+                density="compact"
+              />
+            </VCol>
 
-              <VCol cols="6" sm="2">
-                <VTextField
-                  v-model.number="ram_gb"
-                  label="RAM (GB)"
-                  placeholder="16"
-                  type="number"
-                  density="compact"
-                  suffix="GB"
-                />
-              </VCol>
+            <VCol cols="6" sm="4">
+              <VTextField
+                v-model="newVariant.gpu"
+                label="Tarjeta de Video (GPU)"
+                placeholder="Integrada"
+                density="compact"
+              />
+            </VCol>
 
-              <VCol cols="6" sm="3">
-                <VTextField
-                  v-model="storage_capacity"
-                  label="Almacenamiento"
-                  placeholder="Ej: 256GB, 512GB"
-                  density="compact"
-                />
-              </VCol>
-
-              <VCol cols="12" sm="3">
-                <VSelect
-                  v-model="storage_type"
-                  :items="storageTypes"
-                  label="Tipo Disco"
-                  density="compact"
-                />
-              </VCol>
-
-              <VCol cols="12" sm="6">
-                <VTextField
-                  v-model="gpu"
-                  label="Tarjeta de Video (GPU)"
-                  placeholder="Ej: Intel UHD, NVIDIA Quadro"
-                  density="compact"
-                />
-              </VCol>
-            </template>
+            <!-- Precios sugeridos iniciales por CAT -->
+            <VCol cols="12">
+              <div class="text-caption font-weight-bold text-medium-emphasis mb-2">Precios iniciales por Grado (Bs - Opcional):</div>
+              <div class="d-flex flex-wrap gap-2">
+                <div v-for="g in ['A', 'B', 'C', 'D']" :key="g" style="width: 140px;">
+                  <VTextField
+                    v-model.number="newVariant.prices[g]"
+                    :label="`Precio CAT ${g}`"
+                    type="number"
+                    min="0"
+                    density="compact"
+                    prefix="Bs"
+                    hide-details
+                  />
+                </div>
+              </div>
+            </VCol>
 
             <VCol cols="12" class="d-flex justify-end gap-2 mt-2">
               <VBtn size="small" variant="outlined" color="secondary" @click="showAddForm = false">
                 Cancelar
               </VBtn>
               <VBtn size="small" color="primary" :loading="isSubmitting" :disabled="isSubmitting" @click="storeVariant">
-                Guardar Variante
+                Crear Variante Técnica
               </VBtn>
             </VCol>
           </VRow>
         </div>
       </VExpandTransition>
 
-      <!-- Tabla de Variantes Existentes -->
+      <!-- Matriz de Variantes y Precios por CAT -->
       <VCardText class="pa-0">
         <div v-if="isLoading" class="text-center py-6">
           <VProgressCircular indeterminate color="primary" />
-          <p class="text-caption mt-2">Cargando variantes...</p>
+          <p class="text-caption mt-2">Cargando matriz de precios...</p>
         </div>
 
-        <div v-else-if="variants.length === 0" class="text-center py-8">
+        <div v-else-if="(matrix.variants || []).length === 0" class="text-center py-8">
           <VIcon icon="ri-price-tag-3-line" size="48" color="medium-emphasis" class="mb-2" />
-          <h5 class="text-h6 font-weight-bold mb-1">Sin variantes registradas</h5>
+          <h5 class="text-h6 font-weight-bold mb-1">Sin combinaciones registradas</h5>
           <p class="text-body-2 text-medium-emphasis mb-3">
-            Este modelo aún no tiene configuraciones de hardware o precios por grado CAT.
+            Este modelo aún no tiene variantes técnicas. Registra la primera para fijar precios por CAT.
           </p>
-          <VBtn size="small" color="primary" @click="showAddForm = true; calculateDefaultWarranty()">
-            Agregar Primera Variante
+          <VBtn size="small" color="primary" @click="showAddForm = true">
+            Crear Primera Variante
           </VBtn>
         </div>
 
-        <VTable v-else hover class="border rounded">
-          <thead>
-            <tr>
-              <th>SKU</th>
-              <th v-if="props.product.category?.requires_specs">Hardware (CPU / RAM / Disco)</th>
-              <th>Grado (CAT)</th>
-              <th>Precio Oficial</th>
-              <th>Garantía</th>
-              <th class="text-center">Acciones</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in variants" :key="item.id">
-              <td>
-                <span class="font-weight-medium text-body-2">{{ item.sku }}</span>
-              </td>
-              <td v-if="props.product.category?.requires_specs">
-                <div class="d-flex flex-column text-body-2">
-                  <span class="font-weight-bold">{{ item.cpu || 'CPU no especificado' }}</span>
-                  <span class="text-caption text-medium-emphasis">
-                    {{ item.ram_gb ? item.ram_gb + 'GB RAM' : '' }}
-                    {{ item.storage_capacity ? '• ' + item.storage_capacity + ' ' + (item.storage_type || '') : '' }}
-                    {{ item.gpu && item.gpu !== 'Integrada' ? '• ' + item.gpu : '' }}
-                  </span>
-                </div>
-              </td>
-              <td>
-                <VChip size="small" :color="gradeColor(item.condition_grade)" variant="flat" class="font-weight-bold">
-                  CAT {{ item.condition_grade }}
-                </VChip>
-              </td>
-              <td>
-                <span class="font-weight-bold text-success text-body-1">{{ formatPrice(item.price) }}</span>
-              </td>
-              <td>
-                <VChip size="x-small" color="primary" variant="tonal">
-                  {{ item.warranty_months }} meses
-                </VChip>
-              </td>
-              <td class="text-center">
-                <VBtn
-                  icon
-                  size="x-small"
-                  color="error"
-                  variant="text"
-                  @click="deleteVariant(item.id)"
+        <div v-else>
+          <VTable hover class="border rounded">
+            <thead>
+              <tr>
+                <th style="min-width: 220px;">Variante Técnica (Hardware)</th>
+                <th
+                  v-for="g in matrix.grades"
+                  :key="g.grade"
+                  class="text-center"
+                  style="min-width: 160px;"
                 >
-                  <VIcon icon="ri-delete-bin-line" size="18" />
-                </VBtn>
-              </td>
-            </tr>
-          </tbody>
-        </VTable>
+                  <div class="d-flex flex-column align-center py-1">
+                    <div class="d-flex align-center gap-1">
+                      <VChip size="small" :color="GRADE_COLORS[g.grade]" variant="flat" class="font-weight-bold">
+                        CAT {{ g.grade }}
+                      </VChip>
+                      <VIcon
+                        v-if="g.publish_web"
+                        icon="ri-global-line"
+                        size="14"
+                        color="success"
+                        title="Publicado en Web e IA"
+                      />
+                    </div>
+                    <span class="text-caption text-medium-emphasis mt-1">
+                      Garantía: {{ g.warranty_months }}m
+                    </span>
+                  </div>
+                </th>
+                <th class="text-center" style="width: 70px;">Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="v in matrix.variants" :key="v.id">
+                <td>
+                  <div class="d-flex flex-column py-2">
+                    <span class="font-weight-bold text-body-2">{{ v.label }}</span>
+                    <span class="text-caption text-primary font-weight-medium">SKU: {{ v.sku }}</span>
+                  </div>
+                </td>
+
+                <!-- Celdas de Precio por CAT -->
+                <td v-for="g in matrix.grades" :key="g.grade" class="text-center">
+                  <VTextField
+                    v-if="pricesMap[v.id]"
+                    v-model.number="pricesMap[v.id][g.grade]"
+                    type="number"
+                    min="0"
+                    density="compact"
+                    prefix="Bs"
+                    placeholder="0.00"
+                    hide-details
+                    class="font-weight-bold"
+                  />
+                </td>
+
+                <td class="text-center">
+                  <VBtn
+                    icon
+                    size="x-small"
+                    color="error"
+                    variant="text"
+                    title="Eliminar variante"
+                    @click="deleteVariant(v.id)"
+                  >
+                    <VIcon icon="ri-delete-bin-line" size="18" />
+                  </VBtn>
+                </td>
+              </tr>
+            </tbody>
+          </VTable>
+
+          <div class="d-flex justify-space-between align-center mt-3">
+            <span class="text-caption text-medium-emphasis">
+              <VIcon icon="ri-information-line" size="14" class="me-1" />
+              Al presionar "Guardar Precios", las unidades de stock que coincidan con la variante y el CAT actualizarán su precio al instante.
+            </span>
+            <VBtn
+              color="primary"
+              size="small"
+              prepend-icon="ri-save-3-line"
+              :loading="isSavingMatrix"
+              :disabled="isSavingMatrix"
+              @click="savePriceMatrix"
+            >
+              Guardar Precios
+            </VBtn>
+          </div>
+        </div>
       </VCardText>
     </VCard>
   </VDialog>

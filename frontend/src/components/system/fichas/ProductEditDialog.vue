@@ -3,6 +3,7 @@ import {
   requiredValidator, 
   optionalImageValidator 
 } from '@/utils/validators'
+import DynamicFieldsForm from '@/components/system/shared/DynamicFieldsForm.vue'
 
 const props = defineProps({
   isDialogVisible: {
@@ -36,13 +37,7 @@ const slug = ref(null)
 const sku_base = ref(null)
 const commercial_tier = ref('Media / Corporativa')
 const form_factor = ref('Laptop')
-const screen_size = ref(null)
-const screen_resolution = ref(null)
-const screen_type = ref('IPS')
-const is_touch = ref(false)
-const keyboard_type = ref('Retroiluminado')
-const has_webcam = ref(true)
-const connectivity_ports = ref(null)
+const specs = ref({})
 const cover_image = ref(null)
 const commercial_description = ref(null)
 const warranty_override_months = ref(null)
@@ -53,19 +48,18 @@ const toast = useMaterializeToast()
 
 const tiers = ['Entrada / Económica', 'Media / Corporativa', 'Alta / Workstation', 'Gamer']
 const formFactors = ['Laptop', 'Tiny / Micro', 'SFF', 'Torre', 'All-in-One', 'Monitor', 'Tablet', 'Celular']
-const keyboardTypes = ['Retroiluminado', 'Estándar', 'Teclado Numérico', 'No Aplica']
 
 const selectedCategory = computed(() => {
   return props.categories.find(c => c.id === category_id.value) || null
 })
 
-const isLaptop = computed(() => {
-  return selectedCategory.value?.code === 'LAPTOP' || form_factor.value === 'Laptop'
+const dynamicSchema = computed(() => {
+  return Array.isArray(selectedCategory.value?.attributes_schema) 
+    ? selectedCategory.value.attributes_schema 
+    : []
 })
 
-const isDesktop = computed(() => {
-  return selectedCategory.value?.code === 'DESKTOP' || ['Tiny / Micro', 'SFF', 'Torre'].includes(form_factor.value)
-})
+const hasDynamicSchema = computed(() => dynamicSchema.value.length > 0)
 
 watch(
   () => props.productSelected,
@@ -79,32 +73,36 @@ watch(
       sku_base.value = newVal.sku_base
       commercial_tier.value = newVal.commercial_tier || 'Media / Corporativa'
       form_factor.value = newVal.form_factor || 'Laptop'
-      screen_size.value = newVal.screen_size
-      screen_resolution.value = newVal.screen_resolution
-      screen_type.value = newVal.screen_type || 'IPS'
-      is_touch.value = Boolean(newVal.is_touch)
-      keyboard_type.value = newVal.keyboard_type || 'Retroiluminado'
-      has_webcam.value = Boolean(newVal.has_webcam)
-      connectivity_ports.value = newVal.connectivity_ports
       commercial_description.value = newVal.commercial_description
       warranty_override_months.value = newVal.warranty_override_months
       is_active.value = Boolean(newVal.is_active)
       previewUrl.value = newVal.cover_image_url || null
       cover_image.value = null
+
+      // Cargar especificaciones dinámicas
+      specs.value = newVal.specs ? { ...newVal.specs } : {}
     }
   },
   { immediate: true },
 )
 
+const extractFile = val => {
+  if (!val) return null
+  if (Array.isArray(val)) return val[0] || null
+  if (typeof FileList !== 'undefined' && val instanceof FileList) return val.item(0) || null
+  if (typeof File !== 'undefined' && val instanceof File) return val
+  return null
+}
+
 const onImageSelect = files => {
   if (previewUrl.value && !previewUrl.value.startsWith('http')) {
     URL.revokeObjectURL(previewUrl.value)
   }
-  const file = Array.isArray(files) ? files[0] : files
+  const file = extractFile(files)
   if (file) {
     previewUrl.value = URL.createObjectURL(file)
   } else {
-    previewUrl.value = props.productSelected.cover_image_url || null
+    previewUrl.value = props.productSelected?.cover_image_url || null
   }
 }
 
@@ -118,7 +116,7 @@ const clearImage = () => {
 
 const update = async () => {
   if (!brand_id.value || !category_id.value || !model_name.value) {
-    toast.showError('Marca, tipo de producto y modelo son obligatorios', 'Validación')
+    toast.showError('Marca, categoría y modelo son obligatorios', 'Validación')
     return
   }
 
@@ -130,21 +128,20 @@ const update = async () => {
   if (sku_base.value) formData.append('sku_base', sku_base.value.trim())
   if (commercial_tier.value) formData.append('commercial_tier', commercial_tier.value)
   if (form_factor.value) formData.append('form_factor', form_factor.value)
-  if (screen_size.value !== null) formData.append('screen_size', screen_size.value || '')
-  if (screen_resolution.value !== null) formData.append('screen_resolution', screen_resolution.value || '')
-  if (screen_type.value !== null) formData.append('screen_type', screen_type.value || '')
-  formData.append('is_touch', is_touch.value ? '1' : '0')
-  if (keyboard_type.value !== null) formData.append('keyboard_type', keyboard_type.value || '')
-  formData.append('has_webcam', has_webcam.value ? '1' : '0')
-  if (connectivity_ports.value !== null) formData.append('connectivity_ports', connectivity_ports.value || '')
-  if (commercial_description.value !== null) formData.append('commercial_description', commercial_description.value || '')
+
+  formData.append('specs', JSON.stringify(specs.value))
+
+  if (commercial_description.value !== null) {
+    formData.append('commercial_description', commercial_description.value || '')
+  }
   if (warranty_override_months.value !== null && warranty_override_months.value !== '') {
     formData.append('warranty_override_months', warranty_override_months.value)
   }
   formData.append('is_active', is_active.value ? '1' : '0')
 
-  if (cover_image.value) {
-    formData.append('cover_image', Array.isArray(cover_image.value) ? cover_image.value[0] : cover_image.value)
+  const file = extractFile(cover_image.value)
+  if (file) {
+    formData.append('cover_image', file)
   }
 
   try {
@@ -187,7 +184,7 @@ const dialogVisibleUpdate = val => {
 
 <template>
   <VDialog
-    :width="$vuetify.display.smAndDown ? 'auto' : 850"
+    :width="$vuetify.display.smAndDown ? 'auto' : 880"
     :model-value="props.isDialogVisible"
     @update:model-value="dialogVisibleUpdate"
   >
@@ -196,9 +193,9 @@ const dialogVisibleUpdate = val => {
       <VCardText class="pt-5">
         <div class="text-center pb-6">
           <VIcon icon="ri-edit-box-line" size="40" class="mb-2 text-primary" />
-          <h4 class="text-h4 font-weight-bold mb-1">Editar Ficha Técnica</h4>
+          <h4 class="text-h4 font-weight-bold mb-1">Editar Ficha Técnica (Modelo Master)</h4>
           <p class="text-body-1 text-medium-emphasis">
-            Actualiza los atributos de fábrica del chasis {{ props.productSelected?.model_name }}.
+            Modifica la ficha base y atributos de chasis para <strong>{{ props.productSelected?.model_name }}</strong>.
           </p>
         </div>
 
@@ -265,65 +262,25 @@ const dialogVisibleUpdate = val => {
               />
             </VCol>
 
-            <!-- 3. Atributos Dinámicos de Chasis -->
-            <VCol v-if="!isDesktop" cols="12" sm="4">
-              <VTextField
-                v-model="screen_size"
-                label="Pulgadas de Pantalla"
-                density="compact"
-              />
-            </VCol>
+            <!-- 3. Atributos Dinámicos CMS por Categoría -->
+            <template v-if="hasDynamicSchema">
+              <VCol cols="12">
+                <div class="d-flex align-center gap-2 my-2">
+                  <VIcon icon="ri-cpu-line" color="primary" size="20" />
+                  <span class="text-subtitle-2 font-weight-bold text-primary text-uppercase">
+                    Ficha Técnica Dinámica &mdash; {{ selectedCategory?.name }}
+                  </span>
+                  <VDivider class="flex-grow-1" />
+                </div>
+              </VCol>
 
-            <VCol v-if="!isDesktop" cols="12" sm="4">
-              <VTextField
-                v-model="screen_resolution"
-                label="Resolución"
-                density="compact"
-              />
-            </VCol>
-
-            <VCol v-if="!isDesktop" cols="12" sm="4">
-              <VTextField
-                v-model="screen_type"
-                label="Tipo de Panel"
-                density="compact"
-              />
-            </VCol>
-
-            <VCol v-if="isLaptop" cols="12" sm="6">
-              <VSelect
-                v-model="keyboard_type"
-                :items="keyboardTypes"
-                label="Tipo de Teclado"
-                density="compact"
-              />
-            </VCol>
-
-            <VCol v-if="isLaptop" cols="12" sm="3" class="d-flex align-center">
-              <VSwitch
-                v-model="is_touch"
-                label="Pantalla Táctil"
-                color="primary"
-                hide-details
-              />
-            </VCol>
-
-            <VCol v-if="isLaptop" cols="12" sm="3" class="d-flex align-center">
-              <VSwitch
-                v-model="has_webcam"
-                label="Cámara Web"
-                color="primary"
-                hide-details
-              />
-            </VCol>
-
-            <VCol cols="12">
-              <VTextField
-                v-model="connectivity_ports"
-                label="Puertos y Conectividad Base"
-                density="compact"
-              />
-            </VCol>
+              <VCol cols="12">
+                <DynamicFieldsForm
+                  :schema="dynamicSchema"
+                  v-model="specs"
+                />
+              </VCol>
+            </template>
 
             <!-- 4. Imagen Oficial y Descripción -->
             <VCol cols="12">
@@ -341,7 +298,7 @@ const dialogVisibleUpdate = val => {
                   <div class="flex-grow-1">
                     <VFileInput
                       v-model="cover_image"
-                      label="Actualizar Foto Oficial del Chasis"
+                      label="Foto Oficial del Chasis"
                       accept="image/*"
                       density="compact"
                       prepend-icon=""
@@ -351,7 +308,7 @@ const dialogVisibleUpdate = val => {
                       @update:model-value="onImageSelect"
                       @click:clear="clearImage"
                     />
-                    <span class="text-caption text-medium-emphasis">Selecciona un archivo si deseas cambiar la foto actual</span>
+                    <span class="text-caption text-medium-emphasis">Foto de catálogo oficial para Web/IA (Máx. 2MB)</span>
                   </div>
                 </div>
               </div>
@@ -361,6 +318,7 @@ const dialogVisibleUpdate = val => {
               <VTextarea
                 v-model="commercial_description"
                 label="Descripción Comercial Enriquecida"
+                placeholder="Párrafo comercial destacando materiales, rendimiento y portabilidad..."
                 rows="2"
                 density="compact"
               />
@@ -397,7 +355,7 @@ const dialogVisibleUpdate = val => {
                 Cancelar
               </VBtn>
               <VBtn color="primary" type="submit" :loading="isLoading" :disabled="isLoading">
-                Actualizar Ficha Técnica
+                Guardar Cambios
               </VBtn>
             </VCol>
           </VRow>

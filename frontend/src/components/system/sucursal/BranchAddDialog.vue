@@ -1,55 +1,52 @@
 <script setup>
-import { requiredValidator } from '@/utils/validators'
+import { requiredValidator } from "@/utils/validators";
 
 const props = defineProps({
   isDialogVisible: {
     type: Boolean,
     required: true,
   },
-})
+});
 
-const emit = defineEmits([
-  'update:isDialogVisible',
-  'addBranch',
-])
+const emit = defineEmits(["update:isDialogVisible", "addBranch"]);
 
-const code = ref('')
-const name = ref('')
-const type = 'store' // Fijo como tienda comercial
-const city = ref('La Paz')
-const zone = ref('')
-const address = ref('')
-const phone = ref('')
-const email = ref('')
-const google_maps_url = ref('')
-const facebook_url = ref('')
-const schedule_weekdays = ref('09:00 - 19:00')
-const schedule_saturday = ref('09:00 - 19:00')
-const schedule_sunday = ref('Cerrado')
-const allows_sales = ref(true) // Tienda siempre permite ventas
-const is_public = ref(true)    // Tienda siempre visible en web
-const is_active = ref(true)
+const code = ref("");
+const name = ref("");
+const type = "store"; // Fijo como tienda comercial
+const city = ref("La Paz");
+const zone = ref("");
+const address = ref("");
+const phone = ref("");
+const email = ref("");
+const google_maps_url = ref("");
+const facebook_url = ref("");
+const schedule_weekdays = ref("09:00 - 19:00");
+const schedule_saturday = ref("09:00 - 19:00");
+const schedule_sunday = ref("Cerrado");
+const allows_sales = ref(true); // Tienda siempre permite ventas
+const is_public = ref(true); // Tienda siempre visible en web
+const is_active = ref(true);
 
-const isLoading = ref(false)
-const toast = useMaterializeToast()
+const isLoading = ref(false);
+const toast = useMaterializeToast();
 
 const cityOptions = [
-  'La Paz',
-  'Cochabamba',
-  'Santa Cruz',
-  'El Alto',
-  'Oruro',
-  'Potosí',
-  'Sucre',
-  'Tarija',
-  'Beni',
-  'Pando',
-]
+  "La Paz",
+  "Cochabamba",
+  "Santa Cruz",
+  "El Alto",
+  "Oruro",
+  "Potosí",
+  "Sucre",
+  "Tarija",
+  "Beni",
+  "Pando",
+];
 
 const store = async () => {
   if (!code.value || !name.value || !city.value) {
-    toast.showError('Completa los campos obligatorios (*)', 'Validación')
-    return
+    toast.showError("Completa los campos obligatorios (*)", "Validación");
+    return;
   }
 
   const payload = {
@@ -69,58 +66,64 @@ const store = async () => {
     allows_sales: true,
     is_public: Boolean(is_public.value),
     is_active: Boolean(is_active.value),
-  }
+  };
 
   try {
-    isLoading.value = true
-    const response = await $api('/branches', {
-      method: 'POST',
+    isLoading.value = true;
+    const response = await $api("/branches", {
+      method: "POST",
       body: payload,
       onResponse({ response }) {
         if (response.status === 201 || response.status === 200) {
-          toast.showSuccess(response._data.message || 'Sucursal creada correctamente', 'Éxito')
-          resetForm()
-          emit('update:isDialogVisible', false)
-          emit('addBranch', response._data.data)
+          toast.showSuccess(
+            response._data.message || "Sucursal creada correctamente",
+            "Éxito",
+          );
+          resetForm();
+          emit("update:isDialogVisible", false);
+          emit("addBranch", response._data.data);
         } else {
-          toast.showError(response._data.message || 'Error al guardar la sucursal', 'Error')
+          toast.showError(
+            response._data.message || "Error al guardar la sucursal",
+            "Error",
+          );
         }
       },
-    })
+    });
   } catch (error) {
-    console.error(error)
-    toast.showError('Error de conexión con el servidor', 'Error')
+    console.error(error);
+    toast.showError("Error de conexión con el servidor", "Error");
   } finally {
-    isLoading.value = false
+    isLoading.value = false;
   }
-}
+};
 
 const resetForm = () => {
-  code.value = ''
-  name.value = ''
-  city.value = 'La Paz'
-  zone.value = ''
-  address.value = ''
-  phone.value = ''
-  email.value = ''
-  google_maps_url.value = ''
-  facebook_url.value = ''
-  schedule_weekdays.value = '09:00 - 19:00'
-  schedule_saturday.value = '09:00 - 19:00'
-  schedule_sunday.value = 'Cerrado'
-  allows_sales.value = true
-  is_public.value = true
-  is_active.value = true
-}
+  code.value = "";
+  name.value = "";
+  city.value = "La Paz";
+  zone.value = "";
+  address.value = "";
+  phone.value = "";
+  email.value = "";
+  google_maps_url.value = "";
+  facebook_url.value = "";
+  schedule_weekdays.value = "09:00 - 19:00";
+  schedule_saturday.value = "09:00 - 19:00";
+  schedule_sunday.value = "Cerrado";
+  allows_sales.value = true;
+  is_public.value = true;
+  is_active.value = true;
+};
 
 const onFormReset = () => {
-  resetForm()
-  emit('update:isDialogVisible', false)
-}
+  resetForm();
+  emit("update:isDialogVisible", false);
+};
 
-const dialogVisibleUpdate = val => {
-  emit('update:isDialogVisible', val)
-}
+const dialogVisibleUpdate = (val) => {
+  emit("update:isDialogVisible", val);
+};
 </script>
 
 <template>
@@ -131,21 +134,26 @@ const dialogVisibleUpdate = val => {
   >
     <VCard class="pa-sm-8 pa-4">
       <DialogCloseBtn variant="text" size="default" @click="onFormReset" />
-      <VCardItem class="text-center pb-2">
-        <VCardTitle class="text-h4 font-weight-bold mb-2">
-          Nueva Sucursal Comercial (Tienda)
-        </VCardTitle>
-        <p class="text-body-1 text-medium-emphasis">
-          Registra una tienda física para atención al cliente y venta directa
-        </p>
-      </VCardItem>
 
       <VCardText>
+        <div class="text-center pb-8">
+          <VIcon
+            icon="ri-store-2-line"
+            size="48"
+            color="primary"
+            class="mb-3"
+          />
+          <h4 class="text-h4 font-weight-bold mb-2">
+            Nueva Sucursal Comercial
+          </h4>
+        </div>
         <VForm @submit.prevent="store">
           <VRow>
             <!-- 1. IDENTIFICACIÓN DE LA TIENDA -->
             <VCol cols="12">
-              <span class="text-subtitle-1 font-weight-bold text-primary">1. Datos de la Tienda</span>
+              <span class="text-subtitle-1 font-weight-bold text-primary"
+                >1. Datos de la Tienda</span
+              >
               <VDivider class="mt-1 mb-2" />
             </VCol>
 
@@ -204,7 +212,9 @@ const dialogVisibleUpdate = val => {
 
             <!-- 2. CONTACTO COMERCIAL Y REDES -->
             <VCol cols="12" class="mt-2">
-              <span class="text-subtitle-1 font-weight-bold text-primary">2. Contacto y Atención</span>
+              <span class="text-subtitle-1 font-weight-bold text-primary"
+                >2. Contacto y Atención</span
+              >
               <VDivider class="mt-1 mb-2" />
             </VCol>
 
@@ -273,7 +283,9 @@ const dialogVisibleUpdate = val => {
 
             <!-- 3. CONFIGURACIÓN -->
             <VCol cols="12" class="mt-2">
-              <span class="text-subtitle-1 font-weight-bold text-primary">3. Configuración y Visibilidad</span>
+              <span class="text-subtitle-1 font-weight-bold text-primary"
+                >3. Configuración y Visibilidad</span
+              >
               <VDivider class="mt-1 mb-2" />
             </VCol>
 
@@ -300,13 +312,28 @@ const dialogVisibleUpdate = val => {
             </VCol>
 
             <!-- Botones -->
-            <VCol cols="12" class="d-flex gap-3 justify-end mt-4">
-              <VBtn color="secondary" variant="outlined" :disabled="isLoading" @click="onFormReset">
-                Cancelar
+            <VCol cols="12" class="d-flex flex-wrap justify-center gap-4 mt-6">
+              <VBtn
+                type="submit"
+                color="success"
+                class="px-8"
+                :loading="isLoading"
+                :disabled="isLoading"
+              >
+                <VIcon start icon="ri-save-3-fill" />
+                <span class="font-weight-bold">{{
+                  isLoading ? "Guardando..." : "Guardar Sucursal"
+                }}</span>
               </VBtn>
-              <VBtn type="submit" color="success" :loading="isLoading" :disabled="isLoading">
-                <VIcon start icon="ri-save-line" />
-                Guardar Sucursal
+
+              <VBtn
+                color="secondary"
+                class="px-8"
+                :disabled="isLoading"
+                @click="onFormReset"
+              >
+                <VIcon start icon="ri-arrow-left-line" />
+                <span class="font-weight-bold">Cancelar</span>
               </VBtn>
             </VCol>
           </VRow>

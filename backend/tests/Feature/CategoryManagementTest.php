@@ -21,93 +21,87 @@ class CategoryManagementTest extends TestCase
         $this->seed(PermissionsDemoSeeder::class);
     }
 
-    public function test_can_list_categories(): void
+    public function test_can_list_categories_with_grade_rules(): void
     {
         $admin = $this->createAdminUser();
 
-        Category::create([
-            'code' => 'LAPTOP',
-            'name' => 'Laptops',
-            'slug' => 'laptops',
-            'warranty_a_months' => 24,
-            'warranty_b_months' => 12,
-            'warranty_c_months' => 6,
-            'warranty_d_months' => 3,
-            'requires_specs' => true,
-            'is_active' => true,
-        ]);
+        $category = Category::create(['code' => 'LAPTOP', 'name' => 'Laptops', 'slug' => 'laptops']);
+        $category->syncGradeRules();
 
         $response = $this->actingAs($admin, 'api')->getJson('/api/categories');
 
         $response->assertOk()
-            ->assertJsonStructure(['data'])
             ->assertJsonPath('data.data.0.code', 'LAPTOP')
-            ->assertJsonPath('data.data.0.warranty_a_months', 24);
+            ->assertJsonPath('data.data.0.warranties.A', 24)
+            ->assertJsonPath('data.data.0.grade_rules.0.grade', 'A')
+            ->assertJsonPath('data.data.0.grade_rules.0.publish_web', true);
     }
 
-    public function test_can_create_a_category_with_custom_warranties(): void
+    public function test_can_create_a_category_with_custom_grade_rules_and_templates(): void
     {
         $admin = $this->createAdminUser();
 
         $response = $this->actingAs($admin, 'api')->postJson('/api/categories', [
             'code' => 'MONITOR',
             'name' => 'Monitores',
-            'slug' => 'monitores',
-            'warranty_a_months' => 3,
-            'warranty_b_months' => 3,
-            'warranty_c_months' => 3,
-            'warranty_d_months' => 1,
             'requires_specs' => false,
-            'is_active' => true,
+            'grade_rules' => [
+                ['grade' => 'A', 'warranty_months' => 3, 'publish_web' => true],
+                ['grade' => 'D', 'warranty_months' => 1, 'publish_web' => false],
+            ],
+            'attributes_schema' => [
+                ['key' => 'screen_size', 'label' => 'Pulgadas', 'type' => 'select', 'options' => ['24"', '27"'], 'required' => true],
+            ],
+            'variant_schema' => [],
         ]);
 
         $response->assertCreated()
-            ->assertJsonPath('data.code', 'MONITOR')
             ->assertJsonPath('data.requires_specs', false)
-            ->assertJsonPath('data.warranty_a_months', 3);
+            ->assertJsonPath('data.warranties.A', 3)
+            ->assertJsonPath('data.warranties.B', 12) // CAT sin regla enviada toma el valor por defecto
+            ->assertJsonPath('data.warranties.D', 1);
 
-        $this->assertDatabaseHas('categories', [
-            'code' => 'MONITOR',
-            'name' => 'Monitores',
-            'warranty_a_months' => 3,
-        ]);
+        $category = Category::where('code', 'MONITOR')->first();
+        $this->assertEquals(4, $category->gradeRules()->count());
+        $this->assertEquals('screen_size', $category->attributes_schema[0]['key']);
     }
 
-    public function test_can_update_a_category(): void
+    public function test_rejects_invalid_template_definition(): void
     {
         $admin = $this->createAdminUser();
 
-        $category = Category::create([
-            'code' => 'TABLET',
-            'name' => 'Tablets',
-            'slug' => 'tablets',
-            'warranty_a_months' => 6,
-            'warranty_b_months' => 6,
-            'warranty_c_months' => 3,
-            'warranty_d_months' => 1,
-            'requires_specs' => false,
-            'is_active' => true,
-        ]);
+        $this->actingAs($admin, 'api')->postJson('/api/categories', [
+            'code' => 'BAD',
+            'name' => 'Mala',
+            'attributes_schema' => [
+                ['key' => 'Bad Key', 'label' => 'X', 'type' => 'select'],
+            ],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['attributes_schema.0.key', 'attributes_schema.0.options']);
+    }
 
-        $response = $this->actingAs($admin, 'api')->postJson('/api/categories/' . $category->id, [
-            'code' => 'TABLET',
+    public function test_can_update_a_category_and_its_grade_rules(): void
+    {
+        $admin = $this->createAdminUser();
+
+        $category = Category::create(['code' => 'TABLET', 'name' => 'Tablets', 'slug' => 'tablets']);
+        $category->syncGradeRules();
+
+        $response = $this->actingAs($admin, 'api')->postJson('/api/categories/'.$category->id, [
             'name' => 'Tablets y iPads',
-            'warranty_a_months' => 12,
-            'warranty_b_months' => 6,
-            'warranty_c_months' => 3,
-            'warranty_d_months' => 1,
-            'requires_specs' => false,
-            'is_active' => true,
+            'grade_rules' => [['grade' => 'A', 'warranty_months' => 12, 'publish_web' => false]],
         ]);
 
         $response->assertOk()
             ->assertJsonPath('data.name', 'Tablets y iPads')
-            ->assertJsonPath('data.warranty_a_months', 12);
+            ->assertJsonPath('data.warranties.A', 12)
+            ->assertJsonPath('data.warranties.B', 12);
 
-        $this->assertDatabaseHas('categories', [
-            'id' => $category->id,
-            'name' => 'Tablets y iPads',
-            'warranty_a_months' => 12,
+        $this->assertDatabaseHas('category_grade_rules', [
+            'category_id' => $category->id,
+            'grade' => 'A',
+            'warranty_months' => 12,
+            'publish_web' => false,
         ]);
     }
 
@@ -115,31 +109,15 @@ class CategoryManagementTest extends TestCase
     {
         $admin = $this->createAdminUser();
 
-        $category = Category::create([
-            'code' => 'OLD',
-            'name' => 'Obsolescentes',
-            'slug' => 'obsolescentes',
-            'warranty_a_months' => 0,
-            'warranty_b_months' => 0,
-            'warranty_c_months' => 0,
-            'warranty_d_months' => 0,
-            'requires_specs' => false,
-            'is_active' => false,
-        ]);
+        $category = Category::create(['code' => 'OLD', 'name' => 'Obsolescentes', 'slug' => 'obsolescentes', 'is_active' => false]);
 
-        $response = $this->actingAs($admin, 'api')->deleteJson('/api/categories/' . $category->id);
-
-        $response->assertOk();
+        $this->actingAs($admin, 'api')->deleteJson('/api/categories/'.$category->id)->assertOk();
         $this->assertSoftDeleted('categories', ['id' => $category->id]);
     }
 
     private function createAdminUser(): User
     {
-        $user = User::factory()->create([
-            'email' => 'admin@test.local',
-            'state' => 1,
-        ]);
-
+        $user = User::factory()->create(['email' => 'admin@test.local', 'state' => 1]);
         $user->assignRole('Super-Admin');
 
         return $user;

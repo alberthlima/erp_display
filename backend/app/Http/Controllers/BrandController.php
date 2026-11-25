@@ -16,7 +16,7 @@ class BrandController extends Controller
     public function index(Request $request): JsonResponse
     {
         $filters = $request->validate([
-            'search' => ['sometimes', 'string', 'max:255'],
+            'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'is_active' => ['sometimes', 'boolean'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
@@ -25,7 +25,8 @@ class BrandController extends Controller
             ->when(
                 ! empty($filters['search']),
                 fn ($query) => $query->where(function ($query) use ($filters) {
-                    $query->where('name', 'like', '%'.$filters['search'].'%');
+                    $query->where('name', 'ilike', '%'.$filters['search'].'%')
+                        ->orWhere('slug', 'ilike', '%'.$filters['search'].'%');
                 })
             )
             ->when(
@@ -46,8 +47,12 @@ class BrandController extends Controller
         $logo = $request->file('logo');
         unset($data['logo']);
 
+        $data['name'] = mb_strtoupper(trim($data['name']), 'UTF-8');
+
         if (empty($data['slug'])) {
             $data['slug'] = $this->generateUniqueSlug($data['name']);
+        } else {
+            $data['slug'] = Str::slug($data['slug']);
         }
 
         if ($logo !== null) {
@@ -81,6 +86,13 @@ class BrandController extends Controller
         $logo = $request->file('logo');
         unset($data['logo']);
 
+        if (isset($data['name'])) {
+            $data['name'] = mb_strtoupper(trim($data['name']), 'UTF-8');
+        }
+        if (isset($data['slug']) && !empty($data['slug'])) {
+            $data['slug'] = Str::slug($data['slug']);
+        }
+
         $oldLogoPath = $brand->logo_path;
 
         if ($logo !== null) {
@@ -95,9 +107,8 @@ class BrandController extends Controller
 
         $brand->update($data);
 
-        if ($logo !== null && $oldLogoPath !== null
-            && ! Storage::disk('public')->delete($oldLogoPath)) {
-            throw new RuntimeException('No se pudo eliminar el logo anterior de la marca.');
+        if ($logo !== null && $oldLogoPath !== null && Storage::disk('public')->exists($oldLogoPath)) {
+            Storage::disk('public')->delete($oldLogoPath);
         }
 
         return response()->json([

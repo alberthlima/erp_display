@@ -1,79 +1,79 @@
 <script setup>
-import BranchAddDialog from '@/components/system/sucursal/BranchAddDialog.vue'
-import BranchEditDialog from '@/components/system/sucursal/BranchEditDialog.vue'
-import BranchDeleteDialog from '@/components/system/sucursal/BranchDeleteDialog.vue'
+import BranchAddDialog from "@/components/system/sucursal/BranchAddDialog.vue";
+import BranchEditDialog from "@/components/system/sucursal/BranchEditDialog.vue";
+import BranchDeleteDialog from "@/components/system/sucursal/BranchDeleteDialog.vue";
 
 const headers = [
-  { title: 'Código', key: 'code', width: '110px' },
-  { title: 'Nombre de Sucursal', key: 'name' },
-  { title: 'Ciudad', key: 'city', width: '130px' },
-  { title: 'Dirección / Centro Comercial', key: 'address' },
-  { title: 'WhatsApp / Teléfono', key: 'phone', width: '140px' },
-  { title: 'Horario L-V', key: 'scheduleWeekdays', width: '130px' },
-  { title: 'Web / IA', key: 'is_public', width: '110px' },
-  { title: 'Estado', key: 'is_active', width: '110px' },
-  { title: 'Acciones', key: 'action', sortable: false, width: '110px' },
-]
+  { title: "Código", key: "code", width: "110px" },
+  { title: "Nombre de Sucursal", key: "name" },
+  { title: "Ciudad", key: "city", width: "130px" },
+  { title: "Dirección / Centro Comercial", key: "address" },
+  { title: "WhatsApp / Teléfono", key: "phone", width: "140px" },
+  { title: "Horario L-V", key: "scheduleWeekdays", width: "130px" },
+  { title: "Web / IA", key: "is_public", width: "110px" },
+  { title: "Estado", key: "is_active", width: "110px" },
+  { title: "Acciones", key: "action", sortable: false, width: "110px" },
+];
 
-const isBranchAddDialog = ref(false)
-const isBranchEditDialog = ref(false)
-const isBranchDeleteDialog = ref(false)
-const isLoading = ref(false)
-const list_branches = ref([])
-const buscar = ref('')
-const branch_edit = ref(null)
-const branch_delete = ref(null)
+const isBranchAddDialog = ref(false);
+const isBranchEditDialog = ref(false);
+const isBranchDeleteDialog = ref(false);
+const isLoading = ref(false);
+const list_branches = ref([]);
+const buscar = ref("");
+const branch_edit = ref(null);
+const branch_delete = ref(null);
 
 const list = async () => {
   try {
-    isLoading.value = true
+    isLoading.value = true;
     // Filtrar estrictamente solo tiendas comerciales (type=store)
-    let query = '/branches?type=store&per_page=100'
+    let query = "/branches?type=store&per_page=100";
     if (buscar.value) {
-      query += '&search=' + encodeURIComponent(buscar.value)
+      query += "&search=" + encodeURIComponent(buscar.value);
     }
 
     const response = await $api(query, {
-      method: 'GET',
+      method: "GET",
       onResponseError({ response }) {
-        console.error(response._data?.error)
+        console.error(response._data?.error);
       },
-    })
+    });
 
-    const rawData = response.data
+    const rawData = response.data;
     if (rawData && Array.isArray(rawData.data)) {
-      list_branches.value = rawData.data
+      list_branches.value = rawData.data;
     } else if (Array.isArray(rawData)) {
-      list_branches.value = rawData
+      list_branches.value = rawData;
     } else {
-      list_branches.value = []
+      list_branches.value = [];
     }
   } catch (error) {
-    console.error(error)
+    console.error(error);
   } finally {
-    isLoading.value = false
+    isLoading.value = false;
   }
-}
+};
 
-const editItem = item => {
-  isBranchEditDialog.value = true
-  branch_edit.value = item
-}
+const editItem = (item) => {
+  isBranchEditDialog.value = true;
+  branch_edit.value = item;
+};
 
-const deleteItem = item => {
-  isBranchDeleteDialog.value = true
-  branch_delete.value = item
-}
+const deleteItem = (item) => {
+  isBranchDeleteDialog.value = true;
+  branch_delete.value = item;
+};
 
 onMounted(() => {
-  list()
-})
+  list();
+});
 
 definePage({
   meta: {
-    permission: 'listar_sucursal',
+    permission: "listar_sucursal",
   },
-})
+});
 </script>
 
 <template>
@@ -97,7 +97,10 @@ definePage({
                   prepend-inner-icon="ri-search-line"
                   clearable
                   @keyup.enter="list()"
-                  @click:clear="buscar = ''; list()"
+                  @click:clear="
+                    buscar = '';
+                    list();
+                  "
                 />
               </VCol>
 
@@ -114,17 +117,29 @@ definePage({
           <VDataTable
             :headers="headers"
             :items="list_branches"
-            :items-per-page="10"
+            :items-per-page="5"
             :loading="isLoading"
             loading-text="Cargando sucursales..."
             no-data-text="No hay sucursales comerciales registradas"
             class="text-no-wrap"
             :items-per-page-text="'Sucursales por página:'"
             :page-text="'{0}-{1} de {2}'"
+            :items-per-page-options="[
+              { value: 5, title: '5' },
+              { value: 10, title: '10' },
+              { value: 25, title: '25' },
+              { value: 50, title: '50' },
+              { value: -1, title: 'Todo' },
+            ]"
           >
             <!-- Código -->
             <template #item.code="{ item }">
-              <VChip size="small" color="primary" variant="tonal" class="font-weight-bold">
+              <VChip
+                size="small"
+                color="primary"
+                variant="tonal"
+                class="font-weight-bold"
+              >
                 {{ item.code }}
               </VChip>
             </template>
@@ -132,8 +147,14 @@ definePage({
             <!-- Nombre -->
             <template #item.name="{ item }">
               <div class="d-flex flex-column">
-                <span class="font-weight-bold text-high-emphasis">{{ item.name }}</span>
-                <span v-if="item.email" class="text-caption text-medium-emphasis">{{ item.email }}</span>
+                <span class="font-weight-bold text-high-emphasis">{{
+                  item.name
+                }}</span>
+                <span
+                  v-if="item.email"
+                  class="text-caption text-medium-emphasis"
+                  >{{ item.email }}</span
+                >
               </div>
             </template>
 
@@ -144,16 +165,27 @@ definePage({
 
             <!-- Dirección / Zona -->
             <template #item.address="{ item }">
-              <div class="d-flex flex-column" style="max-width: 280px;">
-                <span class="text-truncate">{{ item.address || item.street || '-' }}</span>
-                <span v-if="item.zone" class="text-caption text-medium-emphasis text-truncate">{{ item.zone }}</span>
+              <div class="d-flex flex-column" style="max-width: 280px">
+                <span class="text-truncate">{{
+                  item.address || item.street || "-"
+                }}</span>
+                <span
+                  v-if="item.zone"
+                  class="text-caption text-medium-emphasis text-truncate"
+                  >{{ item.zone }}</span
+                >
               </div>
             </template>
 
             <!-- Teléfono -->
             <template #item.phone="{ item }">
               <div v-if="item.phone" class="d-flex align-center">
-                <VIcon icon="ri-whatsapp-line" size="16" color="success" class="me-1" />
+                <VIcon
+                  icon="ri-whatsapp-line"
+                  size="16"
+                  color="success"
+                  class="me-1"
+                />
                 <span>{{ item.phone }}</span>
               </div>
               <span v-else class="text-disabled">-</span>
@@ -161,7 +193,9 @@ definePage({
 
             <!-- Horario -->
             <template #item.scheduleWeekdays="{ item }">
-              <span class="text-caption">{{ item.scheduleWeekdays || '09:00 - 19:00' }}</span>
+              <span class="text-caption">{{
+                item.scheduleWeekdays || "09:00 - 19:00"
+              }}</span>
             </template>
 
             <!-- Web / IA -->
@@ -171,7 +205,7 @@ definePage({
                 size="small"
                 variant="tonal"
               >
-                {{ item.is_public ? 'Publicada' : 'Privada' }}
+                {{ item.is_public ? "Publicada" : "Privada" }}
               </VChip>
             </template>
 
@@ -182,17 +216,27 @@ definePage({
                 size="small"
                 class="text-capitalize"
               >
-                {{ item.is_active ? 'Activa' : 'Inactiva' }}
+                {{ item.is_active ? "Activa" : "Inactiva" }}
               </VChip>
             </template>
 
             <!-- Acciones -->
             <template #item.action="{ item }">
               <div class="d-flex gap-1">
-                <IconBtn size="small" color="info" variant="tonal" @click="editItem(item)">
+                <IconBtn
+                  size="small"
+                  color="info"
+                  variant="tonal"
+                  @click="editItem(item)"
+                >
                   <VIcon icon="ri-pencil-line" size="20" />
                 </IconBtn>
-                <IconBtn size="small" color="error" variant="tonal" @click="deleteItem(item)">
+                <IconBtn
+                  size="small"
+                  color="error"
+                  variant="tonal"
+                  @click="deleteItem(item)"
+                >
                   <VIcon icon="ri-delete-bin-line" size="20" />
                 </IconBtn>
               </div>

@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Product;
-use App\Models\ProductVariant;
 use App\Models\User;
 use Database\Seeders\PermissionsDemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -24,133 +23,157 @@ class ProductManagementTest extends TestCase
         $this->seed(PermissionsDemoSeeder::class);
     }
 
-    public function test_can_list_products_with_variants_count(): void
+    private function laptopCategory(): Category
     {
-        $admin = $this->createAdminUser();
-        $brand = Brand::create(['name' => 'Lenovo', 'slug' => 'lenovo']);
         $category = Category::create([
-            'code' => 'LAPTOP',
+            'code' => 'LAPTOPS',
             'name' => 'Laptops',
             'slug' => 'laptops',
-            'warranty_a_months' => 24,
-            'warranty_b_months' => 12,
-            'warranty_c_months' => 6,
-            'warranty_d_months' => 3,
-            'requires_specs' => true,
+            'attributes_schema' => [
+                ['key' => 'screen_size', 'label' => 'Pulgadas', 'type' => 'select', 'options' => ['14.0"', '15.6"'], 'required' => true],
+                ['key' => 'is_touch', 'label' => 'Táctil', 'type' => 'boolean'],
+                ['key' => 'ports', 'label' => 'Puertos', 'type' => 'multiselect', 'options' => ['HDMI', 'USB-C']],
+            ],
+            'variant_schema' => [
+                ['key' => 'cpu', 'label' => 'CPU', 'type' => 'combobox'],
+                ['key' => 'ram_gb', 'label' => 'RAM', 'type' => 'select', 'options' => ['8', '16', '32']],
+                ['key' => 'storage_capacity', 'label' => 'Disco', 'type' => 'combobox'],
+            ],
         ]);
+        $category->syncGradeRules();
 
-        $product = Product::create([
-            'brand_id' => $brand->id,
-            'category_id' => $category->id,
-            'model_name' => 'ThinkPad T490',
-            'slug' => 'thinkpad-t490',
-            'sku_base' => 'LEN-T490',
-        ]);
-
-        ProductVariant::create([
-            'product_id' => $product->id,
-            'sku' => 'LEN-T490-I5-16-256-A',
-            'cpu' => 'Intel Core i5-8365U',
-            'ram_gb' => 16,
-            'storage_capacity' => '256GB',
-            'condition_grade' => 'A',
-            'price' => 3800.00,
-            'warranty_months' => 24,
-        ]);
-
-        $response = $this->actingAs($admin, 'api')->getJson('/api/products');
-
-        $response->assertOk()
-            ->assertJsonPath('data.data.0.model_name', 'ThinkPad T490')
-            ->assertJsonPath('data.data.0.variants_count', 1);
+        return $category;
     }
 
-    public function test_can_create_a_product_master(): void
+    private function product(Category $category, string $name = 'ThinkPad T490'): Product
     {
-        $admin = $this->createAdminUser();
-        $brand = Brand::create(['name' => 'Dell', 'slug' => 'dell']);
-        $category = Category::create([
-            'code' => 'DESKTOP',
-            'name' => 'PCs Desktop',
-            'slug' => 'pcs-desktop',
-            'warranty_a_months' => 24,
-            'warranty_b_months' => 12,
-            'warranty_c_months' => 6,
-            'warranty_d_months' => 3,
-            'requires_specs' => true,
-        ]);
+        $brand = Brand::firstOrCreate(['name' => 'Lenovo'], ['slug' => 'lenovo']);
 
-        $response = $this->actingAs($admin, 'api')->postJson('/api/products', [
+        return Product::create([
             'brand_id' => $brand->id,
             'category_id' => $category->id,
-            'model_name' => 'OptiPlex 7070 Micro',
-            'sku_base' => 'DEL-OPT7070M',
-            'commercial_tier' => 'Media / Corporativa',
-            'form_factor' => 'Tiny / Micro',
-        ]);
-
-        $response->assertCreated()
-            ->assertJsonPath('data.model_name', 'OptiPlex 7070 Micro')
-            ->assertJsonPath('data.slug', 'optiplex-7070-micro');
-
-        $this->assertDatabaseHas('products', [
-            'model_name' => 'OptiPlex 7070 Micro',
-            'sku_base' => 'DEL-OPT7070M',
+            'model_name' => $name,
+            'slug' => str($name)->slug(),
+            'specs' => ['screen_size' => '14.0"'],
         ]);
     }
 
-    public function test_can_create_variant_with_auto_calculated_warranty(): void
+    public function test_can_create_product_with_valid_dynamic_specs(): void
     {
         $admin = $this->createAdminUser();
+        $category = $this->laptopCategory();
         $brand = Brand::create(['name' => 'HP', 'slug' => 'hp']);
-        $category = Category::create([
-            'code' => 'LAPTOP',
-            'name' => 'Laptops',
-            'slug' => 'laptops',
-            'warranty_a_months' => 24,
-            'warranty_b_months' => 12,
-            'warranty_c_months' => 6,
-            'warranty_d_months' => 3,
-            'requires_specs' => true,
-        ]);
 
-        $product = Product::create([
+        $this->actingAs($admin, 'api')->postJson('/api/products', [
             'brand_id' => $brand->id,
             'category_id' => $category->id,
             'model_name' => 'EliteBook 840 G6',
-            'slug' => 'elitebook-840-g6',
-            'sku_base' => 'HP-EB840G6',
-        ]);
+            'specs' => ['screen_size' => '14.0"', 'is_touch' => false, 'ports' => ['HDMI', 'USB-C']],
+        ])->assertCreated()
+            ->assertJsonPath('data.specs.screen_size', '14.0"')
+            ->assertJsonPath('data.category.warranties.A', 24);
 
-        // Crear variante CAT B (debe autocalcular 12 meses de garantía)
-        $response = $this->actingAs($admin, 'api')->postJson('/api/variants', [
+        $this->assertEquals(['HDMI', 'USB-C'], Product::first()->specs['ports']);
+    }
+
+    public function test_rejects_invalid_unknown_or_missing_specs(): void
+    {
+        $admin = $this->createAdminUser();
+        $category = $this->laptopCategory();
+        $brand = Brand::create(['name' => 'HP', 'slug' => 'hp']);
+        $base = ['brand_id' => $brand->id, 'category_id' => $category->id, 'model_name' => 'X'];
+
+        // Opción fuera de la lista
+        $this->actingAs($admin, 'api')->postJson('/api/products', $base + ['specs' => ['screen_size' => '99"']])
+            ->assertUnprocessable()->assertJsonValidationErrors('specs.screen_size');
+
+        // Campo requerido ausente
+        $this->actingAs($admin, 'api')->postJson('/api/products', $base + ['specs' => ['is_touch' => true]])
+            ->assertUnprocessable()->assertJsonValidationErrors('specs.screen_size');
+
+        // Clave que la plantilla no define
+        $this->actingAs($admin, 'api')->postJson('/api/products', $base + ['specs' => ['screen_size' => '14.0"', 'foo' => 'bar']])
+            ->assertUnprocessable()->assertJsonValidationErrors('specs');
+
+        $this->assertDatabaseCount('products', 0);
+    }
+
+    public function test_variant_is_pure_hardware_and_dedupes_by_signature(): void
+    {
+        $admin = $this->createAdminUser();
+        $product = $this->product($this->laptopCategory());
+
+        $payload = [
             'product_id' => $product->id,
-            'condition_grade' => 'B',
-            'cpu' => 'Intel Core i5-8265U',
+            'cpu' => 'Intel Core i5-8365U',
             'ram_gb' => 16,
             'storage_capacity' => '256GB',
-            'price' => 3200.00,
-        ]);
+            'prices' => [['grade' => 'A', 'price' => 3800], ['grade' => 'B', 'price' => 3400]],
+        ];
 
-        $response->assertCreated()
-            ->assertJsonPath('data.condition_grade', 'B')
-            ->assertJsonPath('data.warranty_months', 12)
-            ->assertJsonPath('data.price', 3200);
+        $this->actingAs($admin, 'api')->postJson('/api/variants', $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.ram_gb', 16)
+            ->assertJsonPath('data.prices.A', 3800)
+            ->assertJsonPath('data.prices.B', 3400)
+            ->assertJsonMissingPath('data.condition_grade')
+            ->assertJsonMissingPath('data.warranty_months');
 
-        $this->assertDatabaseHas('product_variants', [
-            'product_id' => $product->id,
-            'condition_grade' => 'B',
-            'warranty_months' => 12,
-        ]);
+        // Misma combinación (distinto formato) → rechazada
+        $this->actingAs($admin, 'api')->postJson('/api/variants', ['cpu' => ' intel core i5-8365u '] + $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('variant');
+
+        // RAM fuera de la plantilla
+        $this->actingAs($admin, 'api')->postJson('/api/variants', ['ram_gb' => 12] + $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('ram_gb');
+
+        $this->assertDatabaseCount('product_variants', 1);
+    }
+
+    public function test_price_matrix_can_be_read_and_updated(): void
+    {
+        $admin = $this->createAdminUser();
+        $product = $this->product($this->laptopCategory());
+
+        $variantId = $this->actingAs($admin, 'api')->postJson('/api/variants', [
+            'product_id' => $product->id, 'cpu' => 'i5', 'ram_gb' => 8,
+        ])->assertCreated()->json('data.id');
+
+        $this->actingAs($admin, 'api')->putJson("/api/products/{$product->id}/price-matrix", [
+            'prices' => [
+                ['variant_id' => $variantId, 'grade' => 'A', 'price' => 3700],
+                ['variant_id' => $variantId, 'grade' => 'C', 'price' => 3000],
+            ],
+        ])->assertOk()
+            ->assertJsonPath('data.variants.0.prices.A', 3700)
+            ->assertJsonPath('data.variants.0.prices.B', null)
+            ->assertJsonPath('data.grades.0.warranty_months', 24)
+            ->assertJsonPath('data.grades.2.publish_web', false);
+
+        // Variante ajena al producto
+        $other = $this->product($product->category, 'Otro Modelo');
+        $foreign = $this->actingAs($admin, 'api')->postJson('/api/variants', ['product_id' => $other->id, 'cpu' => 'i7'])
+            ->json('data.id');
+
+        $this->actingAs($admin, 'api')->putJson("/api/products/{$product->id}/price-matrix", [
+            'prices' => [['variant_id' => $foreign, 'grade' => 'A', 'price' => 1]],
+        ])->assertUnprocessable();
+    }
+
+    public function test_product_warranty_override_beats_category_rule(): void
+    {
+        $category = $this->laptopCategory();
+        $product = $this->product($category);
+
+        $this->assertEquals(12, $product->calculateWarrantyForGrade('B'));
+
+        $product->update(['warranty_override_months' => 36]);
+        $this->assertEquals(36, $product->fresh('category.gradeRules')->calculateWarrantyForGrade('B'));
     }
 
     private function createAdminUser(): User
     {
-        $user = User::factory()->create([
-            'email' => 'admin@test.local',
-            'state' => 1,
-        ]);
-
+        $user = User::factory()->create(['email' => 'admin@test.local', 'state' => 1]);
         $user->assignRole('Super-Admin');
 
         return $user;

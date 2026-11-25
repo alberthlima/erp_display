@@ -20,8 +20,8 @@ export default [
     icon: { icon: 'ri-price-tag-3-line' },
   },
   {
-    title: 'Categorías / Tipos',
-    to: { name: 'categorias' },
+    title: 'Tipos de Producto',
+    to: { name: 'tipos-producto' },
     permission: 'listar_categoria',
     icon: { icon: 'ri-apps-2-line' },
   },
@@ -46,8 +46,14 @@ export default [
     icon: { icon: 'ri-building-line' },
   },
   {
+    title: 'Stock por Serial',
+    to: { name: 'inventario' },
+    permission: 'all',
+    icon: { icon: 'ri-barcode-box-line' },
+  },
+  {
     title: 'Ingresos',
-    to: { name: 'second-page' },
+    to: { name: 'ingresos' },
     permission: 'all',
     icon: { icon: 'ri-inbox-archive-line' },
   },
@@ -59,9 +65,15 @@ export default [
   },
   {
     title: 'Traspasos',
-    to: { name: 'second-page' },
+    to: { name: 'traspasos' },
     permission: 'all',
     icon: { icon: 'ri-truck-line' },
+  },
+  {
+    title: 'Salidas Físicas',
+    to: { name: 'salidas' },
+    permission: 'all',
+    icon: { icon: 'ri-logout-box-r-line' },
   },
 
   // ==========================================
@@ -72,14 +84,8 @@ export default [
     permissions: ['listar_sucursal', 'listar_rol', 'listar_usuario', 'all'],
   },
   {
-    title: 'Categorías',
-    to: { name: 'second-page' },
-    permission: 'all',
-    icon: { icon: 'ri-apps-2-line' },
-  },
-  {
-    title: 'Garantía',
-    to: { name: 'second-page' },
+    title: 'Garantías',
+    to: { name: 'garantias' },
     permission: 'all',
     icon: { icon: 'ri-shield-check-line' },
   },

@@ -1,0 +1,374 @@
+<script setup>
+import { requiredValidator } from '@/utils/validators'
+
+const props = defineProps({
+  isDialogVisible: {
+    type: Boolean,
+    required: true,
+  },
+  branches: {
+    type: Array,
+    default: () => [],
+  },
+})
+
+const emit = defineEmits(['update:isDialogVisible', 'exitCreated'])
+
+const code = ref('')
+const branchId = ref(null)
+const type = ref('VENTA')
+const clientName = ref('')
+const clientDocument = ref('')
+const clientPhone = ref('')
+const notes = ref('')
+
+// Unidades disponibles en la sucursal seleccionada
+const availableUnits = ref([])
+const selectedUnits = ref([])
+const serialSearch = ref('')
+const isLoadingUnits = ref(false)
+const isLoadingSubmit = ref(false)
+const toast = useMaterializeToast()
+
+const exitTypes = [
+  { value: 'VENTA', title: 'Venta Directa a Cliente' },
+  { value: 'BAJA_TECNICA', title: 'Baja Técnica / Siniestro (Rojo)' },
+  { value: 'USO_DONANTE', title: 'Desmantelamiento / Para Repuesto (Rosado)' },
+  { value: 'CAMBIO_GARANTIA', title: 'Reposición por Garantía (Azul)' },
+  { value: 'USO_INTERNO', title: 'Asignación Uso Interno / TI' },
+]
+
+const generateCode = () => {
+  const date = new Date()
+  const year = date.getFullYear()
+  const random = Math.floor(1000 + Math.random() * 9000)
+  code.value = `SAL-${year}-${random}`
+}
+
+const loadAvailableUnits = async () => {
+  if (!branchId.value) {
+    availableUnits.value = []
+    selectedUnits.value = []
+    return
+  }
+
+  try {
+    isLoadingUnits.value = true
+    const res = await $api(`/inventory-units?branch_id=${branchId.value}&per_page=100`, {
+      method: 'GET',
+    })
+    const rawData = res.data
+    const all = (rawData && Array.isArray(rawData.data)) ? rawData.data : (Array.isArray(rawData) ? rawData : [])
+    availableUnits.value = all.filter(u => ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'].includes(u.status))
+  } catch (error) {
+    console.error('Error cargando unidades:', error)
+  } finally {
+    isLoadingUnits.value = false
+  }
+}
+
+watch(branchId, () => {
+  loadAvailableUnits()
+})
+
+watch(() => props.isDialogVisible, (val) => {
+  if (val) {
+    generateCode()
+    if (!branchId.value && props.branches.length > 0) {
+      branchId.value = props.branches[0].id
+    }
+  }
+})
+
+const onScanSerial = () => {
+  if (!serialSearch.value) return
+  const clean = serialSearch.value.trim().toUpperCase()
+  const match = availableUnits.value.find(u => u.serial?.toUpperCase() === clean || u.serial_tapa?.toUpperCase() === clean)
+  if (match) {
+    if (!selectedUnits.value.some(u => u.id === match.id)) {
+      selectedUnits.value.push({
+        id: match.id,
+        serial: match.serial,
+        model_name: match.product?.model_name,
+        condition_grade: match.condition_grade,
+        sale_price: match.price || 0,
+        warranty_months: match.warranty?.hardware_months || 12,
+      })
+      toast.showSuccess(`Serial ${match.serial} añadido a la salida`, 'Añadido')
+    } else {
+      toast.showWarning(`El serial ${match.serial} ya está agregado`, 'Ya agregado')
+    }
+    serialSearch.value = ''
+  } else {
+    toast.showError(`El serial ${clean} no se encuentra disponible en esta sucursal`, 'No disponible')
+  }
+}
+
+const removeUnit = (index) => {
+  selectedUnits.value.splice(index, 1)
+}
+
+const totalSaleAmount = computed(() => {
+  return selectedUnits.value.reduce((acc, u) => acc + (Number(u.sale_price) || 0), 0)
+})
+
+const onFormReset = () => {
+  code.value = ''
+  clientName.value = ''
+  clientDocument.value = ''
+  clientPhone.value = ''
+  notes.value = ''
+  selectedUnits.value = []
+  emit('update:isDialogVisible', false)
+}
+
+const storeExit = async () => {
+  if (!code.value || !branchId.value) {
+    toast.showError('Complete los campos obligatorios', 'Validación')
+    return
+  }
+
+  if (selectedUnits.value.length === 0) {
+    toast.showError('Agregue al menos un equipo serializado a la salida', 'Validación')
+    return
+  }
+
+  try {
+    isLoadingSubmit.value = true
+    const payload = {
+      code: code.value.trim().toUpperCase(),
+      branch_id: branchId.value,
+      type: type.value,
+      client_name: clientName.value ? clientName.value.trim() : null,
+      client_document: clientDocument.value ? clientDocument.value.trim() : null,
+      client_phone: clientPhone.value ? clientPhone.value.trim() : null,
+      notes: notes.value ? notes.value.trim() : null,
+      items: selectedUnits.value.map(u => ({
+        inventory_unit_id: u.id,
+        sale_price: Number(u.sale_price) || 0,
+        warranty_months: Number(u.warranty_months) || 0,
+      })),
+    }
+
+    const res = await $api('/inventory-exits', {
+      method: 'POST',
+      body: payload,
+      onResponseError({ response }) {
+        toast.showError(response._data?.message || 'Error al procesar salida', 'Error')
+      },
+    })
+
+    toast.showSuccess(`Salida ${payload.code} registrada exitosamente`, 'Éxito')
+    emit('exitCreated', res.data)
+    onFormReset()
+  } catch (error) {
+    console.error(error)
+  } finally {
+    isLoadingSubmit.value = false
+  }
+}
+</script>
+
+<template>
+  <VDialog
+    :model-value="isDialogVisible"
+    max-width="900"
+    persistent
+    @update:model-value="val => emit('update:isDialogVisible', val)"
+  >
+    <DialogCloseBtn
+      variant="text"
+      size="default"
+      @click="onFormReset"
+    />
+
+    <VCard class="pa-sm-11 pa-3">
+      <div class="text-center mb-6">
+        <VIcon
+          icon="ri-logout-box-r-line"
+          size="48"
+          color="primary"
+          class="mb-3"
+        />
+        <h4 class="text-h4 font-weight-bold mb-2">Registro de Salida Física de Inventario</h4>
+        <p class="text-body-1 text-medium-emphasis">
+          Descargue equipos por venta, donante de piezas, baja técnica o cobertura de garantía.
+        </p>
+      </div>
+
+      <VForm @submit.prevent="storeExit">
+        <VRow>
+          <!-- Código y Tipo de Salida -->
+          <VCol cols="12" sm="4">
+            <VTextField
+              v-model="code"
+              label="Código de Salida *"
+              :rules="[requiredValidator]"
+              prepend-inner-icon="ri-barcode-line"
+            />
+          </VCol>
+
+          <VCol cols="12" sm="4">
+            <VSelect
+              v-model="branchId"
+              :items="branches"
+              item-title="name"
+              item-value="id"
+              label="Sucursal / Almacén de Salida *"
+              :rules="[requiredValidator]"
+              prepend-inner-icon="ri-store-2-line"
+            />
+          </VCol>
+
+          <VCol cols="12" sm="4">
+            <VSelect
+              v-model="type"
+              :items="exitTypes"
+              label="Tipo de Salida *"
+              prepend-inner-icon="ri-shape-line"
+            />
+          </VCol>
+
+          <!-- Datos de Cliente (Visible si es Venta o Garantía) -->
+          <template v-if="['VENTA', 'CAMBIO_GARANTIA'].includes(type)">
+            <VCol cols="12" sm="5">
+              <VTextField
+                v-model="clientName"
+                label="Nombre / Razón Social del Cliente *"
+                placeholder="Ej: Carlos Mendoza"
+                prepend-inner-icon="ri-user-line"
+              />
+            </VCol>
+
+            <VCol cols="12" sm="4">
+              <VTextField
+                v-model="clientDocument"
+                label="CI / NIT"
+                placeholder="Ej: 6842145 LP"
+                prepend-inner-icon="ri-id-card-line"
+              />
+            </VCol>
+
+            <VCol cols="12" sm="3">
+              <VTextField
+                v-model="clientPhone"
+                label="Teléfono / WhatsApp"
+                placeholder="Ej: 78945612"
+                prepend-inner-icon="ri-phone-line"
+              />
+            </VCol>
+          </template>
+
+          <!-- Pistoleo de Seriales -->
+          <VCol cols="12">
+            <VCard variant="outlined" class="pa-3">
+              <div class="d-flex align-center justify-space-between mb-2">
+                <span class="text-subtitle-2 font-weight-bold d-flex align-center">
+                  <VIcon icon="ri-qr-scan-2-line" class="me-1 text-primary" />
+                  Pistolear Equipos a Egresar ({{ availableUnits.length }} disponibles en sucursal)
+                </span>
+                <span v-if="type === 'VENTA'" class="text-subtitle-2 font-weight-bold text-primary">
+                  Total Venta: {{ totalSaleAmount.toLocaleString('es-BO') }} Bs.
+                </span>
+              </div>
+
+              <VTextField
+                v-model="serialSearch"
+                placeholder="Pistolee el serial con la lectora y presione Enter..."
+                density="compact"
+                prepend-inner-icon="ri-barcode-line"
+                class="mb-3"
+                @keyup.enter="onScanSerial"
+              >
+                <template #append-inner>
+                  <VBtn size="small" variant="text" color="primary" @click="onScanSerial">
+                    Añadir
+                  </VBtn>
+                </template>
+              </VTextField>
+
+              <!-- Tabla de Items Agregados -->
+              <VTable v-if="selectedUnits.length > 0" density="compact" class="border rounded">
+                <thead>
+                  <tr>
+                    <th>Serial</th>
+                    <th>Modelo</th>
+                    <th>CAT</th>
+                    <th v-if="type === 'VENTA'" style="width: 140px;">Precio (Bs.)</th>
+                    <th v-if="type === 'VENTA'" style="width: 130px;">Garantía</th>
+                    <th style="width: 50px;"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(u, idx) in selectedUnits" :key="u.id">
+                    <td class="font-weight-bold font-family-monospace text-primary">{{ u.serial }}</td>
+                    <td>{{ u.model_name }}</td>
+                    <td><VChip size="x-small" color="primary">CAT {{ u.condition_grade }}</VChip></td>
+                    <td v-if="type === 'VENTA'">
+                      <VTextField
+                        v-model.number="u.sale_price"
+                        type="number"
+                        density="compact"
+                        hide-details
+                      />
+                    </td>
+                    <td v-if="type === 'VENTA'">
+                      <VTextField
+                        v-model.number="u.warranty_months"
+                        type="number"
+                        density="compact"
+                        hide-details
+                        suffix="m"
+                      />
+                    </td>
+                    <td>
+                      <VBtn icon="ri-delete-bin-line" size="x-small" variant="text" color="error" @click="removeUnit(idx)" />
+                    </td>
+                  </tr>
+                </tbody>
+              </VTable>
+              <div v-else class="text-caption text-medium-emphasis text-center py-2">
+                Pistolee o ingrese los seriales que saldrán del inventario.
+              </div>
+            </VCard>
+          </VCol>
+
+          <!-- Observaciones -->
+          <VCol cols="12">
+            <VTextarea
+              v-model="notes"
+              rows="2"
+              label="Observaciones y Motivo de Salida"
+              placeholder="Detalle o justificación..."
+              prepend-inner-icon="ri-file-text-line"
+            />
+          </VCol>
+
+          <!-- Botones de Acción -->
+          <VCol cols="12" class="d-flex flex-wrap justify-center gap-4 mt-4">
+            <VBtn
+              type="submit"
+              color="success"
+              class="px-8"
+              :loading="isLoadingSubmit"
+              :disabled="isLoadingSubmit || selectedUnits.length === 0"
+            >
+              <VIcon start icon="ri-check-line" />
+              <span class="font-weight-bold">{{ isLoadingSubmit ? 'Procesando...' : 'Confirmar Salida' }}</span>
+            </VBtn>
+
+            <VBtn
+              color="secondary"
+              class="px-8"
+              :disabled="isLoadingSubmit"
+              @click="onFormReset"
+            >
+              <VIcon start icon="ri-arrow-left-line" />
+              <span class="font-weight-bold">Cancelar</span>
+            </VBtn>
+          </VCol>
+        </VRow>
+      </VForm>
+    </VCard>
+  </VDialog>
+</template>

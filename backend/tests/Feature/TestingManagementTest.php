@@ -26,21 +26,13 @@ class TestingManagementTest extends TestCase
         $this->seed(PermissionsDemoSeeder::class);
     }
 
-    public function test_testing_creates_variant_on_the_fly_and_assigns_unit(): void
+    public function test_testing_reuses_one_variant_across_grades_and_resolves_warranty_and_price(): void
     {
         $admin = $this->createAdminUser();
         $branch = Branch::create(['name' => 'Depósito C', 'code' => 'DEP-C', 'city' => 'La Paz', 'type' => 'warehouse']);
         $brand = Brand::create(['name' => 'Lenovo', 'slug' => 'lenovo']);
-        $category = Category::create([
-            'code' => 'LAPTOP',
-            'name' => 'Laptops',
-            'slug' => 'laptops',
-            'warranty_a_months' => 24,
-            'warranty_b_months' => 12,
-            'warranty_c_months' => 6,
-            'warranty_d_months' => 3,
-            'requires_specs' => true,
-        ]);
+        $category = Category::create(['code' => 'LAPTOP', 'name' => 'Laptops', 'slug' => 'laptops']);
+        $category->syncGradeRules([['grade' => 'B', 'warranty_months' => 18, 'publish_web' => true]]);
 
         $product = Product::create([
             'brand_id' => $brand->id,
@@ -50,85 +42,60 @@ class TestingManagementTest extends TestCase
             'sku_base' => 'LEN-T490',
         ]);
 
-        // Verificar que inicialmente hay 0 variantes
-        $this->assertEquals(0, ProductVariant::where('product_id', $product->id)->count());
+        $this->assertEquals(0, ProductVariant::count());
 
-        // 1. Técnico escanea un serial que viene con i7 / 32GB / 1TB SSD / CAT A
-        $response = $this->actingAs($admin, 'api')->postJson('/api/testing/process', [
-            'serial' => 'PF123456',
+        $base = [
             'product_id' => $product->id,
             'branch_id' => $branch->id,
             'cpu' => 'Intel Core i7-8565U',
             'ram_gb' => 32,
             'storage_capacity' => '1TB',
             'storage_type' => 'SSD NVMe',
-            'condition_grade' => 'A',
             'status' => 'DISPONIBLE',
-            'battery_health' => 92,
-        ]);
+        ];
 
-        $response->assertOk()
+        // 1. Primera unidad CAT A: crea la variante al vuelo
+        $this->actingAs($admin, 'api')->postJson('/api/testing/process', $base + [
+            'serial' => 'PF123456', 'condition_grade' => 'A', 'battery_health' => 92,
+        ])->assertOk()
             ->assertJsonPath('variant_created', true)
-            ->assertJsonPath('data.serial', 'PF123456')
-            ->assertJsonPath('data.status', 'DISPONIBLE')
             ->assertJsonPath('data.variant.ram_gb', 32)
-            ->assertJsonPath('data.variant.storage_capacity', '1TB');
+            ->assertJsonPath('data.warranty_months', 24)
+            ->assertJsonPath('data.price', null);
 
-        // La variante se creó automáticamente por detrás
-        $this->assertEquals(1, ProductVariant::where('product_id', $product->id)->count());
-        $variant = ProductVariant::where('product_id', $product->id)->first();
-        $this->assertEquals(24, $variant->warranty_months); // CAT A = 24 meses
+        $variant = ProductVariant::firstOrFail();
 
-        // La unidad física existe en inventario
-        $this->assertDatabaseHas('inventory_units', [
-            'serial' => 'PF123456',
-            'variant_id' => $variant->id,
-            'condition_grade' => 'A',
-            'status' => 'DISPONIBLE',
-            'battery_health' => 92,
-        ]);
+        // 2. Misma configuración pero CAT B: reutiliza la MISMA variante (el CAT no la multiplica)
+        $this->actingAs($admin, 'api')->postJson('/api/testing/process', $base + [
+            'serial' => 'PF123457', 'condition_grade' => 'B',
+        ])->assertOk()
+            ->assertJsonPath('variant_created', false)
+            ->assertJsonPath('data.warranty_months', 18)
+            ->assertJsonPath('data.publish_web', true);
 
-        // 2. Técnico escanea una 2da laptop con la MISMA configuración (debe reutilizar la variante, no duplicar)
-        $response2 = $this->actingAs($admin, 'api')->postJson('/api/testing/process', [
-            'serial' => 'PF654321',
-            'product_id' => $product->id,
-            'branch_id' => $branch->id,
-            'cpu' => 'Intel Core i7-8565U',
-            'ram_gb' => 32,
-            'storage_capacity' => '1TB',
-            'storage_type' => 'SSD NVMe',
-            'condition_grade' => 'A',
-            'status' => 'DISPONIBLE',
-        ]);
-
-        $response2->assertOk()
-            ->assertJsonPath('variant_created', false);
-
-        // La cantidad de variantes sigue siendo 1
-        $this->assertEquals(1, ProductVariant::where('product_id', $product->id)->count());
-        // Pero hay 2 unidades físicas en inventario
+        $this->assertEquals(1, ProductVariant::count());
         $this->assertEquals(2, InventoryUnit::where('variant_id', $variant->id)->count());
-    }
 
-    public function test_can_search_unit_by_serial(): void
-    {
-        $admin = $this->createAdminUser();
+        // 3. Al fijar el precio en la matriz, las unidades existentes lo reflejan sin tocar cada una
+        $this->actingAs($admin, 'api')->putJson("/api/products/{$product->id}/price-matrix", [
+            'prices' => [['variant_id' => $variant->id, 'grade' => 'A', 'price' => 5200]],
+        ])->assertOk();
 
-        // Buscar serial que no existe
-        $response = $this->actingAs($admin, 'api')->getJson('/api/testing/search?serial=INEXISTENTE123');
+        $this->actingAs($admin, 'api')->getJson('/api/testing/search?serial=PF123456')
+            ->assertOk()
+            ->assertJsonPath('data.price', 5200);
 
-        $response->assertOk()
-            ->assertJsonPath('found', false)
-            ->assertJsonPath('serial', 'INEXISTENTE123');
+        // 4. Disco distinto → nueva variante
+        $this->actingAs($admin, 'api')->postJson('/api/testing/process', array_merge($base, [
+            'storage_capacity' => '512GB', 'serial' => 'PF123458', 'condition_grade' => 'A',
+        ]))->assertOk()->assertJsonPath('variant_created', true);
+
+        $this->assertEquals(2, ProductVariant::count());
     }
 
     private function createAdminUser(): User
     {
-        $user = User::factory()->create([
-            'email' => 'admin@test.local',
-            'state' => 1,
-        ]);
-
+        $user = User::factory()->create(['email' => 'admin@test.local', 'state' => 1]);
         $user->assignRole('Super-Admin');
 
         return $user;

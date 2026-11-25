@@ -1,0 +1,315 @@
+<script setup>
+import { requiredValidator } from '@/utils/validators'
+
+const props = defineProps({
+  isDialogVisible: {
+    type: Boolean,
+    required: true,
+  },
+  branches: {
+    type: Array,
+    default: () => [],
+  },
+})
+
+const emit = defineEmits(['update:isDialogVisible', 'transferCreated'])
+
+const code = ref('')
+const fromBranchId = ref(null)
+const toBranchId = ref(null)
+const dispatchNow = ref(true)
+const notes = ref('')
+
+// Unidades disponibles en el almacén origen
+const availableUnits = ref([])
+const selectedUnitIds = ref([])
+const serialSearch = ref('')
+const isLoadingUnits = ref(false)
+const isLoadingSubmit = ref(false)
+const toast = useMaterializeToast()
+
+const generateCode = () => {
+  const date = new Date()
+  const year = date.getFullYear()
+  const random = Math.floor(1000 + Math.random() * 9000)
+  code.value = `TRASP-${year}-${random}`
+}
+
+const loadAvailableUnits = async () => {
+  if (!fromBranchId.value) {
+    availableUnits.value = []
+    selectedUnitIds.value = []
+    return
+  }
+
+  try {
+    isLoadingUnits.value = true
+    const res = await $api(`/inventory-units?branch_id=${fromBranchId.value}&per_page=100`, {
+      method: 'GET',
+    })
+    const rawData = res.data
+    const all = (rawData && Array.isArray(rawData.data)) ? rawData.data : (Array.isArray(rawData) ? rawData : [])
+    // Filtrar unidades que estén disponibles para traspaso
+    availableUnits.value = all.filter(u => ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'].includes(u.status))
+    // Limpiar selecciones no válidas
+    selectedUnitIds.value = selectedUnitIds.value.filter(id => availableUnits.value.some(u => u.id === id))
+  } catch (error) {
+    console.error('Error cargando unidades para traspaso:', error)
+  } finally {
+    isLoadingUnits.value = false
+  }
+}
+
+watch(fromBranchId, () => {
+  loadAvailableUnits()
+})
+
+watch(() => props.isDialogVisible, (val) => {
+  if (val) {
+    generateCode()
+    if (!fromBranchId.value && props.branches.length > 0) {
+      const depC = props.branches.find(b => b.code === 'DEP-C')
+      fromBranchId.value = depC ? depC.id : props.branches[0].id
+    }
+  }
+})
+
+// Pistoleo directo de serial en traspasos
+const onScanSerial = () => {
+  if (!serialSearch.value) return
+  const clean = serialSearch.value.trim().toUpperCase()
+  const match = availableUnits.value.find(u => u.serial?.toUpperCase() === clean || u.serial_tapa?.toUpperCase() === clean)
+  if (match) {
+    if (!selectedUnitIds.value.includes(match.id)) {
+      selectedUnitIds.value.push(match.id)
+      toast.showSuccess(`Serial ${match.serial} añadido al traspaso`, 'Añadido')
+    } else {
+      toast.showWarning(`El serial ${match.serial} ya está seleccionado`, 'Ya agregado')
+    }
+    serialSearch.value = ''
+  } else {
+    toast.showError(`El serial ${clean} no se encuentra disponible en el almacén origen`, 'No disponible')
+  }
+}
+
+const onFormReset = () => {
+  code.value = ''
+  fromBranchId.value = null
+  toBranchId.value = null
+  selectedUnitIds.value = []
+  notes.value = ''
+  emit('update:isDialogVisible', false)
+}
+
+const storeTransfer = async () => {
+  if (!code.value || !fromBranchId.value || !toBranchId.value) {
+    toast.showError('Complete los campos obligatorios del traspaso', 'Validación')
+    return
+  }
+
+  if (fromBranchId.value === toBranchId.value) {
+    toast.showError('El almacén origen y destino no pueden ser el mismo', 'Validación')
+    return
+  }
+
+  if (selectedUnitIds.value.length === 0) {
+    toast.showError('Seleccione al menos una unidad física para traspasar', 'Validación')
+    return
+  }
+
+  try {
+    isLoadingSubmit.value = true
+    const payload = {
+      code: code.value.trim().toUpperCase(),
+      from_branch_id: fromBranchId.value,
+      to_branch_id: toBranchId.value,
+      unit_ids: selectedUnitIds.value,
+      dispatch_now: dispatchNow.value,
+      notes: notes.value ? notes.value.trim() : null,
+    }
+
+    const res = await $api('/transfers', {
+      method: 'POST',
+      body: payload,
+      onResponseError({ response }) {
+        toast.showError(response._data?.message || 'Error al crear traspaso', 'Error')
+      },
+    })
+
+    toast.showSuccess(`Traspaso ${payload.code} registrado exitosamente`, 'Éxito')
+    emit('transferCreated', res.data)
+    onFormReset()
+  } catch (error) {
+    console.error(error)
+  } finally {
+    isLoadingSubmit.value = false
+  }
+}
+</script>
+
+<template>
+  <VDialog
+    :model-value="isDialogVisible"
+    max-width="850"
+    persistent
+    @update:model-value="val => emit('update:isDialogVisible', val)"
+  >
+    <DialogCloseBtn
+      variant="text"
+      size="default"
+      @click="onFormReset"
+    />
+
+    <VCard class="pa-sm-11 pa-3">
+      <div class="text-center mb-6">
+        <VIcon
+          icon="ri-truck-line"
+          size="48"
+          color="primary"
+          class="mb-3"
+        />
+        <h4 class="text-h4 font-weight-bold mb-2">Nuevo Traspaso entre Almacenes / Tiendas</h4>
+        <p class="text-body-1 text-medium-emphasis">
+          Despache equipos físicos serializados entre depósitos centrales y tiendas comerciales.
+        </p>
+      </div>
+
+      <VForm @submit.prevent="storeTransfer">
+        <VRow>
+          <!-- Código de Traspaso -->
+          <VCol cols="12" sm="4">
+            <VTextField
+              v-model="code"
+              label="Código de Traspaso *"
+              :rules="[requiredValidator]"
+              prepend-inner-icon="ri-barcode-line"
+            />
+          </VCol>
+
+          <!-- Almacén Origen -->
+          <VCol cols="12" sm="4">
+            <VSelect
+              v-model="fromBranchId"
+              :items="branches"
+              item-title="name"
+              item-value="id"
+              label="Almacén Origen *"
+              :rules="[requiredValidator]"
+              prepend-inner-icon="ri-building-line"
+            />
+          </VCol>
+
+          <!-- Almacén Destino -->
+          <VCol cols="12" sm="4">
+            <VSelect
+              v-model="toBranchId"
+              :items="branches"
+              item-title="name"
+              item-value="id"
+              label="Sucursal Destino *"
+              :rules="[requiredValidator]"
+              prepend-inner-icon="ri-store-2-line"
+            />
+          </VCol>
+
+          <!-- Escaneo Rápido de Serial para añadir al traspaso -->
+          <VCol cols="12">
+            <VCard variant="outlined" class="pa-3">
+              <div class="d-flex align-center justify-space-between mb-2">
+                <span class="text-subtitle-2 font-weight-bold d-flex align-center">
+                  <VIcon icon="ri-qr-scan-2-line" class="me-1 text-primary" />
+                  Pistolear o Seleccionar Equipos Disponibles ({{ availableUnits.length }} en origen)
+                </span>
+                <VChip size="small" color="primary">
+                  {{ selectedUnitIds.length }} seleccionados
+                </VChip>
+              </div>
+
+              <VTextField
+                v-model="serialSearch"
+                placeholder="Pistolee el serial con la lectora y presione Enter para añadir..."
+                density="compact"
+                prepend-inner-icon="ri-barcode-line"
+                class="mb-3"
+                @keyup.enter="onScanSerial"
+              >
+                <template #append-inner>
+                  <VBtn size="small" variant="text" color="primary" @click="onScanSerial">
+                    Añadir
+                  </VBtn>
+                </template>
+              </VTextField>
+
+              <!-- Lista con Selección Múltiple -->
+              <VAutocomplete
+                v-model="selectedUnitIds"
+                :items="availableUnits"
+                item-title="serial"
+                item-value="id"
+                multiple
+                chips
+                closable-chips
+                label="Equipos Seleccionados para el Traspaso *"
+                placeholder="Seleccione de la lista o pistolee arriba..."
+                :loading="isLoadingUnits"
+              >
+                <template #item="{ props: itemProps, item }">
+                  <VListItem v-bind="itemProps" :subtitle="`${item.raw.product?.model_name || ''} &bull; CAT ${item.raw.condition_grade} &bull; ${item.raw.variant?.cpu || ''}`">
+                    <template #title>
+                      <span class="font-weight-bold font-family-monospace text-primary">{{ item.raw.serial }}</span>
+                    </template>
+                  </VListItem>
+                </template>
+              </VAutocomplete>
+            </VCard>
+          </VCol>
+
+          <!-- Despachar ahora -->
+          <VCol cols="12">
+            <VSwitch
+              v-model="dispatchNow"
+              label="Despachar inmediatamente en tránsito (Unidades cambian a EN_TRANSITO)"
+              color="primary"
+              inset
+            />
+          </VCol>
+
+          <!-- Observaciones -->
+          <VCol cols="12">
+            <VTextarea
+              v-model="notes"
+              rows="2"
+              label="Observaciones del Despacho"
+              placeholder="Nombre del chofer, placas del vehículo o instrucciones especiales de recepción..."
+              prepend-inner-icon="ri-file-text-line"
+            />
+          </VCol>
+
+          <!-- Botones de Acción -->
+          <VCol cols="12" class="d-flex flex-wrap justify-center gap-4 mt-4">
+            <VBtn
+              type="submit"
+              color="success"
+              class="px-8"
+              :loading="isLoadingSubmit"
+              :disabled="isLoadingSubmit || selectedUnitIds.length === 0"
+            >
+              <VIcon start icon="ri-truck-fill" />
+              <span class="font-weight-bold">{{ isLoadingSubmit ? 'Procesando...' : 'Crear y Despachar Traspaso' }}</span>
+            </VBtn>
+
+            <VBtn
+              color="secondary"
+              class="px-8"
+              :disabled="isLoadingSubmit"
+              @click="onFormReset"
+            >
+              <VIcon start icon="ri-arrow-left-line" />
+              <span class="font-weight-bold">Cancelar</span>
+            </VBtn>
+          </VCol>
+        </VRow>
+      </VForm>
+    </VCard>
+  </VDialog>
+</template>

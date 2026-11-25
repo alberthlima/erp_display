@@ -1,77 +1,77 @@
 <script setup>
-import WarehouseAddDialog from '@/components/system/almacen/WarehouseAddDialog.vue'
-import WarehouseEditDialog from '@/components/system/almacen/WarehouseEditDialog.vue'
-import WarehouseDeleteDialog from '@/components/system/almacen/WarehouseDeleteDialog.vue'
+import WarehouseAddDialog from "@/components/system/almacen/WarehouseAddDialog.vue";
+import WarehouseEditDialog from "@/components/system/almacen/WarehouseEditDialog.vue";
+import WarehouseDeleteDialog from "@/components/system/almacen/WarehouseDeleteDialog.vue";
 
 const headers = [
-  { title: 'Código', key: 'code', width: '120px' },
-  { title: 'Nombre del Almacén', key: 'name' },
-  { title: 'Ciudad', key: 'city', width: '140px' },
-  { title: 'Zona / Sector', key: 'zone', width: '160px' },
-  { title: 'Dirección Física y Detalle Operativo', key: 'address' },
-  { title: 'Estado', key: 'is_active', width: '120px' },
-  { title: 'Acciones', key: 'action', sortable: false, width: '120px' },
-]
+  { title: "Código", key: "code", width: "120px" },
+  { title: "Nombre del Almacén", key: "name" },
+  { title: "Ciudad", key: "city", width: "140px" },
+  { title: "Zona / Sector", key: "zone", width: "160px" },
+  { title: "Dirección Física y Detalle Operativo", key: "address" },
+  { title: "Estado", key: "is_active", width: "120px" },
+  { title: "Acciones", key: "action", sortable: false, width: "120px" },
+];
 
-const isWarehouseAddDialog = ref(false)
-const isWarehouseEditDialog = ref(false)
-const isWarehouseDeleteDialog = ref(false)
-const isLoading = ref(false)
-const list_warehouses = ref([])
-const buscar = ref('')
-const warehouse_edit = ref(null)
-const warehouse_delete = ref(null)
+const isWarehouseAddDialog = ref(false);
+const isWarehouseEditDialog = ref(false);
+const isWarehouseDeleteDialog = ref(false);
+const isLoading = ref(false);
+const list_warehouses = ref([]);
+const buscar = ref("");
+const warehouse_edit = ref(null);
+const warehouse_delete = ref(null);
 
 const list = async () => {
   try {
-    isLoading.value = true
+    isLoading.value = true;
     // Filtrar estrictamente solo almacenes y depósitos (type=warehouse)
-    let query = '/branches?type=warehouse&per_page=100'
+    let query = "/branches?type=warehouse&per_page=100";
     if (buscar.value) {
-      query += '&search=' + encodeURIComponent(buscar.value)
+      query += "&search=" + encodeURIComponent(buscar.value);
     }
 
     const response = await $api(query, {
-      method: 'GET',
+      method: "GET",
       onResponseError({ response }) {
-        console.error(response._data?.error)
+        console.error(response._data?.error);
       },
-    })
+    });
 
-    const rawData = response.data
+    const rawData = response.data;
     if (rawData && Array.isArray(rawData.data)) {
-      list_warehouses.value = rawData.data
+      list_warehouses.value = rawData.data;
     } else if (Array.isArray(rawData)) {
-      list_warehouses.value = rawData
+      list_warehouses.value = rawData;
     } else {
-      list_warehouses.value = []
+      list_warehouses.value = [];
     }
   } catch (error) {
-    console.error(error)
+    console.error(error);
   } finally {
-    isLoading.value = false
+    isLoading.value = false;
   }
-}
+};
 
-const editItem = item => {
-  warehouse_edit.value = item
-  isWarehouseEditDialog.value = true
-}
+const editItem = (item) => {
+  warehouse_edit.value = item;
+  isWarehouseEditDialog.value = true;
+};
 
-const deleteItem = item => {
-  warehouse_delete.value = item
-  isWarehouseDeleteDialog.value = true
-}
+const deleteItem = (item) => {
+  warehouse_delete.value = item;
+  isWarehouseDeleteDialog.value = true;
+};
 
 onMounted(() => {
-  list()
-})
+  list();
+});
 
 definePage({
   meta: {
-    permission: 'listar_almacen',
+    permission: "listar_almacen",
   },
-})
+});
 </script>
 
 <template>
@@ -80,7 +80,11 @@ definePage({
       <VCol cols="12">
         <VCard>
           <VCardTitle class="d-flex align-center">
-            <VIcon icon="ri-building-line" size="24" class="me-2 text-primary" />
+            <VIcon
+              icon="ri-building-line"
+              size="24"
+              class="me-2 text-primary"
+            />
             <span>Gestión de Almacenes y Depósitos</span>
           </VCardTitle>
 
@@ -95,7 +99,10 @@ definePage({
                   prepend-inner-icon="ri-search-line"
                   clearable
                   @keyup.enter="list()"
-                  @click:clear="buscar = ''; list()"
+                  @click:clear="
+                    buscar = '';
+                    list();
+                  "
                 />
               </VCol>
 
@@ -112,17 +119,29 @@ definePage({
           <VDataTable
             :headers="headers"
             :items="list_warehouses"
-            :items-per-page="10"
+            :items-per-page="5"
             :loading="isLoading"
             loading-text="Cargando almacenes..."
             no-data-text="No hay almacenes ni depósitos registrados"
             class="text-no-wrap"
             :items-per-page-text="'Almacenes por página:'"
             :page-text="'{0}-{1} de {2}'"
+            :items-per-page-options="[
+              { value: 5, title: '5' },
+              { value: 10, title: '10' },
+              { value: 25, title: '25' },
+              { value: 50, title: '50' },
+              { value: -1, title: 'Todo' },
+            ]"
           >
             <!-- Código -->
             <template #item.code="{ item }">
-              <VChip size="small" color="warning" variant="tonal" class="font-weight-bold">
+              <VChip
+                size="small"
+                color="warning"
+                variant="tonal"
+                class="font-weight-bold"
+              >
                 {{ item.code }}
               </VChip>
             </template>
@@ -133,7 +152,9 @@ definePage({
                 <VAvatar size="30" color="warning" variant="tonal" class="me-2">
                   <VIcon icon="ri-building-line" size="16" />
                 </VAvatar>
-                <span class="font-weight-bold text-high-emphasis">{{ item.name }}</span>
+                <span class="font-weight-bold text-high-emphasis">{{
+                  item.name
+                }}</span>
               </div>
             </template>
 
@@ -144,13 +165,16 @@ definePage({
 
             <!-- Zona -->
             <template #item.zone="{ item }">
-              <span class="text-medium-emphasis">{{ item.zone || '-' }}</span>
+              <span class="text-medium-emphasis">{{ item.zone || "-" }}</span>
             </template>
 
             <!-- Dirección / Detalle -->
             <template #item.address="{ item }">
-              <span class="text-truncate" style="max-width: 320px; display: inline-block;">
-                {{ item.address || item.street || '-' }}
+              <span
+                class="text-truncate"
+                style="max-width: 320px; display: inline-block"
+              >
+                {{ item.address || item.street || "-" }}
               </span>
             </template>
 
@@ -161,17 +185,27 @@ definePage({
                 size="small"
                 class="text-capitalize"
               >
-                {{ item.is_active ? 'Operativo' : 'Inactivo' }}
+                {{ item.is_active ? "Operativo" : "Inactivo" }}
               </VChip>
             </template>
 
             <!-- Acciones -->
             <template #item.action="{ item }">
               <div class="d-flex gap-1">
-                <IconBtn size="small" color="info" variant="tonal" @click="editItem(item)">
+                <IconBtn
+                  size="small"
+                  color="info"
+                  variant="tonal"
+                  @click="editItem(item)"
+                >
                   <VIcon icon="ri-pencil-line" size="20" />
                 </IconBtn>
-                <IconBtn size="small" color="error" variant="tonal" @click="deleteItem(item)">
+                <IconBtn
+                  size="small"
+                  color="error"
+                  variant="tonal"
+                  @click="deleteItem(item)"
+                >
                   <VIcon icon="ri-delete-bin-line" size="20" />
                 </IconBtn>
               </div>

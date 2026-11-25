@@ -6,14 +6,18 @@ use App\Http\Requests\ProcessTestingRequest;
 use App\Models\Branch;
 use App\Models\InventoryUnit;
 use App\Models\Product;
-use App\Models\ProductVariant;
+use App\Services\VariantService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Storage;
 
 class TestingController extends Controller
 {
+    public function __construct(private readonly VariantService $variants)
+    {
+    }
+
     /**
      * Búsqueda rápida de serial en la mesa de testeo.
      */
@@ -29,7 +33,7 @@ class TestingController extends Controller
             ->where('serial', $serial)
             ->orWhere('serial_tapa', $serial)
             ->orWhere('serial_alias', $serial)
-            ->with(['product.brand', 'product.category', 'variant', 'branch'])
+            ->with(['product.brand', 'product.category.gradeRules', 'variant.prices', 'branch'])
             ->first();
 
         if (! $unit) {
@@ -48,7 +52,7 @@ class TestingController extends Controller
 
     /**
      * Procesar equipo en mesa de testeo:
-     * Compara / Crea variante al vuelo y asigna la unidad física en inventario.
+     * detecta/crea la variante técnica al vuelo y asigna la unidad física con su CAT.
      */
     public function processUnit(ProcessTestingRequest $request): JsonResponse
     {
@@ -56,9 +60,9 @@ class TestingController extends Controller
         $serial = strtoupper(trim($data['serial']));
 
         return DB::transaction(function () use ($data, $serial) {
-            $product = Product::with('category')->findOrFail($data['product_id']);
+            $product = Product::with('category.gradeRules')->findOrFail($data['product_id']);
 
-            // 1. Determinar el almacén destino (por defecto Almacén Calatayud DEP-C)
+            // 1. Almacén destino (por defecto Almacén Calatayud DEP-C)
             $branchId = $data['branch_id'] ?? null;
             if (! $branchId) {
                 $defaultBranch = Branch::where('code', 'DEP-C')->first()
@@ -67,32 +71,11 @@ class TestingController extends Controller
                 $branchId = $defaultBranch->id;
             }
 
-            // 2. COMPARATIVA Y CREACIÓN AL VUELO DE LA VARIANTE
-            $cpu = ! empty($data['cpu']) ? trim($data['cpu']) : null;
-            $ramGb = ! empty($data['ram_gb']) ? (int) $data['ram_gb'] : null;
-            $storageCapacity = ! empty($data['storage_capacity']) ? trim($data['storage_capacity']) : null;
+            // 2. Variante técnica (solo hardware): se reutiliza o se crea al vuelo
+            [$variant, $variantCreated] = $this->variants->findOrCreate($product, $data);
+
+            // 3. Unidad física: aquí vive el CAT
             $grade = strtoupper($data['condition_grade']);
-
-            // Buscar si ya existe la variante con esa combinación técnica exacta
-            $variant = ProductVariant::firstOrCreate(
-                [
-                    'product_id' => $product->id,
-                    'cpu' => $cpu,
-                    'ram_gb' => $ramGb,
-                    'storage_capacity' => $storageCapacity,
-                    'condition_grade' => $grade,
-                ],
-                [
-                    'sku' => $this->generateVariantSku($product, $cpu, $ramGb, $storageCapacity, $grade),
-                    'storage_type' => $data['storage_type'] ?? 'SSD NVMe',
-                    'gpu' => ! empty($data['gpu']) ? trim($data['gpu']) : 'Integrada',
-                    'warranty_months' => $product->calculateWarrantyForGrade($grade),
-                    'price' => 0.00, // Queda lista para fijación masiva de precios
-                    'is_active' => true,
-                ]
-            );
-
-            // 3. REGISTRO / ACTUALIZACIÓN DE LA UNIDAD FÍSICA
             $isApproved = in_array($data['status'], ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE']);
 
             $unit = InventoryUnit::updateOrCreate(
@@ -115,12 +98,12 @@ class TestingController extends Controller
                 ]
             );
 
-            $unit->load(['product.brand', 'product.category', 'variant', 'branch', 'tester']);
+            $unit->load(['product.brand', 'product.category.gradeRules', 'variant.prices', 'branch', 'tester']);
 
             return response()->json([
                 'message' => 'Equipo procesado e ingresado al inventario correctamente.',
                 'data' => $this->unitData($unit),
-                'variant_created' => $variant->wasRecentlyCreated,
+                'variant_created' => $variantCreated,
             ], 200);
         });
     }
@@ -144,7 +127,7 @@ class TestingController extends Controller
             ->count();
 
         $recentUnits = InventoryUnit::query()
-            ->with(['product.brand', 'variant', 'branch'])
+            ->with(['product.brand', 'product.category.gradeRules', 'variant.prices', 'branch'])
             ->latest('tested_at')
             ->limit(15)
             ->get()
@@ -159,27 +142,6 @@ class TestingController extends Controller
             ],
             'recent' => $recentUnits,
         ]);
-    }
-
-    private function generateVariantSku(Product $product, ?string $cpu, ?int $ramGb, ?string $storage, string $grade): string
-    {
-        $parts = [
-            $product->sku_base ?: Str::slug($product->model_name),
-            $cpu ? Str::slug($cpu) : null,
-            $ramGb ? $ramGb.'GB' : null,
-            $storage ? Str::slug($storage) : null,
-            'CAT-'.$grade,
-        ];
-
-        $baseSku = strtoupper(implode('-', array_filter($parts)));
-        $sku = $baseSku;
-        $suffix = 2;
-
-        while (ProductVariant::where('sku', $sku)->exists()) {
-            $sku = $baseSku.'-'.$suffix++;
-        }
-
-        return $sku;
     }
 
     private function unitData(InventoryUnit $unit): array
@@ -197,23 +159,28 @@ class TestingController extends Controller
             'battery_cycles' => $unit->battery_cycles,
             'is_approved' => (bool) $unit->is_approved,
             'tested_at' => $unit->tested_at?->format('d/m/Y H:i'),
+            'price' => $unit->effectivePrice(),
+            'warranty_months' => $unit->warrantyMonths(),
+            'publish_web' => (bool) $unit->product?->category?->publishesGrade($unit->condition_grade),
             'product' => $unit->product ? [
                 'id' => $unit->product->id,
                 'model_name' => $unit->product->model_name,
                 'sku_base' => $unit->product->sku_base,
                 'brand_name' => $unit->product->brand?->name,
                 'category_name' => $unit->product->category?->name,
-                'cover_image_url' => $unit->product->cover_image_path ? \Storage::disk('public')->url($unit->product->cover_image_path) : null,
+                'cover_image_url' => $unit->product->cover_image_path
+                    ? Storage::disk('public')->url($unit->product->cover_image_path)
+                    : null,
             ] : null,
             'variant' => $unit->variant ? [
                 'id' => $unit->variant->id,
                 'sku' => $unit->variant->sku,
+                'label' => $this->variants->label($unit->variant),
                 'cpu' => $unit->variant->cpu,
                 'ram_gb' => $unit->variant->ram_gb,
                 'storage_capacity' => $unit->variant->storage_capacity,
                 'storage_type' => $unit->variant->storage_type,
-                'price' => (float) $unit->variant->price,
-                'warranty_months' => (int) $unit->variant->warranty_months,
+                'variant_attrs' => $unit->variant->variant_attrs ?? (object) [],
             ] : null,
             'branch' => $unit->branch ? [
                 'id' => $unit->branch->id,

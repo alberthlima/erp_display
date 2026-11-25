@@ -357,6 +357,22 @@
     "optionalImageValidator": true,
     "optionalPdfValidator": true,
     "pdfValidator": true,
-    "selectValidator": true
+    "selectValidator": true,
+    "FIELD_TYPES": true,
+    "GRADES": true,
+    "GRADE_COLORS": true,
+    "OPTION_TYPES": true,
+    "VARIANT_COLUMN_KEYS": true,
+    "buildDefaults": true,
+    "defaultGradeRules": true,
+    "formatBs": true,
+    "joinVariantValues": true,
+    "newSchemaField": true,
+    "normalizeGradeRules": true,
+    "normalizeSchema": true,
+    "sanitizeGradeRules": true,
+    "sanitizeSchema": true,
+    "slugifyKey": true,
+    "splitVariantValues": true
   }
 }

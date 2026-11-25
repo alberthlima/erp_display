@@ -226,14 +226,24 @@ definePage({
               <!-- Especificaciones Chasis -->
               <template #[`item.specs`]="{ item }">
                 <div class="d-flex flex-column text-caption py-1">
-                  <span v-if="item.screen_size || item.screen_resolution">
-                    Pantalla: {{ item.screen_size || '' }} {{ item.screen_resolution || '' }}
-                    <strong v-if="item.is_touch" class="text-primary">(Táctil)</strong>
+                  <span v-if="item.specs?.processor_model" class="font-weight-medium text-high-emphasis">
+                    <VIcon icon="ri-cpu-line" size="14" class="me-1 text-primary" />
+                    {{ item.specs.processor_model }}
                   </span>
-                  <span v-if="item.keyboard_type && item.keyboard_type !== 'No Aplica'">
+                  <span v-if="item.specs?.screen_size || item.screen_size">
+                    Pantalla: {{ item.specs?.screen_size || item.screen_size }} {{ item.specs?.screen_resolution || item.screen_resolution || '' }}
+                    <strong v-if="item.specs?.is_touch ?? item.is_touch" class="text-primary">(Táctil)</strong>
+                  </span>
+                  <span v-if="item.specs?.panel_type || item.screen_type">
+                    Panel: {{ item.specs?.panel_type || item.screen_type }}
+                  </span>
+                  <span v-if="item.specs?.power_supply">
+                    Fuente: {{ item.specs.power_supply }}
+                  </span>
+                  <span v-if="item.keyboard_type && item.keyboard_type !== 'No Aplica' && !item.specs?.processor_model">
                     Teclado: {{ item.keyboard_type }}
                   </span>
-                  <span v-if="item.form_factor && !item.screen_size">
+                  <span v-if="item.form_factor && !item.screen_size && !item.specs?.screen_size">
                     Form Factor: {{ item.form_factor }}
                   </span>
                 </div>

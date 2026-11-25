@@ -2,19 +2,30 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\BuildsVariantRules;
+use App\Models\Product;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class ProcessTestingRequest extends FormRequest
 {
+    use BuildsVariantRules;
+
     public function authorize(): bool
     {
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $this->decodeJsonInputs(['variant_attrs']);
+    }
+
     public function rules(): array
     {
-        return [
+        $category = Product::with('category')->find($this->input('product_id'))?->category;
+
+        return array_merge([
             'serial' => ['required', 'string', 'max:100'],
             'product_id' => ['required', 'exists:products,id'],
             'branch_id' => ['nullable', 'exists:branches,id'],
@@ -35,18 +46,12 @@ class ProcessTestingRequest extends FormRequest
                     'USO_INTERNO',
                 ]),
             ],
-            // Hardware Specs (al vuelo)
-            'cpu' => ['nullable', 'string', 'max:100'],
-            'ram_gb' => ['nullable', 'integer', 'min:0', 'max:512'],
-            'storage_capacity' => ['nullable', 'string', 'max:50'],
-            'storage_type' => ['nullable', 'string', 'max:50'],
-            'gpu' => ['nullable', 'string', 'max:100'],
 
-            // Diagnóstico y Batería
+            // Diagnóstico y batería
             'defects' => ['nullable', 'array'],
             'details' => ['nullable', 'string'],
             'battery_health' => ['nullable', 'integer', 'min:0', 'max:100'],
             'battery_cycles' => ['nullable', 'integer', 'min:0'],
-        ];
+        ], $this->variantRules($category));
     }
 }

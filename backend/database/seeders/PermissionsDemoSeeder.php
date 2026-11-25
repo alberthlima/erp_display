@@ -68,6 +68,16 @@ class PermissionsDemoSeeder extends Seeder
             'listar_testing',
             'aprobar_testing',
             'listar_inventario',
+            'listar_lotes',
+            'registrar_lotes',
+            'editar_lotes',
+            'listar_traspasos',
+            'registrar_traspasos',
+            'recibir_traspasos',
+            'listar_salidas',
+            'registrar_salidas',
+            'listar_garantias',
+            'gestionar_garantias',
         ];
 
         $permissions = collect($permissionNames)->map(
