@@ -11,7 +11,9 @@ use App\Models\InventoryUnit;
 use App\Models\Product;
 use App\Models\Transfer;
 use App\Models\User;
+use Database\Seeders\PermissionsDemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
 class InventoryMovementTest extends TestCase
@@ -27,7 +29,11 @@ class InventoryMovementTest extends TestCase
     {
         parent::setUp();
 
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $this->seed(PermissionsDemoSeeder::class);
+
         $this->user = User::factory()->create();
+        $this->user->assignRole('Super-Admin');
         $this->actingAs($this->user, 'api');
 
         $brand = Brand::create(['name' => 'Lenovo', 'slug' => 'lenovo', 'is_active' => true]);
@@ -134,6 +140,7 @@ class InventoryMovementTest extends TestCase
             'serial' => 'SN-SALE-01',
             'condition_grade' => 'A',
             'status' => 'DISPONIBLE',
+            'is_approved' => true,
         ]);
 
         $exitResponse = $this->postJson('/api/inventory-exits', [

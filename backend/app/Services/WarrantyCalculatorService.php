@@ -116,7 +116,7 @@ class WarrantyCalculatorService
             $appliedRuleId = $categoryRule->id;
         }
 
-        // Si aún no hay regla específica en warranty_rules, consultar compatibilidad con category_grade_rules o default
+        // Si aún no hay regla específica en warranty_rules, consultar garantía por defecto de la categoría
         if ($hardwareMonths === null && $categoryId) {
             $category = \App\Models\Category::find($categoryId);
             if ($category) {

@@ -13,6 +13,7 @@ const list_branches = ref([])
 const stats = ref({
   tested_today: 0,
   available_today: 0,
+  pending_approval_today: 0,
   waiting_parts_today: 0,
   donor_today: 0,
 })
@@ -23,17 +24,17 @@ const form = ref({
   serial: '',
   product_id: null,
   branch_id: null,
-  cpu: 'Intel Core i5',
-  ram_gb: 16,
-  storage_capacity: '256GB',
-  storage_type: 'SSD NVMe',
-  gpu: 'Integrada',
+  cpu: null,
+  ram_gb: null,
+  storage_capacity: null,
+  storage_type: null,
+  gpu: null,
   condition_grade: 'A',
   status: 'DISPONIBLE',
   defects: [],
   details: '',
-  battery_health: 85,
-  battery_cycles: 120,
+  battery_health: null,
+  battery_cycles: null,
 })
 
 // Opciones rápidas de Hardware
@@ -43,6 +44,7 @@ const storageTypes = ['SSD NVMe', 'SSD SATA', 'HDD']
 const grades = [
   { value: 'A', title: 'CAT A (Excelente)', color: 'success' },
   { value: 'B', title: 'CAT B (Muy Bueno)', color: 'info' },
+  { value: 'C+', title: 'CAT C+ (Bueno con Detalle Leve)', color: 'amber-darken-2' },
   { value: 'C', title: 'CAT C (Detalles)', color: 'warning' },
   { value: 'D', title: 'CAT D (Outlet / Falla)', color: 'secondary' },
 ]
@@ -209,6 +211,13 @@ const resetFormForNextScan = () => {
   form.value.details = ''
   form.value.status = 'DISPONIBLE'
   form.value.condition_grade = 'A'
+  form.value.cpu = null
+  form.value.ram_gb = null
+  form.value.storage_capacity = null
+  form.value.storage_type = null
+  form.value.gpu = null
+  form.value.battery_health = null
+  form.value.battery_cycles = null
 
   // Mantener el modelo actual por comodidad si el lote es del mismo modelo
   // Enfocar barra de escaneo
@@ -251,6 +260,7 @@ const gradeBadgeColor = grade => {
   switch (grade) {
     case 'A': return 'success'
     case 'B': return 'info'
+    case 'C+': return 'amber-darken-2'
     case 'C': return 'warning'
     case 'D': return 'secondary'
     default: return 'primary'
@@ -288,6 +298,9 @@ onMounted(() => {
             <div>
               <div class="text-caption text-medium-emphasis">Disponibles Venta</div>
               <h3 class="text-h4 font-weight-bold mt-1 text-success">{{ stats.available_today }}</h3>
+              <span v-if="stats.pending_approval_today" class="text-caption">
+                + {{ stats.pending_approval_today }} por aprobar
+              </span>
             </div>
             <VIcon icon="ri-checkbox-circle-line" size="36" color="success" />
           </div>
@@ -412,7 +425,7 @@ onMounted(() => {
                     <!-- RAM Rápida -->
                     <VCol cols="12" sm="4">
                       <div class="d-flex flex-column gap-1">
-                        <span class="text-caption text-medium-emphasis">Memoria RAM: <strong>{{ form.ram_gb }} GB</strong></span>
+                        <span class="text-caption text-medium-emphasis">Memoria RAM: <strong>{{ form.ram_gb ? form.ram_gb + ' GB' : 'Sin especificar' }}</strong></span>
                         <div class="d-flex gap-1">
                           <VBtn
                             v-for="ram in commonRams"
@@ -431,7 +444,7 @@ onMounted(() => {
                     <!-- Disco Rápido -->
                     <VCol cols="12" sm="4">
                       <div class="d-flex flex-column gap-1">
-                        <span class="text-caption text-medium-emphasis">Almacenamiento: <strong>{{ form.storage_capacity }}</strong></span>
+                        <span class="text-caption text-medium-emphasis">Almacenamiento: <strong>{{ form.storage_capacity || 'Sin especificar' }}</strong></span>
                         <div class="d-flex gap-1">
                           <VBtn
                             v-for="st in commonStorages"
@@ -598,6 +611,15 @@ onMounted(() => {
               <VListItemSubtitle class="text-caption mt-1">
                 <div>{{ unit.product?.model_name }} • {{ unit.variant?.cpu || '' }} {{ unit.variant?.ram_gb ? unit.variant.ram_gb + 'GB' : '' }}</div>
                 <div class="text-medium-emphasis">{{ unit.tested_at }} • {{ unit.branch?.name }}</div>
+                <VChip
+                  v-if="!unit.is_approved"
+                  size="x-small"
+                  color="warning"
+                  variant="tonal"
+                  class="mt-1"
+                >
+                  Pendiente de calidad
+                </VChip>
               </VListItemSubtitle>
             </VListItem>
           </VList>

@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class InventoryUnit extends Model
@@ -111,6 +112,22 @@ class InventoryUnit extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    /**
+     * Historial unificado de movimientos de stock.
+     */
+    public function movements(): HasMany
+    {
+        return $this->hasMany(StockMovement::class, 'inventory_unit_id')->latest('id');
+    }
+
+    /**
+     * Historial de cambios de grado estético (CAT).
+     */
+    public function gradeHistory(): HasMany
+    {
+        return $this->hasMany(UnitGradeHistory::class, 'inventory_unit_id')->latest('id');
     }
 
     /**

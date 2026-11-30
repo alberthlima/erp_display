@@ -13,6 +13,7 @@ class TransferUnit extends Model
     protected $fillable = [
         'transfer_id',
         'inventory_unit_id',
+        'previous_status',
         'status',
         'notes',
     ];

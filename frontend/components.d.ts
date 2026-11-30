@@ -61,6 +61,8 @@ declare module 'vue' {
     ProductAddDialog: typeof import('./src/components/system/fichas/ProductAddDialog.vue')['default']
     ProductDeleteDialog: typeof import('./src/components/system/fichas/ProductDeleteDialog.vue')['default']
     ProductEditDialog: typeof import('./src/components/system/fichas/ProductEditDialog.vue')['default']
+    ProductGalleryDialog: typeof import('./src/components/system/fichas/ProductGalleryDialog.vue')['default']
+    ProductImportExcelDialog: typeof import('./src/components/system/fichas/ProductImportExcelDialog.vue')['default']
     ProductVariantsDrawer: typeof import('./src/components/system/fichas/ProductVariantsDrawer.vue')['default']
     ReferAndEarnDialog: typeof import('./src/components/dialogs/ReferAndEarnDialog.vue')['default']
     RolAddDialog: typeof import('./src/components/system/rol/RolAddDialog.vue')['default']

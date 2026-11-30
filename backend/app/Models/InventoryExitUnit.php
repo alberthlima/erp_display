@@ -13,6 +13,7 @@ class InventoryExitUnit extends Model
     protected $fillable = [
         'exit_id',
         'inventory_unit_id',
+        'previous_status',
         'sale_price',
         'warranty_months',
         'notes',

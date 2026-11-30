@@ -8,9 +8,15 @@ use App\Models\TransferUnit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class TransferController extends Controller
 {
+    /**
+     * Estados desde los que una unidad puede trasladarse entre sucursales.
+     */
+    private const AVAILABLE_STATUSES = ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'];
+
     /**
      * Listado de traspasos entre almacenes/tiendas.
      */
@@ -60,9 +66,19 @@ class TransferController extends Controller
             'dispatch_now' => ['sometimes', 'boolean'],
         ]);
 
+        $unitIds = array_values(array_unique($data['unit_ids']));
+
+        if (count($unitIds) !== count($data['unit_ids'])) {
+            throw ValidationException::withMessages([
+                'unit_ids' => 'Una misma unidad no puede repetirse en el mismo traspaso.',
+            ]);
+        }
+
         $dispatchNow = (bool) ($data['dispatch_now'] ?? true);
 
-        return DB::transaction(function () use ($data, $dispatchNow) {
+        return DB::transaction(function () use ($data, $unitIds, $dispatchNow) {
+            $units = $this->availableUnitsForTransfer($unitIds, $data['from_branch_id']);
+
             $transfer = Transfer::create([
                 'code' => strtoupper(trim($data['code'])),
                 'from_branch_id' => $data['from_branch_id'],
@@ -73,29 +89,36 @@ class TransferController extends Controller
                 'notes' => $data['notes'] ?? null,
             ]);
 
-            foreach ($data['unit_ids'] as $unitId) {
-                $unit = InventoryUnit::findOrFail($unitId);
-
-                // Validar que la unidad pertenece al almacén origen
-                if ($unit->branch_id !== $data['from_branch_id']) {
-                    throw new \InvalidArgumentException("La unidad {$unit->serial} no pertenece al almacén origen seleccionado.");
-                }
-
+            foreach ($units as $unit) {
                 TransferUnit::create([
                     'transfer_id' => $transfer->id,
                     'inventory_unit_id' => $unit->id,
-                    'status' => 'EN_TRANSITO',
+                    'previous_status' => $unit->status,
+                    'status' => $dispatchNow ? 'EN_TRANSITO' : 'BORRADOR',
                 ]);
 
                 if ($dispatchNow) {
+                    $prevStatus = $unit->status;
                     $unit->update(['status' => 'EN_TRANSITO']);
+
+                    app(\App\Services\StockMovementService::class)->recordMovement(
+                        unit: $unit,
+                        movementType: 'TRASPASO_DESPACHO',
+                        toStatus: 'EN_TRANSITO',
+                        fromStatus: $prevStatus,
+                        fromBranchId: $data['from_branch_id'],
+                        toBranchId: $data['to_branch_id'],
+                        userId: auth()->id(),
+                        reference: $transfer,
+                        notes: "Despachado en traspaso {$transfer->code}"
+                    );
                 }
             }
 
             $transfer->load(['fromBranch', 'toBranch', 'creator', 'items.inventoryUnit.product']);
 
             return response()->json([
-                'message' => 'Traspaso registrado exitosamente' . ($dispatchNow ? ' y despachado en tránsito.' : '.'),
+                'message' => 'Traspaso registrado exitosamente' . ($dispatchNow ? ' y despachado en transito.' : '.'),
                 'data' => $transfer,
             ], 201);
         });
@@ -126,32 +149,54 @@ class TransferController extends Controller
     public function ship(Transfer $transfer): JsonResponse
     {
         if ($transfer->status !== 'BORRADOR') {
-            return response()->json(['message' => 'El traspaso no está en estado borrador.'], 422);
+            throw ValidationException::withMessages([
+                'status' => 'El traspaso no esta en estado borrador.',
+            ]);
         }
 
         DB::transaction(function () use ($transfer) {
+            $unitIds = $transfer->items()->pluck('inventory_unit_id')->all();
+            $units = $this->availableUnitsForTransfer($unitIds, $transfer->from_branch_id);
+
             $transfer->update([
                 'status' => 'EN_TRANSITO',
                 'shipped_at' => now(),
             ]);
 
-            $unitIds = $transfer->items()->pluck('inventory_unit_id');
-            InventoryUnit::whereIn('id', $unitIds)->update(['status' => 'EN_TRANSITO']);
+            $transfer->items()->update(['status' => 'EN_TRANSITO']);
+            foreach ($units as $unit) {
+                $prevStatus = $unit->status;
+                $unit->update(['status' => 'EN_TRANSITO']);
+
+                app(\App\Services\StockMovementService::class)->recordMovement(
+                    unit: $unit,
+                    movementType: 'TRASPASO_DESPACHO',
+                    toStatus: 'EN_TRANSITO',
+                    fromStatus: $prevStatus,
+                    fromBranchId: $transfer->from_branch_id,
+                    toBranchId: $transfer->to_branch_id,
+                    userId: auth()->id(),
+                    reference: $transfer,
+                    notes: "Despachado en traspaso {$transfer->code}"
+                );
+            }
         });
 
         return response()->json([
-            'message' => 'Traspaso despachado exitosamente. Unidades en tránsito.',
+            'message' => 'Traspaso despachado exitosamente. Unidades en transito.',
             'data' => $transfer->fresh(['fromBranch', 'toBranch', 'items.inventoryUnit']),
         ]);
     }
 
     /**
-     * Confirmar recepción física en destino (tienda / almacén).
+     * Confirmar recepcion fisica en destino (tienda / almacen).
      */
     public function receive(Transfer $transfer): JsonResponse
     {
         if ($transfer->status !== 'EN_TRANSITO') {
-            return response()->json(['message' => 'Solo se pueden recibir traspasos en tránsito.'], 422);
+            throw ValidationException::withMessages([
+                'status' => 'Solo se pueden recibir traspasos en transito.',
+            ]);
         }
 
         DB::transaction(function () use ($transfer) {
@@ -161,14 +206,31 @@ class TransferController extends Controller
                 'received_at' => now(),
             ]);
 
-            $transfer->items()->update(['status' => 'RECIBIDO']);
+            $transfer->items()->with('inventoryUnit')->get()->each(function (TransferUnit $item) use ($transfer) {
+                $transfer->items()->whereKey($item->id)->update(['status' => 'RECIBIDO']);
 
-            // Mover las unidades al almacén destino y dejarlas listas / disponibles
-            $unitIds = $transfer->items()->pluck('inventory_unit_id');
-            InventoryUnit::whereIn('id', $unitIds)->update([
-                'branch_id' => $transfer->to_branch_id,
-                'status' => 'DISPONIBLE',
-            ]);
+                if (! $item->inventoryUnit) {
+                    return;
+                }
+
+                $newStatus = $this->restorableStatus($item->previous_status);
+                $item->inventoryUnit->update([
+                    'branch_id' => $transfer->to_branch_id,
+                    'status' => $newStatus,
+                ]);
+
+                app(\App\Services\StockMovementService::class)->recordMovement(
+                    unit: $item->inventoryUnit,
+                    movementType: 'TRASPASO_RECEPCION',
+                    toStatus: $newStatus,
+                    fromStatus: 'EN_TRANSITO',
+                    fromBranchId: $transfer->from_branch_id,
+                    toBranchId: $transfer->to_branch_id,
+                    userId: auth()->id(),
+                    reference: $transfer,
+                    notes: "Recibido en destino traspaso {$transfer->code}"
+                );
+            });
         });
 
         return response()->json([
@@ -178,27 +240,97 @@ class TransferController extends Controller
     }
 
     /**
-     * Cancelar traspaso (restaura unidades al origen).
+     * Cancelar traspaso (restaura las unidades a su estado y sucursal de origen).
      */
     public function cancel(Transfer $transfer): JsonResponse
     {
         if ($transfer->status === 'RECIBIDO') {
-            return response()->json(['message' => 'No se puede cancelar un traspaso ya recibido.'], 422);
+            throw ValidationException::withMessages([
+                'status' => 'No se puede cancelar un traspaso ya recibido.',
+            ]);
+        }
+
+        if ($transfer->status === 'CANCELADO') {
+            throw ValidationException::withMessages([
+                'status' => 'Este traspaso ya se encuentra cancelado.',
+            ]);
         }
 
         DB::transaction(function () use ($transfer) {
+            $wasShipped = $transfer->status === 'EN_TRANSITO';
+
             $transfer->update(['status' => 'CANCELADO']);
 
-            $unitIds = $transfer->items()->pluck('inventory_unit_id');
-            InventoryUnit::whereIn('id', $unitIds)->update([
-                'branch_id' => $transfer->from_branch_id,
-                'status' => 'DISPONIBLE',
-            ]);
+            $transfer->items()->with('inventoryUnit')->get()->each(function (TransferUnit $item) use ($transfer, $wasShipped) {
+                $transfer->items()->whereKey($item->id)->update(['status' => 'CANCELADO']);
+
+                if (! $wasShipped || ! $item->inventoryUnit) {
+                    return;
+                }
+
+                $restoredStatus = $this->restorableStatus($item->previous_status);
+                $item->inventoryUnit->update([
+                    'branch_id' => $transfer->from_branch_id,
+                    'status' => $restoredStatus,
+                ]);
+
+                app(\App\Services\StockMovementService::class)->recordMovement(
+                    unit: $item->inventoryUnit,
+                    movementType: 'TRASPASO_CANCELADO',
+                    toStatus: $restoredStatus,
+                    fromStatus: 'EN_TRANSITO',
+                    fromBranchId: $transfer->from_branch_id,
+                    toBranchId: $transfer->from_branch_id,
+                    userId: auth()->id(),
+                    reference: $transfer,
+                    notes: "Traspaso cancelado {$transfer->code}"
+                );
+            });
         });
 
         return response()->json([
             'message' => 'Traspaso cancelado y unidades restauradas.',
             'data' => $transfer->fresh(),
         ]);
+    }
+
+    /**
+     * Obtiene y valida que las unidades existan, pertenezcan al origen y esten disponibles.
+     */
+    private function availableUnitsForTransfer(array $unitIds, int $fromBranchId)
+    {
+        $units = InventoryUnit::whereIn('id', $unitIds)->get();
+
+        if ($units->count() !== count($unitIds)) {
+            throw ValidationException::withMessages([
+                'unit_ids' => 'Una o mas unidades no existen.',
+            ]);
+        }
+
+        foreach ($units as $unit) {
+            if ($unit->branch_id !== $fromBranchId) {
+                throw ValidationException::withMessages([
+                    'unit_ids' => "La unidad {$unit->serial} no pertenece al almacen origen seleccionado.",
+                ]);
+            }
+
+            if (! in_array($unit->status, self::AVAILABLE_STATUSES, true)) {
+                throw ValidationException::withMessages([
+                    'unit_ids' => "La unidad {$unit->serial} no esta disponible para traspaso (estado actual: {$unit->status}).",
+                ]);
+            }
+        }
+
+        return $units;
+    }
+
+    /**
+     * Devuelve el estado previo solo si es un estado operativo valido.
+     */
+    private function restorableStatus(?string $previousStatus): string
+    {
+        return $previousStatus && in_array($previousStatus, self::AVAILABLE_STATUSES, true)
+            ? $previousStatus
+            : 'DISPONIBLE';
     }
 }

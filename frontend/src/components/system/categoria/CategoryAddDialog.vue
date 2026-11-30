@@ -3,11 +3,8 @@ import { requiredValidator, optionalImageValidator } from "@/utils/validators";
 import {
   normalizeSchema,
   sanitizeSchema,
-  defaultGradeRules,
-  sanitizeGradeRules,
 } from "@/utils/schema";
 import SchemaFieldsEditor from "@/components/system/shared/SchemaFieldsEditor.vue";
-import GradeRulesEditor from "@/components/system/shared/GradeRulesEditor.vue";
 
 const props = defineProps({
   isDialogVisible: {
@@ -24,7 +21,6 @@ const slug = ref(null);
 const description = ref(null);
 const image = ref(null);
 const requires_specs = ref(true);
-const grade_rules = ref(defaultGradeRules());
 const is_active = ref(true);
 const attributes_schema = ref([]);
 const variant_schema = ref([]);
@@ -89,9 +85,6 @@ const store = async () => {
   const cleanVarSchema = sanitizeSchema(variant_schema.value);
   formData.append("variant_schema", JSON.stringify(cleanVarSchema));
 
-  const cleanGradeRules = sanitizeGradeRules(grade_rules.value);
-  formData.append("grade_rules", JSON.stringify(cleanGradeRules));
-
   const file = extractFile(image.value);
   if (file) {
     formData.append("image", file);
@@ -137,7 +130,6 @@ const resetForm = () => {
   description.value = null;
   image.value = null;
   requires_specs.value = true;
-  grade_rules.value = defaultGradeRules();
   is_active.value = true;
   attributes_schema.value = [];
   variant_schema.value = [];

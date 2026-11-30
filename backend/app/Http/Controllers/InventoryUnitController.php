@@ -28,7 +28,14 @@ class InventoryUnitController extends Controller
             ->when($branchId, fn ($q) => $q->where('branch_id', $branchId));
 
         $total = (clone $base)->count();
-        $disponibles = (clone $base)->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])->count();
+        $disponibles = (clone $base)
+            ->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])
+            ->where('is_approved', true)
+            ->count();
+        $pendientes = (clone $base)
+            ->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])
+            ->where('is_approved', false)
+            ->count();
         $taller = (clone $base)->whereIn('status', ['EN_ESPERA_REPUESTO', 'EN_TESTEO'])->count();
         $baja = (clone $base)->whereIn('status', ['PARA_REPUESTO', 'SIN_SOLUCION'])->count();
         $transito = (clone $base)->where('status', 'EN_TRANSITO')->count();
@@ -37,6 +44,7 @@ class InventoryUnitController extends Controller
         return response()->json([
             'total' => $total,
             'disponibles' => $disponibles,
+            'pendientes_aprobacion' => $pendientes,
             'taller' => $taller,
             'baja' => $baja,
             'transito' => $transito,
@@ -96,6 +104,27 @@ class InventoryUnitController extends Controller
 
         return response()->json([
             'data' => $this->formatUnit($inventory_unit, true),
+        ]);
+    }
+
+    /**
+     * Historial unificado de movimientos y reclasificaciones de grado de una unidad.
+     */
+    public function movements(InventoryUnit $inventory_unit): JsonResponse
+    {
+        $movements = $inventory_unit->movements()
+            ->with(['user:id,name,email', 'fromBranch:id,name,code', 'toBranch:id,name,code'])
+            ->get();
+
+        $gradeHistory = $inventory_unit->gradeHistory()
+            ->with('user:id,name,email')
+            ->get();
+
+        return response()->json([
+            'data' => [
+                'movements' => $movements,
+                'grade_history' => $gradeHistory,
+            ],
         ]);
     }
 

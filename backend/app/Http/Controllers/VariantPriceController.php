@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Category;
-use App\Models\CategoryGradeRule;
 use App\Models\Product;
+use App\Models\VariantPrice;
 use App\Services\VariantService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,7 +33,7 @@ class VariantPriceController extends Controller
         $data = $request->validate([
             'prices' => ['required', 'array', 'min:1'],
             'prices.*.variant_id' => ['required', 'integer'],
-            'prices.*.grade' => ['required', Rule::in(CategoryGradeRule::GRADES)],
+            'prices.*.grade' => ['required', Rule::in(VariantPrice::GRADES)],
             'prices.*.price' => ['required', 'numeric', 'min:0'],
         ]);
 
@@ -63,12 +63,12 @@ class VariantPriceController extends Controller
 
     private function matrix(Product $product): array
     {
-        $product->load(['category.gradeRules', 'variants.prices']);
+        $product->load(['category', 'variants.prices']);
         $category = $product->category;
 
-        $grades = collect(CategoryGradeRule::GRADES)->map(fn ($grade) => [
+        $grades = collect(VariantPrice::GRADES)->map(fn ($grade) => [
             'grade' => $grade,
-            'name' => $category?->gradeRules->firstWhere('grade', $grade)?->name ?? Category::DEFAULT_GRADE_RULES[$grade]['name'],
+            'name' => Category::DEFAULT_GRADE_RULES[$grade]['name'] ?? "CAT $grade",
             'warranty_months' => $product->calculateWarrantyForGrade($grade),
             'publish_web' => $category?->publishesGrade($grade) ?? false,
         ])->values();
@@ -84,7 +84,7 @@ class VariantPriceController extends Controller
                 'id' => $v->id,
                 'sku' => $v->sku,
                 'label' => $this->variants->label($v),
-                'prices' => collect(CategoryGradeRule::GRADES)->mapWithKeys(
+                'prices' => collect(VariantPrice::GRADES)->mapWithKeys(
                     fn ($g) => [$g => $v->priceForGrade($g)]
                 ),
             ]),

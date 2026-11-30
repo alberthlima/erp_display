@@ -24,7 +24,14 @@ class DashboardController extends Controller
         // 1. Inventario Físico
         $unitsBase = InventoryUnit::query();
         $totalUnits = (clone $unitsBase)->count();
-        $availableUnits = (clone $unitsBase)->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])->count();
+        $availableUnits = (clone $unitsBase)
+            ->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])
+            ->where('is_approved', true)
+            ->count();
+        $pendingApprovalUnits = (clone $unitsBase)
+            ->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])
+            ->where('is_approved', false)
+            ->count();
         $testingUnits = (clone $unitsBase)->whereIn('status', ['EN_TESTEO', 'EN_ESPERA_REPUESTO'])->count();
         $inTransitUnits = (clone $unitsBase)->where('status', 'EN_TRANSITO')->count();
         $soldUnits = (clone $unitsBase)->where('status', 'VENDIDO')->count();
@@ -79,6 +86,7 @@ class DashboardController extends Controller
             'inventory' => [
                 'total' => $totalUnits,
                 'available' => $availableUnits,
+                'pending_approval' => $pendingApprovalUnits,
                 'testing' => $testingUnits,
                 'in_transit' => $inTransitUnits,
                 'sold' => $soldUnits,

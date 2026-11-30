@@ -40,7 +40,6 @@ class ProductManagementTest extends TestCase
                 ['key' => 'storage_capacity', 'label' => 'Disco', 'type' => 'combobox'],
             ],
         ]);
-        $category->syncGradeRules();
 
         return $category;
     }
@@ -168,7 +167,36 @@ class ProductManagementTest extends TestCase
         $this->assertEquals(12, $product->calculateWarrantyForGrade('B'));
 
         $product->update(['warranty_override_months' => 36]);
-        $this->assertEquals(36, $product->fresh('category.gradeRules')->calculateWarrantyForGrade('B'));
+        $this->assertEquals(36, $product->fresh('category')->calculateWarrantyForGrade('B'));
+    }
+
+    public function test_ai_suggest_generates_specifications_and_official_links(): void
+    {
+        $admin = $this->createAdminUser();
+        $category = $this->laptopCategory();
+        $brand = \App\Models\Brand::create(['name' => 'Lenovo', 'slug' => 'lenovo']);
+
+        $response = $this->actingAs($admin, 'api')->postJson('/api/products/ai-suggest', [
+            'model_name' => 'ThinkPad T490',
+            'brand_id' => $brand->id,
+            'category_id' => $category->id,
+        ]);
+
+        $response->assertOk()
+            ->assertJsonStructure([
+                'message',
+                'data' => [
+                    'commercial_description',
+                    'specs',
+                    'official_url',
+                    'image_search_url',
+                    'suggested_sku',
+                ],
+            ]);
+
+        $this->assertStringContainsString('Lenovo ThinkPad T490', $response->json('data.commercial_description'));
+        $this->assertStringContainsString('psref.lenovo.com', $response->json('data.official_url'));
+        $this->assertSame('LENOVO-THINKPAD-T490', $response->json('data.suggested_sku'));
     }
 
     private function createAdminUser(): User

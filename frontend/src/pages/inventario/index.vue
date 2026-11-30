@@ -27,6 +27,7 @@ const list_brands = ref([])
 const stats = ref({
   total: 0,
   disponibles: 0,
+  pendientes_aprobacion: 0,
   taller: 0,
   baja: 0,
   transito: 0,
@@ -204,6 +205,16 @@ const openDetail = (item) => {
   isDetailDialogVisible.value = true
 }
 
+// Refrescar la ficha y el listado tras aprobar o rechazar en calidad
+const handleUnitUpdated = async () => {
+  await Promise.all([fetchInventory(), loadDependencies()])
+
+  if (selectedUnit.value) {
+    const updated = list_units.value.find(unit => unit.id === selectedUnit.value.id)
+    if (updated) selectedUnit.value = updated
+  }
+}
+
 // Copiar serial
 const copySerial = (text) => {
   navigator.clipboard.writeText(text)
@@ -280,6 +291,9 @@ definePage({
             <div>
               <span class="text-caption font-weight-bold text-uppercase d-block">Disponibles Venta</span>
               <span class="text-h4 font-weight-bold">{{ stats.disponibles }}</span>
+              <span v-if="stats.pendientes_aprobacion" class="text-caption d-block">
+                + {{ stats.pendientes_aprobacion }} pendientes de calidad
+              </span>
             </div>
             <VAvatar size="48" color="success" variant="flat">
               <VIcon icon="ri-checkbox-circle-line" size="26" class="text-white" />
@@ -572,6 +586,7 @@ definePage({
     <UnitDetailDialog
       v-model:is-dialog-visible="isDetailDialogVisible"
       :unit="selectedUnit"
+      @unit-updated="handleUnitUpdated"
     />
   </div>
 </template>

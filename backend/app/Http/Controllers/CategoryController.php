@@ -27,7 +27,6 @@ class CategoryController extends Controller
         ]);
 
         $categories = Category::query()
-            ->with('gradeRules')
             ->when(
                 ! empty($filters['search']),
                 fn ($query) => $query->where(function ($query) use ($filters) {
@@ -59,8 +58,7 @@ class CategoryController extends Controller
     {
         $data = $request->validated();
         $image = $request->file('image');
-        $gradeRules = $data['grade_rules'] ?? [];
-        unset($data['image'], $data['grade_rules']);
+        unset($data['image']);
 
         if (empty($data['slug'])) {
             $data['slug'] = $this->generateUniqueSlug($data['name']);
@@ -76,16 +74,11 @@ class CategoryController extends Controller
             $data['image_path'] = $imagePath;
         }
 
-        $category = DB::transaction(function () use ($data, $gradeRules) {
-            $category = Category::create($data);
-            $category->syncGradeRules($gradeRules);
-
-            return $category;
-        });
+        $category = Category::create($data);
 
         return response()->json([
             'message' => 'Categoría creada correctamente.',
-            'data' => $this->categoryData($category->load('gradeRules')),
+            'data' => $this->categoryData($category),
         ], 201);
     }
 
@@ -95,7 +88,7 @@ class CategoryController extends Controller
     public function show(Category $category): JsonResponse
     {
         return response()->json([
-            'data' => $this->categoryData($category->load('gradeRules')),
+            'data' => $this->categoryData($category),
         ]);
     }
 
@@ -106,9 +99,7 @@ class CategoryController extends Controller
     {
         $data = $request->validated();
         $image = $request->file('image');
-        $hasGradeRules = array_key_exists('grade_rules', $data);
-        $gradeRules = $data['grade_rules'] ?? [];
-        unset($data['image'], $data['grade_rules']);
+        unset($data['image']);
 
         $oldImagePath = $category->image_path;
 
@@ -122,13 +113,7 @@ class CategoryController extends Controller
             $data['image_path'] = $imagePath;
         }
 
-        DB::transaction(function () use ($category, $data, $hasGradeRules, $gradeRules) {
-            $category->update($data);
-
-            if ($hasGradeRules) {
-                $category->syncGradeRules($gradeRules);
-            }
-        });
+        $category->update($data);
 
         if ($image !== null && $oldImagePath !== null && Storage::disk('public')->exists($oldImagePath)) {
             Storage::disk('public')->delete($oldImagePath);
@@ -136,7 +121,7 @@ class CategoryController extends Controller
 
         return response()->json([
             'message' => 'Categoría actualizada correctamente.',
-            'data' => $this->categoryData($category->refresh()->load('gradeRules')),
+            'data' => $this->categoryData($category->refresh()),
         ]);
     }
 
@@ -162,8 +147,6 @@ class CategoryController extends Controller
      */
     private function categoryData(Category $category): array
     {
-        $rules = $category->gradeRules;
-
         return [
             'id' => $category->id,
             'code' => $category->code,
@@ -176,13 +159,6 @@ class CategoryController extends Controller
             'requires_specs' => (bool) $category->requires_specs,
             'attributes_schema' => $category->attributes_schema ?? [],
             'variant_schema' => $category->variant_schema ?? [],
-            'grade_rules' => $rules->map(fn ($r) => [
-                'grade' => $r->grade,
-                'name' => $r->name,
-                'warranty_months' => $r->warranty_months,
-                'publish_web' => (bool) $r->publish_web,
-            ])->values(),
-            'warranties' => $rules->pluck('warranty_months', 'grade'),
             'is_active' => (bool) $category->is_active,
             'created_at' => $category->created_at,
             'updated_at' => $category->updated_at,

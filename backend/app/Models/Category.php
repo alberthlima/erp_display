@@ -44,14 +44,6 @@ class Category extends Model
         ];
     }
 
-    /**
-     * Reglas de garantía y publicación por CAT (A, B, C, D).
-     */
-    public function gradeRules(): HasMany
-    {
-        return $this->hasMany(CategoryGradeRule::class)->orderBy('grade');
-    }
-
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
@@ -63,45 +55,13 @@ class Category extends Model
     }
 
     /**
-     * Crea/actualiza las reglas por CAT. Los CAT no enviados conservan su regla
-     * (o toman el valor por defecto si aún no existe).
-     *
-     * @param  array<int, array{grade:string, name?:?string, warranty_months?:int, publish_web?:bool}>  $rules
-     */
-    public function syncGradeRules(array $rules = []): void
-    {
-        $byGrade = collect($rules)->keyBy(fn ($r) => strtoupper($r['grade']));
-
-        foreach (CategoryGradeRule::GRADES as $grade) {
-            $existing = $this->gradeRules()->where('grade', $grade)->first();
-            $defaults = self::DEFAULT_GRADE_RULES[$grade];
-            $input = $byGrade->get($grade);
-
-            if (! $input && $existing) {
-                continue;
-            }
-
-            $this->gradeRules()->updateOrCreate(['grade' => $grade], [
-                'name' => $input['name'] ?? $existing?->name ?? $defaults['name'],
-                'warranty_months' => $input['warranty_months'] ?? $existing?->warranty_months ?? $defaults['warranty_months'],
-                'publish_web' => $input['publish_web'] ?? $existing?->publish_web ?? $defaults['publish_web'],
-            ]);
-        }
-
-        $this->unsetRelation('gradeRules');
-    }
-
-    /**
-     * Garantía en meses para un CAT en esta categoría.
+     * Garantía en meses por defecto para un CAT en esta categoría.
      */
     public function warrantyForGrade(string $grade): int
     {
         $grade = strtoupper($grade);
-        $rule = $this->gradeRules->firstWhere('grade', $grade);
 
-        return $rule?->warranty_months
-            ?? self::DEFAULT_GRADE_RULES[$grade]['warranty_months']
-            ?? 12;
+        return self::DEFAULT_GRADE_RULES[$grade]['warranty_months'] ?? 12;
     }
 
     /**
@@ -110,10 +70,7 @@ class Category extends Model
     public function publishesGrade(string $grade): bool
     {
         $grade = strtoupper($grade);
-        $rule = $this->gradeRules->firstWhere('grade', $grade);
 
-        return $rule?->publish_web
-            ?? self::DEFAULT_GRADE_RULES[$grade]['publish_web']
-            ?? false;
+        return self::DEFAULT_GRADE_RULES[$grade]['publish_web'] ?? false;
     }
 }

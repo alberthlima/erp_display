@@ -22,13 +22,28 @@ const clientDocument = ref('')
 const clientPhone = ref('')
 const notes = ref('')
 
-// Unidades disponibles en la sucursal seleccionada
-const availableUnits = ref([])
+const branchUnits = ref([])
 const selectedUnits = ref([])
 const serialSearch = ref('')
 const isLoadingUnits = ref(false)
 const isLoadingSubmit = ref(false)
 const toast = useMaterializeToast()
+
+// Una unidad en estos estados ya no forma parte del inventario operativo.
+const terminalStatuses = ['EN_TRANSITO', 'VENDIDO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA']
+
+// Las salidas que entregan un equipo al cliente (venta/reposición) exigen
+// unidad disponible y aprobada por calidad. Las bajas y donantes admiten
+// cualquier unidad que siga en inventario operativo.
+const availableUnits = computed(() => {
+  if (['VENTA', 'CAMBIO_GARANTIA'].includes(type.value)) {
+    return branchUnits.value.filter(u =>
+      ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'].includes(u.status) && u.is_approved,
+    )
+  }
+
+  return branchUnits.value.filter(u => !terminalStatuses.includes(u.status))
+})
 
 const exitTypes = [
   { value: 'VENTA', title: 'Venta Directa a Cliente' },
@@ -47,7 +62,7 @@ const generateCode = () => {
 
 const loadAvailableUnits = async () => {
   if (!branchId.value) {
-    availableUnits.value = []
+    branchUnits.value = []
     selectedUnits.value = []
     return
   }
@@ -58,8 +73,7 @@ const loadAvailableUnits = async () => {
       method: 'GET',
     })
     const rawData = res.data
-    const all = (rawData && Array.isArray(rawData.data)) ? rawData.data : (Array.isArray(rawData) ? rawData : [])
-    availableUnits.value = all.filter(u => ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'].includes(u.status))
+    branchUnits.value = (rawData && Array.isArray(rawData.data)) ? rawData.data : (Array.isArray(rawData) ? rawData : [])
   } catch (error) {
     console.error('Error cargando unidades:', error)
   } finally {
@@ -69,6 +83,13 @@ const loadAvailableUnits = async () => {
 
 watch(branchId, () => {
   loadAvailableUnits()
+})
+
+// Si cambia el tipo de salida, quitar unidades que ya no cumplen la regla.
+watch(type, () => {
+  selectedUnits.value = selectedUnits.value.filter(u =>
+    availableUnits.value.some(unit => unit.id === u.id),
+  )
 })
 
 watch(() => props.isDialogVisible, (val) => {

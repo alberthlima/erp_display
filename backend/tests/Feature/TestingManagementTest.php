@@ -32,7 +32,13 @@ class TestingManagementTest extends TestCase
         $branch = Branch::create(['name' => 'Depósito C', 'code' => 'DEP-C', 'city' => 'La Paz', 'type' => 'warehouse']);
         $brand = Brand::create(['name' => 'Lenovo', 'slug' => 'lenovo']);
         $category = Category::create(['code' => 'LAPTOP', 'name' => 'Laptops', 'slug' => 'laptops']);
-        $category->syncGradeRules([['grade' => 'B', 'warranty_months' => 18, 'publish_web' => true]]);
+        \App\Models\WarrantyRule::create([
+            'category_id' => $category->id,
+            'condition_grade' => 'B',
+            'hardware_months' => 18,
+            'priority' => 10,
+            'is_active' => true,
+        ]);
 
         $product = Product::create([
             'brand_id' => $brand->id,

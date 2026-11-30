@@ -135,10 +135,38 @@ class UserManagementTest extends TestCase
 
     private function createUserWithRole(string $roleName, array $attributes = []): User
     {
+        $this->ensurePermissionsSeeded();
+
         $role = $this->createRole($roleName);
+        $role->syncPermissions(Permission::all());
+
         $user = User::factory()->create($attributes);
         $user->assignRole($role);
 
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
         return $user;
+    }
+
+    private function ensurePermissionsSeeded(): void
+    {
+        if (Permission::query()->exists()) {
+            return;
+        }
+
+        $email = config('app.initial_admin_email');
+        $password = config('app.initial_admin_password');
+
+        config([
+            'app.initial_admin_email' => null,
+            'app.initial_admin_password' => null,
+        ]);
+
+        $this->seed(PermissionsDemoSeeder::class);
+
+        config([
+            'app.initial_admin_email' => $email,
+            'app.initial_admin_password' => $password,
+        ]);
     }
 }

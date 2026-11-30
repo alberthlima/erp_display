@@ -29,7 +29,7 @@ class ProcessTestingRequest extends FormRequest
             'serial' => ['required', 'string', 'max:100'],
             'product_id' => ['required', 'exists:products,id'],
             'branch_id' => ['nullable', 'exists:branches,id'],
-            'condition_grade' => ['required', 'string', Rule::in(['A', 'B', 'C', 'D'])],
+            'condition_grade' => ['required', 'string', Rule::in(['A', 'B', 'C+', 'C', 'D'])],
             'status' => [
                 'required',
                 'string',
@@ -39,11 +39,7 @@ class ProcessTestingRequest extends FormRequest
                     'EN_ESPERA_REPUESTO',
                     'EN_TESTEO',
                     'PARA_REPUESTO',
-                    'USADO_POR_GARANTIA',
                     'SIN_SOLUCION',
-                    'EN_TRANSITO',
-                    'VENDIDO',
-                    'USO_INTERNO',
                 ]),
             ],
 

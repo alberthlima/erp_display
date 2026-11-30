@@ -18,13 +18,6 @@ class CategorySeeder extends Seeder
 {
     public function run(): void
     {
-        $standardGrades = [
-            ['grade' => 'A', 'name' => 'CAT A', 'warranty_months' => 24, 'publish_web' => true],
-            ['grade' => 'B', 'name' => 'CAT B', 'warranty_months' => 12, 'publish_web' => true],
-            ['grade' => 'C', 'name' => 'CAT C', 'warranty_months' => 6, 'publish_web' => false],
-            ['grade' => 'D', 'name' => 'CAT D', 'warranty_months' => 3, 'publish_web' => false],
-        ];
-
         $categories = [
             [
                 'code' => 'LAPTOPS',
@@ -134,8 +127,6 @@ class CategorySeeder extends Seeder
                     'is_active' => true,
                 ]
             );
-
-            $category->syncGradeRules($standardGrades);
         }
     }
 

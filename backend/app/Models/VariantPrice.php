@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class VariantPrice extends Model
 {
+    public const GRADES = ['A', 'B', 'C', 'D'];
+
     protected $fillable = ['variant_id', 'grade', 'price'];
 
     protected function casts(): array

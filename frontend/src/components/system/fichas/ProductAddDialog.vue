@@ -31,7 +31,6 @@ const model_name = ref(null)
 const slug = ref(null)
 const sku_base = ref(null)
 const commercial_tier = ref('Media / Corporativa')
-const form_factor = ref('Laptop')
 const specs = ref({})
 const cover_image = ref(null)
 const commercial_description = ref(null)
@@ -41,12 +40,111 @@ const isLoading = ref(false)
 const previewUrl = ref(null)
 const toast = useMaterializeToast()
 
+// Galería de fotos adicionales del chasis (hasta 3 fotos)
+const galleryFiles = ref([])
+const galleryPreviews = ref([])
+
+// Asistente IA
+const isGeneratingAI = ref(false)
+const aiResult = ref(null)
+
 const tiers = ['Entrada / Económica', 'Media / Corporativa', 'Alta / Workstation', 'Gamer']
-const formFactors = ['Laptop', 'Tiny / Micro', 'SFF', 'Torre', 'All-in-One', 'Monitor', 'Tablet', 'Celular']
+
+// Carga de respaldo en caso de que el componente padre no tenga listas aún
+const localBrands = ref([])
+const localCategories = ref([])
+
+const availableBrands = computed(() => {
+  return props.brands?.length ? props.brands : localBrands.value
+})
+
+const availableCategories = computed(() => {
+  return props.categories?.length ? props.categories : localCategories.value
+})
+
+const fetchDependenciesIfNeeded = async () => {
+  if (!availableBrands.value.length || !availableCategories.value.length) {
+    try {
+      const [bRes, cRes] = await Promise.all([
+        $api('/brands?per_page=100'),
+        $api('/categories?per_page=100'),
+      ])
+      const rawB = bRes?.data ?? bRes
+      localBrands.value = Array.isArray(rawB?.data) ? rawB.data : (Array.isArray(rawB) ? rawB : [])
+      const rawC = cRes?.data ?? cRes
+      localCategories.value = Array.isArray(rawC?.data) ? rawC.data : (Array.isArray(rawC) ? rawC : [])
+    } catch (e) {
+      console.error('Error cargando marcas/categorías en diálogo:', e)
+    }
+  }
+}
+
+watch(() => props.isDialogVisible, (visible) => {
+  if (visible) {
+    fetchDependenciesIfNeeded()
+  }
+})
+
+// Autogeneración automática de SKU interno a partir de marca y modelo
+const slugifySku = (model, brandId) => {
+  if (!model) return ''
+  const brand = availableBrands.value.find(b => b.id === brandId)
+  const brandPrefix = brand ? brand.name.toUpperCase().replace(/[^A-Z0-9]/g, '').substring(0, 4) + '-' : ''
+  const modelPart = model.toUpperCase().trim().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '')
+  return `${brandPrefix}${modelPart}`
+}
+
+watch([model_name, brand_id], ([newModel, newBrandId]) => {
+  if (newModel) {
+    sku_base.value = slugifySku(newModel, newBrandId)
+  } else {
+    sku_base.value = ''
+  }
+})
+
+// Asistente IA para sugerir especificaciones, descripción y enlace oficial
+const generateWithAI = async () => {
+  if (!model_name.value || !model_name.value.trim()) {
+    toast.showWarning('Escribe primero el modelo para consultar con IA', 'IA Asistente')
+    return
+  }
+
+  try {
+    isGeneratingAI.value = true
+    const res = await $api('/products/ai-suggest', {
+      method: 'POST',
+      body: {
+        model_name: model_name.value.trim(),
+        brand_id: brand_id.value,
+        category_id: category_id.value,
+      },
+    })
+
+    const data = res?.data
+    if (data) {
+      aiResult.value = data
+      if (data.commercial_description) {
+        commercial_description.value = data.commercial_description
+      }
+      if (data.suggested_sku && !sku_base.value) {
+        sku_base.value = data.suggested_sku
+      }
+      if (data.specs && typeof data.specs === 'object') {
+        specs.value = { ...specs.value, ...data.specs }
+      }
+      toast.showSuccess('Descripción y especificaciones autocompletadas', '✨ IA Asistente')
+    }
+  } catch (error) {
+    console.error('Error al generar con IA:', error)
+    toast.showError('No se pudo generar la información con IA', 'Error')
+  } finally {
+    isGeneratingAI.value = false
+  }
+}
 
 // Detectar categoría seleccionada y su attributes_schema
 const selectedCategory = computed(() => {
-  return props.categories.find(c => c.id === category_id.value) || null
+  return availableCategories.value.find(c => c.id === category_id.value) || null
 })
 
 const dynamicSchema = computed(() => {
@@ -58,7 +156,7 @@ const dynamicSchema = computed(() => {
 const hasDynamicSchema = computed(() => dynamicSchema.value.length > 0)
 
 watch(category_id, newCatId => {
-  const cat = props.categories.find(c => c.id === newCatId)
+  const cat = availableCategories.value.find(c => c.id === newCatId)
   if (cat) {
     specs.value = {}
     if (Array.isArray(cat.attributes_schema)) {
@@ -71,20 +169,6 @@ watch(category_id, newCatId => {
           specs.value[field.key] = []
         }
       })
-    }
-
-    if (cat.code === 'LAPTOPS') {
-      form_factor.value = 'Laptop'
-    } else if (cat.code === 'PCS') {
-      form_factor.value = 'Tiny / Micro'
-    } else if (cat.code === 'MONITORES') {
-      form_factor.value = 'Monitor'
-    } else if (cat.code === 'AIO') {
-      form_factor.value = 'All-in-One'
-    } else if (cat.code === 'TABLETS') {
-      form_factor.value = 'Tablet'
-    } else if (cat.code === 'CELULARES') {
-      form_factor.value = 'Celular'
     }
   }
 })
@@ -117,6 +201,35 @@ const clearImage = () => {
   cover_image.value = null
 }
 
+const onGallerySelect = files => {
+  const fileList = Array.isArray(files) ? files : (files instanceof FileList ? Array.from(files) : (files ? [files] : []))
+  const newFiles = []
+  const newPreviews = []
+
+  for (const f of fileList) {
+    if (galleryFiles.value.length + newFiles.length >= 3) break
+    newFiles.push(f)
+    newPreviews.push(URL.createObjectURL(f))
+  }
+
+  galleryFiles.value = [...galleryFiles.value, ...newFiles]
+  galleryPreviews.value = [...galleryPreviews.value, ...newPreviews]
+}
+
+const removeGalleryItem = index => {
+  if (galleryPreviews.value[index]) {
+    URL.revokeObjectURL(galleryPreviews.value[index])
+  }
+  galleryFiles.value.splice(index, 1)
+  galleryPreviews.value.splice(index, 1)
+}
+
+const clearGallery = () => {
+  galleryPreviews.value.forEach(url => URL.revokeObjectURL(url))
+  galleryPreviews.value = []
+  galleryFiles.value = []
+}
+
 const store = async () => {
   if (!brand_id.value || !category_id.value || !model_name.value) {
     toast.showError('Marca, tipo de producto y modelo son obligatorios', 'Validación')
@@ -130,7 +243,6 @@ const store = async () => {
   if (slug.value) formData.append('slug', slug.value.trim())
   if (sku_base.value) formData.append('sku_base', sku_base.value.trim())
   if (commercial_tier.value) formData.append('commercial_tier', commercial_tier.value)
-  if (form_factor.value) formData.append('form_factor', form_factor.value)
 
   // Enviar especificaciones dinámicas (JSON)
   formData.append('specs', JSON.stringify(specs.value))
@@ -145,6 +257,10 @@ const store = async () => {
   if (file) {
     formData.append('cover_image', file)
   }
+
+  galleryFiles.value.forEach(f => {
+    formData.append('gallery[]', f)
+  })
 
   try {
     isLoading.value = true
@@ -174,19 +290,20 @@ const resetForm = () => {
   if (previewUrl.value) {
     URL.revokeObjectURL(previewUrl.value)
   }
+  clearGallery()
   brand_id.value = null
   category_id.value = null
   model_name.value = null
   slug.value = null
   sku_base.value = null
   commercial_tier.value = 'Media / Corporativa'
-  form_factor.value = 'Laptop'
   specs.value = {}
   cover_image.value = null
   commercial_description.value = null
   warranty_override_months.value = null
   is_active.value = true
   previewUrl.value = null
+  aiResult.value = null
 }
 
 const onFormReset = () => {
@@ -206,14 +323,14 @@ const dialogVisibleUpdate = val => {
     :model-value="props.isDialogVisible"
     @update:model-value="dialogVisibleUpdate"
   >
-    <VCard class="pa-sm-8 pa-4">
+    <VCard class="pa-sm-11 pa-3">
       <DialogCloseBtn variant="text" size="default" @click="onFormReset" />
       <VCardText class="pt-5">
-        <div class="text-center pb-6">
-          <VIcon icon="ri-file-list-3-line" size="40" class="mb-2 text-primary" />
-          <h4 class="text-h4 font-weight-bold mb-1">Nueva Ficha Técnica (Modelo Master)</h4>
-          <p class="text-body-1 text-medium-emphasis">
-            Registra los atributos de fábrica del chasis con campos dinámicos predefinidos por categoría.
+        <div class="text-center pb-8">
+          <VIcon icon="ri-file-list-3-line" size="48" color="primary" class="mb-3" />
+          <h4 class="text-h4 font-weight-bold mb-2">Agregar Nueva Ficha Técnica</h4>
+          <p class="text-body-1 text-medium-emphasis mb-0">
+            Registra el modelo master y los atributos oficiales del chasis
           </p>
         </div>
 
@@ -221,65 +338,118 @@ const dialogVisibleUpdate = val => {
           <VRow>
             <!-- 1. Clasificación Principal -->
             <VCol cols="12" sm="6">
-              <VSelect
+              <VAutocomplete
                 v-model="brand_id"
-                :items="props.brands"
+                :items="availableBrands"
                 item-title="name"
                 item-value="id"
                 label="Marca *"
                 density="compact"
                 :rules="[requiredValidator]"
-                placeholder="Selecciona Marca"
+                placeholder="Escribe o selecciona Marca"
+                clearable
               />
             </VCol>
 
             <VCol cols="12" sm="6">
-              <VSelect
+              <VAutocomplete
                 v-model="category_id"
-                :items="props.categories"
+                :items="availableCategories"
                 item-title="name"
                 item-value="id"
                 label="Tipo de Producto (Categoría) *"
                 density="compact"
                 :rules="[requiredValidator]"
-                placeholder="Selecciona Categoría"
+                placeholder="Escribe o selecciona Tipo"
+                clearable
               />
             </VCol>
 
-            <!-- 2. Identificación del Modelo -->
+            <!-- 2. Identificación del Modelo y Asistente IA -->
             <VCol cols="12" sm="8">
               <VTextField
                 v-model="model_name"
-                label="Modelo Oficial / Master *"
+                label="Modelo Master (Único) *"
                 placeholder="Ej: ThinkPad T490, Latitude 5420, OptiPlex 7070"
                 density="compact"
                 :rules="[requiredValidator]"
-              />
+                prepend-inner-icon="ri-computer-line"
+              >
+                <template #append-inner>
+                  <VBtn
+                    size="small"
+                    color="primary"
+                    variant="tonal"
+                    :loading="isGeneratingAI"
+                    title="Autocompletar ficha técnica y buscar enlace oficial con IA"
+                    @click="generateWithAI"
+                  >
+                    <VIcon start icon="ri-magic-line" />
+                    Generar con IA
+                  </VBtn>
+                </template>
+              </VTextField>
             </VCol>
 
             <VCol cols="12" sm="4">
               <VTextField
-                v-model="sku_base"
-                label="Código / SKU Base"
-                placeholder="Ej: LEN-T490"
+                :model-value="sku_base"
+                label="SKU Base (Autogenerado)"
+                readonly
+                variant="filled"
                 density="compact"
+                prepend-inner-icon="ri-barcode-line"
+                hint="Código interno generado automáticamente"
+                persistent-hint
               />
             </VCol>
 
-            <VCol cols="12" sm="6">
+            <!-- Banner con enlaces oficiales generados por IA (si existen) -->
+            <VCol v-if="aiResult" cols="12">
+              <VAlert
+                color="info"
+                variant="tonal"
+                density="compact"
+                icon="ri-sparkling-fill"
+                class="py-2"
+              >
+                <div class="d-flex flex-wrap align-center justify-space-between gap-2">
+                  <span class="text-caption font-weight-medium">
+                    ✨ Especificaciones y descripción autocompletadas para <strong>{{ model_name }}</strong>.
+                  </span>
+                  <div class="d-flex gap-2">
+                    <VBtn
+                      v-if="aiResult.official_url"
+                      size="x-small"
+                      color="info"
+                      variant="flat"
+                      :href="aiResult.official_url"
+                      target="_blank"
+                    >
+                      <VIcon start icon="ri-external-link-line" size="14" />
+                      Ficha Oficial Fabricante
+                    </VBtn>
+                    <VBtn
+                      v-if="aiResult.image_search_url"
+                      size="x-small"
+                      color="secondary"
+                      variant="outlined"
+                      :href="aiResult.image_search_url"
+                      target="_blank"
+                    >
+                      <VIcon start icon="ri-image-search-line" size="14" />
+                      Buscar Fotos HD
+                    </VBtn>
+                  </div>
+                </div>
+              </VAlert>
+            </VCol>
+
+            <VCol cols="12" sm="12">
               <VSelect
                 v-model="commercial_tier"
                 :items="tiers"
                 label="Gama Comercial"
-                density="compact"
-              />
-            </VCol>
-
-            <VCol cols="12" sm="6">
-              <VSelect
-                v-model="form_factor"
-                :items="formFactors"
-                label="Factor de Forma"
                 density="compact"
               />
             </VCol>
@@ -304,10 +474,16 @@ const dialogVisibleUpdate = val => {
               </VCol>
             </template>
 
-            <!-- 4. Imagen Oficial y Descripción -->
+            <!-- 4. Imagen Oficial y Galería Múltiple (Hasta 3 fotos de chasis) -->
             <VCol cols="12">
               <div class="border rounded pa-4 bg-var-theme-background">
-                <div class="d-flex align-center gap-4 mb-2">
+                <h6 class="text-subtitle-2 font-weight-bold mb-3 d-flex align-center">
+                  <VIcon icon="ri-image-2-line" class="me-2 text-primary" />
+                  Imágenes del Chasis (Portada y Galería Oficial)
+                </h6>
+
+                <!-- Foto Portada -->
+                <div class="d-flex align-center gap-4 mb-4">
                   <VAvatar
                     rounded
                     size="60"
@@ -320,7 +496,7 @@ const dialogVisibleUpdate = val => {
                   <div class="flex-grow-1">
                     <VFileInput
                       v-model="cover_image"
-                      label="Foto Oficial del Chasis"
+                      label="Foto Oficial de Portada (Frontal)"
                       accept="image/*"
                       density="compact"
                       prepend-icon=""
@@ -330,7 +506,50 @@ const dialogVisibleUpdate = val => {
                       @update:model-value="onImageSelect"
                       @click:clear="clearImage"
                     />
-                    <span class="text-caption text-medium-emphasis">Foto de catálogo oficial para Web/IA (Máx. 2MB)</span>
+                    <span class="text-caption text-medium-emphasis">Foto principal de catálogo (Fondo blanco recomendado, máx. 2MB)</span>
+                  </div>
+                </div>
+
+                <!-- Galería adicional (hasta 3 fotos) -->
+                <div>
+                  <div class="d-flex align-center justify-space-between mb-2">
+                    <span class="text-caption font-weight-bold">
+                      Fotos adicionales del chasis (Teclado, laterales/puertos, tapa): {{ galleryFiles.length }}/3
+                    </span>
+                  </div>
+
+                  <VFileInput
+                    v-if="galleryFiles.length < 3"
+                    label="Agregar fotos a la galería (Máx. 3 fotos adicionales)"
+                    accept="image/*"
+                    density="compact"
+                    prepend-icon=""
+                    prepend-inner-icon="ri-camera-lens-line"
+                    multiple
+                    class="mb-3"
+                    @update:model-value="onGallerySelect"
+                  />
+
+                  <!-- Miniaturas de Galería -->
+                  <div v-if="galleryPreviews.length" class="d-flex flex-wrap gap-3">
+                    <div
+                      v-for="(imgSrc, idx) in galleryPreviews"
+                      :key="idx"
+                      class="position-relative border rounded pa-1"
+                      style="width: 72px; height: 72px;"
+                    >
+                      <VImg :src="imgSrc" cover width="100%" height="100%" class="rounded" />
+                      <VBtn
+                        icon
+                        size="x-small"
+                        color="error"
+                        class="position-absolute"
+                        style="top: -6px; right: -6px; width: 20px; height: 20px;"
+                        @click="removeGalleryItem(idx)"
+                      >
+                        <VIcon icon="ri-close-line" size="14" />
+                      </VBtn>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -341,7 +560,7 @@ const dialogVisibleUpdate = val => {
                 v-model="commercial_description"
                 label="Descripción Comercial Enriquecida"
                 placeholder="Párrafo comercial destacando materiales, rendimiento y portabilidad..."
-                rows="2"
+                rows="3"
                 density="compact"
               />
             </VCol>
@@ -371,13 +590,27 @@ const dialogVisibleUpdate = val => {
               />
             </VCol>
 
-            <!-- Botones -->
-            <VCol cols="12" class="d-flex justify-end gap-3 mt-4">
-              <VBtn color="secondary" variant="outlined" @click="onFormReset">
-                Cancelar
+            <!-- Botones Centrados como en Marcas -->
+            <VCol cols="12" class="d-flex flex-wrap justify-center gap-4 mt-6">
+              <VBtn
+                type="submit"
+                color="success"
+                class="px-8"
+                :loading="isLoading"
+                :disabled="isLoading"
+              >
+                <VIcon start icon="ri-save-3-fill" />
+                <span class="font-weight-bold">{{ isLoading ? "Guardando..." : "Guardar Ficha Técnica" }}</span>
               </VBtn>
-              <VBtn color="primary" type="submit" :loading="isLoading" :disabled="isLoading">
-                Guardar Ficha Técnica
+
+              <VBtn
+                color="secondary"
+                class="px-8"
+                :disabled="isLoading"
+                @click="onFormReset"
+              >
+                <VIcon start icon="ri-arrow-left-line" />
+                <span class="font-weight-bold">Cancelar</span>
               </VBtn>
             </VCol>
           </VRow>

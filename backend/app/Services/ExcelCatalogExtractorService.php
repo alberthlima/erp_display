@@ -1,0 +1,454 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Brand;
+use App\Models\Category;
+use App\Models\Product;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+
+class ExcelCatalogExtractorService
+{
+    /**
+     * Mapeo de sinónimos de Tipo/Equipo en Excel a nombres o códigos de categorías del ERP.
+     */
+    protected array $typeMapping = [
+        'LAPTOP'   => 'Laptops / Portátiles',
+        'PORTATIL' => 'Laptops / Portátiles',
+        'NOTEBOOK' => 'Laptops / Portátiles',
+        'CPU'      => 'PCs de Escritorio',
+        'DESKTOP'  => 'PCs de Escritorio',
+        'MINI PC'  => 'PCs de Escritorio',
+        'PC'       => 'PCs de Escritorio',
+        'MONITOR'  => 'Monitores',
+        'PANTALLA' => 'Monitores',
+        'TABLET'   => 'Tablets',
+        'IPAD'     => 'Tablets',
+        'AIO'      => 'All-in-One (Todo en Uno)',
+        'ALL IN ONE' => 'All-in-One (Todo en Uno)',
+        'CELULAR'  => 'Celulares / Smartphones',
+        'SMARTPHONE' => 'Celulares / Smartphones',
+    ];
+
+    /**
+     * Analiza el archivo Excel (todas sus hojas) y extrae los modelos agrupados para el Staging.
+     */
+    public function extractPreview(string $filePath): array
+    {
+        $reader = IOFactory::createReaderForFile($filePath);
+        $reader->setReadDataOnly(true);
+        $spreadsheet = $reader->load($filePath);
+
+        $sheetNames = $spreadsheet->getSheetNames();
+        $totalRowsRead = 0;
+
+        // Cargar marcas y categorías existentes de la base de datos
+        $dbBrands = Brand::all();
+        $dbCategories = Category::all();
+        $dbProducts = Product::select('id', 'model_name', 'sku_base', 'slug', 'brand_id', 'category_id')->get();
+
+        $clusters = []; // Key -> Cluster Data
+
+        foreach ($sheetNames as $sheetName) {
+            $worksheet = $spreadsheet->getSheetByName($sheetName);
+            if (!$worksheet) continue;
+
+            $highestRow = $worksheet->getHighestDataRow();
+            $highestColumn = $worksheet->getHighestDataColumn();
+
+            if ($highestRow < 2) continue;
+
+            // Leer encabezados (fila 1 o buscar fila con 'MODELO')
+            $headerRow = 1;
+            $headers = [];
+            for ($col = 'A'; $col <= $highestColumn; $col++) {
+                $val = trim((string)$worksheet->getCell($col . $headerRow)->getValue());
+                if ($val !== '') {
+                    $headers[$col] = strtoupper($val);
+                }
+            }
+
+            // Detectar columnas
+            $modelCol = null;
+            $brandCol = null;
+            $typeCol = null;
+            $procCol = null;
+            $serialCol = null;
+
+            foreach ($headers as $col => $title) {
+                if ($modelCol === null && str_contains($title, 'MODELO')) $modelCol = $col;
+                if ($brandCol === null && str_contains($title, 'MARCA')) $brandCol = $col;
+                if ($typeCol === null && (str_contains($title, 'EQUIPO') || str_contains($title, 'TIPO') || str_contains($title, 'CATEGOR'))) $typeCol = $col;
+                if ($procCol === null && (str_contains($title, 'PROCESADOR') || str_contains($title, 'CPU'))) $procCol = $col;
+                if ($serialCol === null && (str_contains($title, 'SERIAL') || str_contains($title, 'SERIE'))) $serialCol = $col;
+            }
+
+            if (!$modelCol) {
+                // Si la fila 1 no tenía encabezados claros, buscar en las primeras 3 filas
+                continue;
+            }
+
+            for ($row = $headerRow + 1; $row <= $highestRow; $row++) {
+                $rawModel = trim((string)$worksheet->getCell($modelCol . $row)->getValue());
+                if ($rawModel === '' || $rawModel === '-' || strtolower($rawModel) === 'null') {
+                    continue;
+                }
+
+                $rawBrand = $brandCol ? trim((string)$worksheet->getCell($brandCol . $row)->getValue()) : '';
+                $rawType = $typeCol ? trim((string)$worksheet->getCell($typeCol . $row)->getValue()) : '';
+                $rawProc = $procCol ? trim((string)$worksheet->getCell($procCol . $row)->getValue()) : '';
+                $rawSerial = $serialCol ? trim((string)$worksheet->getCell($serialCol . $row)->getValue()) : '';
+
+                $totalRowsRead++;
+
+                // Limpiar modelo y marca
+                $cleanedModel = $this->cleanModelString($rawModel, $rawBrand);
+                $clusterKey = $this->generateClusterKey($rawBrand, $cleanedModel);
+
+                if (!isset($clusters[$clusterKey])) {
+                    $clusters[$clusterKey] = [
+                        'cluster_key' => $clusterKey,
+                        'detected_brand_raw' => $rawBrand,
+                        'detected_type_raw' => $rawType,
+                        'raw_models' => [],
+                        'processors' => [],
+                        'sheets' => [],
+                        'total_units' => 0,
+                    ];
+                }
+
+                $clusters[$clusterKey]['total_units']++;
+                $clusters[$clusterKey]['raw_models'][$rawModel] = ($clusters[$clusterKey]['raw_models'][$rawModel] ?? 0) + 1;
+
+                if ($rawProc !== '' && $rawProc !== 'NO APLICA') {
+                    $clusters[$clusterKey]['processors'][$rawProc] = ($clusters[$clusterKey]['processors'][$rawProc] ?? 0) + 1;
+                }
+
+                if (!in_array($sheetName, $clusters[$clusterKey]['sheets'])) {
+                    $clusters[$clusterKey]['sheets'][] = $sheetName;
+                }
+            }
+        }
+
+        // Formatear los clusters para el Staging UI
+        $stagedItems = [];
+        $totalGroupedVariations = 0;
+        $totalAlreadyInDb = 0;
+        $totalNew = 0;
+
+        $index = 1;
+        foreach ($clusters as $key => $cluster) {
+            // Seleccionar el modelo canónico sugerido
+            // Priorizamos la variante con más apariciones y aplicamos Title Case
+            arsort($cluster['raw_models']);
+            $mostFrequentRaw = array_key_first($cluster['raw_models']);
+            $suggestedCanonical = $this->formatCanonicalName($this->cleanModelString($mostFrequentRaw, $cluster['detected_brand_raw']));
+
+            // Asociar Marca
+            $matchedBrand = $this->matchBrand($cluster['detected_brand_raw'], $dbBrands);
+
+            // Asociar Categoría
+            $matchedCategory = $this->matchCategory($cluster['detected_type_raw'], $dbCategories);
+
+            // Comprobar si ya existe en la Base de Datos
+            $existingProduct = $this->findExistingProduct($suggestedCanonical, $matchedBrand?->id, $dbProducts);
+
+            $hasMultipleVariations = count($cluster['raw_models']) > 1;
+            if ($hasMultipleVariations) {
+                $totalGroupedVariations++;
+            }
+
+            $status = 'NEW';
+            if ($existingProduct) {
+                $status = 'EXISTING';
+                $totalAlreadyInDb++;
+            } elseif ($hasMultipleVariations) {
+                $status = 'GROUPED';
+                $totalNew++;
+            } else {
+                $totalNew++;
+            }
+
+            // Variaciones formateadas para UI
+            $rawList = [];
+            foreach ($cluster['raw_models'] as $rModel => $qty) {
+                $rawList[] = [
+                    'text' => $rModel,
+                    'count' => $qty,
+                ];
+            }
+
+            $stagedItems[] = [
+                'staging_id' => 'stg_' . $index++,
+                'canonical_model' => $suggestedCanonical,
+                'brand_id' => $matchedBrand?->id,
+                'brand_name' => $matchedBrand?->name ?? ($cluster['detected_brand_raw'] ?: 'Genérico'),
+                'category_id' => $matchedCategory?->id,
+                'category_name' => $matchedCategory?->name ?? ($cluster['detected_type_raw'] ?: 'Laptops / Portátiles'),
+                'commercial_tier' => 'Media / Corporativa',
+                'total_units' => $cluster['total_units'],
+                'sheets' => $cluster['sheets'],
+                'raw_variations' => $rawList,
+                'common_processors' => array_keys(array_slice($cluster['processors'], 0, 3, true)),
+                'already_exists' => (bool)$existingProduct,
+                'existing_product_id' => $existingProduct?->id,
+                'status' => $status,
+                'action' => $existingProduct ? 'IGNORE' : 'CREATE', // Por defecto si existe no duplicar
+            ];
+        }
+
+        // Ordenar: primero los agrupados (requieren atención), luego nuevos, luego existentes
+        usort($stagedItems, function ($a, $b) {
+            $priority = ['GROUPED' => 1, 'NEW' => 2, 'EXISTING' => 3];
+            $pA = $priority[$a['status']] ?? 4;
+            $pB = $priority[$b['status']] ?? 4;
+            if ($pA !== $pB) return $pA <=> $pB;
+            return $b['total_units'] <=> $a['total_units'];
+        });
+
+        return [
+            'summary' => [
+                'total_sheets' => count($sheetNames),
+                'sheet_names' => $sheetNames,
+                'total_rows_read' => $totalRowsRead,
+                'total_unique_clusters' => count($stagedItems),
+                'total_grouped_variations' => $totalGroupedVariations,
+                'total_already_in_db' => $totalAlreadyInDb,
+                'total_new_to_create' => $totalNew,
+            ],
+            'items' => $stagedItems,
+        ];
+    }
+
+    /**
+     * Confirma e inserta en la base de datos las Fichas Técnicas aprobadas en el Staging.
+     */
+    public function commitImport(array $items): array
+    {
+        $created = [];
+        $skipped = [];
+        $errors = [];
+
+        DB::beginTransaction();
+        try {
+            foreach ($items as $item) {
+                $action = $item['action'] ?? 'CREATE';
+
+                if ($action !== 'CREATE') {
+                    $skipped[] = [
+                        'model_name' => $item['canonical_model'] ?? 'Desconocido',
+                        'reason' => 'Omitido por el usuario o ya existente',
+                    ];
+                    continue;
+                }
+
+                $modelName = trim($item['canonical_model'] ?? '');
+                $brandId = $item['brand_id'] ?? null;
+                $categoryId = $item['category_id'] ?? null;
+
+                if (empty($modelName) || empty($brandId) || empty($categoryId)) {
+                    $errors[] = [
+                        'item' => $item,
+                        'error' => 'Faltan campos obligatorios (Modelo, Marca o Categoría)',
+                    ];
+                    continue;
+                }
+
+                // Generar SKU Base
+                $brand = Brand::find($brandId);
+                $brandPrefix = $brand ? strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $brand->name), 0, 4)) . '-' : '';
+                $cleanModelSlug = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '-', $modelName), '-'));
+                $skuBase = $brandPrefix . $cleanModelSlug;
+
+                // Generar Slug único
+                $baseSlug = Str::slug($modelName) ?: 'modelo';
+                $slug = $baseSlug;
+                $suffix = 1;
+                while (Product::where('slug', $slug)->exists()) {
+                    $slug = $baseSlug . '-' . $suffix++;
+                }
+
+                // Asegurar unicidad de SKU Base
+                $originalSku = $skuBase;
+                $skuSuffix = 1;
+                while (Product::where('sku_base', $skuBase)->exists()) {
+                    $skuBase = $originalSku . '-' . $skuSuffix++;
+                }
+
+                // Crear Ficha Técnica
+                $product = Product::create([
+                    'brand_id' => $brandId,
+                    'category_id' => $categoryId,
+                    'model_name' => $modelName,
+                    'sku_base' => $skuBase,
+                    'slug' => $slug,
+                    'commercial_tier' => $item['commercial_tier'] ?? 'Media / Corporativa',
+                    'specs' => !empty($item['specs']) ? $item['specs'] : (
+                        !empty($item['common_processors']) ? ['processor_model' => implode(', ', $item['common_processors'])] : []
+                    ),
+                    'is_active' => true,
+                ]);
+
+                $created[] = [
+                    'id' => $product->id,
+                    'model_name' => $product->model_name,
+                    'sku_base' => $product->sku_base,
+                ];
+            }
+
+            DB::commit();
+
+            return [
+                'success' => true,
+                'created_count' => count($created),
+                'skipped_count' => count($skipped),
+                'errors_count' => count($errors),
+                'created' => $created,
+                'skipped' => $skipped,
+                'errors' => $errors,
+            ];
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * Limpia el modelo eliminando el prefijo repetido de marca (ej: 'HP ZBOOK' -> 'ZBOOK').
+     */
+    protected function cleanModelString(string $modelRaw, string $brandRaw): string
+    {
+        $m = trim(preg_replace('/\s+/', ' ', $modelRaw));
+        $b = trim($brandRaw);
+
+        if ($b !== '') {
+            $pattern = '/^' . preg_quote($b, '/') . '[\s\-_]+/i';
+            $m = preg_replace($pattern, '', $m);
+        }
+
+        // Separar palabras clave pegadas a números (ej: 'GEN1' -> 'GEN 1') sin romper códigos de modelo como T14 o G8
+        $m = preg_replace('/\b(GEN|GENERACION|LATE|MID|EARLY|A)(\d+)/i', '$1 $2', $m);
+
+        return trim($m);
+    }
+
+    /**
+     * Genera una clave de cluster ordenando tokens alfabéticamente para agrupar palabras invertidas
+     * (ej: 'MINI MAC 2018' y 'MAC MINI 2018' -> 'APPLE::2018 MAC MINI').
+     */
+    protected function generateClusterKey(string $brandRaw, string $cleanedModel): string
+    {
+        // Normalizar casos específicos como GEN 1 vs GEN1
+        $normalized = preg_replace('/\b(GEN|GENERACION)\s*(\d+)/i', 'GEN$2', $cleanedModel);
+        $cleanTokens = preg_replace('/[^A-Za-z0-9]+/', ' ', strtoupper($normalized));
+        $tokens = array_filter(explode(' ', trim($cleanTokens)));
+        sort($tokens);
+        $sortedTokensStr = implode(' ', $tokens);
+
+        $brandKey = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '', $brandRaw)));
+        return ($brandKey ?: 'GENERIC') . '::' . $sortedTokensStr;
+    }
+
+    /**
+     * Formatea el nombre canónico en Title Case manteniendo acrónimos conocidos (G8, FHD, T14, etc.).
+     */
+    protected function formatCanonicalName(string $model): string
+    {
+        // Palabras que deben mantenerse en mayúsculas
+        $acronyms = [
+            'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 
+            'GEN', 'FHD', 'UHD', 'AIO', 'RGB', 'LED', 'IPS', 'OLED', 'SSD', 'HDD',
+            'CPU', 'GPU', 'RAM', 'PC', 'T14', 'T15', 'T480', 'T490', 'T470', 'X1'
+        ];
+
+        // Correcciones directas de orden común
+        if (preg_match('/^MINI MAC\b/i', $model)) {
+            $model = preg_replace('/^MINI MAC\b/i', 'Mac mini', $model);
+        }
+
+        $words = explode(' ', $model);
+        $formatted = [];
+
+        foreach ($words as $w) {
+            $upper = strtoupper($w);
+            if (in_array($upper, $acronyms) || preg_match('/^[A-Z]\d+$/', $upper) || preg_match('/^\d+[A-Z]+$/', $upper)) {
+                $formatted[] = $upper;
+            } else {
+                $formatted[] = ucfirst(strtolower($w));
+            }
+        }
+
+        $result = implode(' ', $formatted);
+        // Ajuste elegante para Apple 'Mac mini'
+        return str_ireplace('Mac Mini', 'Mac mini', $result);
+    }
+
+    /**
+     * Mapea un texto de marca del Excel a un modelo Brand de la BD.
+     */
+    protected function matchBrand(string $brandRaw, $dbBrands): ?Brand
+    {
+        $clean = strtoupper(trim($brandRaw));
+        if ($clean === '') return null;
+
+        // Búsqueda exacta
+        foreach ($dbBrands as $b) {
+            if (strtoupper($b->name) === $clean) return $b;
+        }
+
+        // Búsqueda por substring
+        foreach ($dbBrands as $b) {
+            if (str_contains($clean, strtoupper($b->name)) || str_contains(strtoupper($b->name), $clean)) {
+                return $b;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Mapea el tipo de equipo del Excel a una categoría de la BD.
+     */
+    protected function matchCategory(string $typeRaw, $dbCategories): ?Category
+    {
+        $clean = strtoupper(trim($typeRaw));
+        $targetName = $this->typeMapping[$clean] ?? null;
+
+        if ($targetName) {
+            foreach ($dbCategories as $cat) {
+                if (strtoupper($cat->name) === strtoupper($targetName)) return $cat;
+            }
+        }
+
+        // Búsqueda por coincidencia en nombre o código
+        foreach ($dbCategories as $cat) {
+            if (strtoupper($cat->code) === $clean || str_contains(strtoupper($cat->name), $clean)) {
+                return $cat;
+            }
+        }
+
+        // Si es vacío o no coincide, retornar la primera categoría (Laptops)
+        return $dbCategories->first();
+    }
+
+    /**
+     * Comprueba si un modelo ya existe en la base de datos de productos.
+     */
+    protected function findExistingProduct(string $canonicalModel, ?int $brandId, $dbProducts): ?Product
+    {
+        $targetSlug = Str::slug($canonicalModel);
+
+        foreach ($dbProducts as $p) {
+            if ($p->slug === $targetSlug) return $p;
+            if (strtoupper(trim($p->model_name)) === strtoupper(trim($canonicalModel))) return $p;
+            if ($brandId && $p->brand_id === $brandId && str_contains(strtoupper($p->model_name), strtoupper($canonicalModel))) {
+                return $p;
+            }
+        }
+
+        return null;
+    }
+}

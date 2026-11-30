@@ -8,11 +8,22 @@ use App\Models\InventoryUnit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class InventoryExitController extends Controller
 {
     /**
-     * Listado de salidas físicas (Ventas, Bajas, Donantes, Garantías, Uso Interno).
+     * Estados desde los que una unidad puede egresar segun el tipo de salida.
+     */
+    private const AVAILABLE_STATUSES = ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'];
+
+    /**
+     * Estados terminales: la unidad ya salio del inventario operativo.
+     */
+    private const TERMINAL_STATUSES = ['EN_TRANSITO', 'VENDIDO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'];
+
+    /**
+     * Listado de salidas fisicas (Ventas, Bajas, Donantes, Garantias, Uso Interno).
      */
     public function index(Request $request): JsonResponse
     {
@@ -48,7 +59,7 @@ class InventoryExitController extends Controller
     }
 
     /**
-     * Registrar salida física.
+     * Registrar salida fisica.
      */
     public function store(Request $request): JsonResponse
     {
@@ -67,11 +78,18 @@ class InventoryExitController extends Controller
             'items.*.notes' => ['sometimes', 'nullable', 'string', 'max:255'],
         ]);
 
+        $unitIds = array_column($data['items'], 'inventory_unit_id');
+
+        if (count($unitIds) !== count(array_unique($unitIds))) {
+            throw ValidationException::withMessages([
+                'items' => 'Una misma unidad no puede repetirse en la misma salida.',
+            ]);
+        }
+
         return DB::transaction(function () use ($data) {
             $type = $data['type'];
             $totalAmount = 0;
 
-            // Determinar nuevo estado de la unidad según el tipo de salida
             $unitNewStatus = match ($type) {
                 'VENTA' => 'VENDIDO',
                 'BAJA_TECNICA' => 'SIN_SOLUCION',
@@ -94,18 +112,24 @@ class InventoryExitController extends Controller
             ]);
 
             foreach ($data['items'] as $item) {
-                $unit = InventoryUnit::findOrFail($item['inventory_unit_id']);
+                $unit = InventoryUnit::with('variant')->findOrFail($item['inventory_unit_id']);
 
                 if ($unit->branch_id !== $data['branch_id']) {
-                    throw new \InvalidArgumentException("La unidad serial {$unit->serial} no pertenece a la sucursal seleccionada.");
+                    throw ValidationException::withMessages([
+                        'items' => "La unidad serial {$unit->serial} no pertenece a la sucursal seleccionada.",
+                    ]);
                 }
 
+                $this->assertUnitCanExit($unit, $type);
+
+                $previousStatus = $unit->status;
                 $salePrice = $item['sale_price'] ?? $unit->effectivePrice() ?? 0;
                 $warrantyMonths = $item['warranty_months'] ?? $unit->warrantyMonths();
 
                 InventoryExitUnit::create([
                     'exit_id' => $exit->id,
                     'inventory_unit_id' => $unit->id,
+                    'previous_status' => $previousStatus,
                     'sale_price' => $salePrice,
                     'warranty_months' => $warrantyMonths,
                     'notes' => $item['notes'] ?? null,
@@ -113,17 +137,28 @@ class InventoryExitController extends Controller
 
                 $totalAmount += $salePrice;
 
-                // Actualizar estado de ciclo de vida de la unidad
                 $unit->update([
                     'status' => $unitNewStatus,
                 ]);
+
+                app(\App\Services\StockMovementService::class)->recordMovement(
+                    unit: $unit,
+                    movementType: $type,
+                    toStatus: $unitNewStatus,
+                    fromStatus: $previousStatus,
+                    fromBranchId: $data['branch_id'],
+                    toBranchId: $data['branch_id'],
+                    userId: auth()->id(),
+                    reference: $exit,
+                    notes: "Salida {$type} ({$exit->code})" . ($exit->client_name ? " - Cliente: {$exit->client_name}" : '')
+                );
             }
 
             $exit->update(['total_amount' => $totalAmount]);
             $exit->load(['branch', 'user', 'items.inventoryUnit.product']);
 
             return response()->json([
-                'message' => 'Salida física registrada exitosamente.',
+                'message' => 'Salida fisica registrada exitosamente.',
                 'data' => $exit,
             ], 201);
         });
@@ -147,26 +182,85 @@ class InventoryExitController extends Controller
     }
 
     /**
-     * Anular salida física (revierte unidades a estado disponible).
+     * Anular salida fisica (revierte cada unidad al estado que tenia antes).
      */
     public function cancel(InventoryExit $inventory_exit): JsonResponse
     {
         if ($inventory_exit->status === 'ANULADO') {
-            return response()->json(['message' => 'Esta salida ya se encuentra anulada.'], 422);
+            throw ValidationException::withMessages([
+                'status' => 'Esta salida ya se encuentra anulada.',
+            ]);
         }
 
         DB::transaction(function () use ($inventory_exit) {
             $inventory_exit->update(['status' => 'ANULADO']);
 
-            $unitIds = $inventory_exit->items()->pluck('inventory_unit_id');
-            InventoryUnit::whereIn('id', $unitIds)->update([
-                'status' => 'DISPONIBLE',
-            ]);
+            $inventory_exit->items()->with('inventoryUnit')->get()->each(function (InventoryExitUnit $item) use ($inventory_exit) {
+                if (! $item->inventoryUnit) {
+                    return;
+                }
+
+                $previousStatus = $item->inventoryUnit->status;
+                $restoredStatus = $this->restorableStatus($item->previous_status);
+                $item->inventoryUnit->update([
+                    'status' => $restoredStatus,
+                ]);
+
+                app(\App\Services\StockMovementService::class)->recordMovement(
+                    unit: $item->inventoryUnit,
+                    movementType: 'SALIDA_ANULADA',
+                    toStatus: $restoredStatus,
+                    fromStatus: $previousStatus,
+                    fromBranchId: $inventory_exit->branch_id,
+                    toBranchId: $inventory_exit->branch_id,
+                    userId: auth()->id(),
+                    reference: $inventory_exit,
+                    notes: "Salida anulada {$inventory_exit->code}"
+                );
+            });
         });
 
         return response()->json([
             'message' => 'Salida anulada correctamente y unidades reincorporadas a inventario.',
             'data' => $inventory_exit->fresh(),
         ]);
+    }
+
+    /**
+     * Valida que la unidad pueda egresar segun el tipo de salida.
+     */
+    private function assertUnitCanExit(InventoryUnit $unit, string $type): void
+    {
+        if (in_array($type, ['VENTA', 'CAMBIO_GARANTIA'], true)) {
+            if (! in_array($unit->status, self::AVAILABLE_STATUSES, true) || ! $unit->is_approved) {
+                throw ValidationException::withMessages([
+                    'items' => "La unidad serial {$unit->serial} no esta disponible y aprobada para entregarse al cliente.",
+                ]);
+            }
+
+            return;
+        }
+
+        if (in_array($unit->status, self::TERMINAL_STATUSES, true)) {
+            throw ValidationException::withMessages([
+                'items' => "La unidad serial {$unit->serial} ya no se encuentra en inventario operativo.",
+            ]);
+        }
+    }
+
+    /**
+     * Devuelve el estado previo solo si es un estado operativo valido.
+     */
+    private function restorableStatus(?string $previousStatus): string
+    {
+        return $previousStatus && in_array($previousStatus, [
+            'DISPONIBLE',
+            'DISPONIBLE_CON_DETALLE',
+            'EN_ESPERA_REPUESTO',
+            'EN_TESTEO',
+            'PARA_REPUESTO',
+        ], true)
+            ? $previousStatus
+            : 'DISPONIBLE';
     }
 }

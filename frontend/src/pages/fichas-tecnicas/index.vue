@@ -1,115 +1,147 @@
 <script setup>
-import ProductAddDialog from '@/components/system/fichas/ProductAddDialog.vue'
-import ProductEditDialog from '@/components/system/fichas/ProductEditDialog.vue'
-import ProductDeleteDialog from '@/components/system/fichas/ProductDeleteDialog.vue'
-import ProductVariantsDrawer from '@/components/system/fichas/ProductVariantsDrawer.vue'
+import ProductAddDialog from "@/components/system/fichas/ProductAddDialog.vue";
+import ProductEditDialog from "@/components/system/fichas/ProductEditDialog.vue";
+import ProductDeleteDialog from "@/components/system/fichas/ProductDeleteDialog.vue";
+import ProductVariantsDrawer from "@/components/system/fichas/ProductVariantsDrawer.vue";
+import ProductGalleryDialog from "@/components/system/fichas/ProductGalleryDialog.vue";
+import ProductImportExcelDialog from "@/components/system/fichas/ProductImportExcelDialog.vue";
 
 const headers = [
-  { title: 'Foto', key: 'cover_image_url', sortable: false, width: '80px' },
-  { title: 'Modelo Master (Chasis)', key: 'model_name' },
-  { title: 'Marca', key: 'brand', width: '120px' },
-  { title: 'Tipo / Categoría', key: 'category', width: '150px' },
-  { title: 'Especificaciones Chasis', key: 'specs', sortable: false },
-  { title: 'Variantes', key: 'variants', width: '130px' },
-  { title: 'Estado', key: 'is_active', width: '100px' },
-  { title: 'Acciones', key: 'action', sortable: false, width: '130px' },
-]
+  { title: "Foto", key: "cover_image_url", sortable: false, width: "80px" },
+  { title: "Modelo Master", key: "model_name" },
+  { title: "Marca", key: "brand", width: "120px" },
+  { title: "Tipo de Producto", key: "category", width: "150px" },
+  { title: "Especificaciones Chasis", key: "specs", sortable: false },
+  { title: "Tarifario / Precios", key: "variants", width: "150px" },
+  { title: "Estado", key: "is_active", width: "100px" },
+  { title: "Acciones", key: "action", sortable: false, width: "130px" },
+];
 
-const isProductAddDialog = ref(false)
-const isProductEditDialog = ref(false)
-const isProductDeleteDialog = ref(false)
-const isVariantsDrawerVisible = ref(false)
-const isLoading = ref(false)
+const isProductAddDialog = ref(false);
+const isProductEditDialog = ref(false);
+const isProductDeleteDialog = ref(false);
+const isVariantsDrawerVisible = ref(false);
+const isProductGalleryDialog = ref(false);
+const isImportExcelDialog = ref(false);
+const isLoading = ref(false);
 
-const list_products = ref([])
-const list_brands = ref([])
-const list_categories = ref([])
+const list_products = ref([]);
+const list_brands = ref([]);
+const list_categories = ref([]);
 
-const buscar = ref('')
-const selectedBrand = ref(null)
-const selectedCategory = ref(null)
+const buscar = ref("");
+const selectedBrand = ref(null);
+const selectedCategory = ref(null);
 
-const product_edit = ref(null)
-const product_delete = ref(null)
-const product_variants = ref(null)
+const product_edit = ref(null);
+const product_delete = ref(null);
+const product_variants = ref(null);
+const product_gallery = ref(null);
+
+const openGallery = (item) => {
+  product_gallery.value = item;
+  isProductGalleryDialog.value = true;
+};
 
 const loadDependencies = async () => {
   try {
     const [brandsRes, categoriesRes] = await Promise.all([
-      $api('/brands?per_page=100', { method: 'GET' }),
-      $api('/categories?per_page=100', { method: 'GET' }),
-    ])
+      $api("/brands?per_page=100", { method: "GET" }).catch((err) => {
+        console.error("Error cargando marcas:", err);
+        return null;
+      }),
+      $api("/categories?per_page=100", { method: "GET" }).catch((err) => {
+        console.error("Error cargando tipos de producto:", err);
+        return null;
+      }),
+    ]);
 
-    const rawBrands = brandsRes.data
-    list_brands.value = (rawBrands && Array.isArray(rawBrands.data)) ? rawBrands.data : (Array.isArray(rawBrands) ? rawBrands : [])
+    if (brandsRes) {
+      const rawBrands = brandsRes?.data ?? brandsRes;
+      list_brands.value = Array.isArray(rawBrands?.data)
+        ? rawBrands.data
+        : Array.isArray(rawBrands)
+          ? rawBrands
+          : [];
+    }
 
-    const rawCats = categoriesRes.data
-    list_categories.value = (rawCats && Array.isArray(rawCats.data)) ? rawCats.data : (Array.isArray(rawCats) ? rawCats : [])
+    if (categoriesRes) {
+      const rawCats = categoriesRes?.data ?? categoriesRes;
+      list_categories.value = Array.isArray(rawCats?.data)
+        ? rawCats.data
+        : Array.isArray(rawCats)
+          ? rawCats
+          : [];
+    }
   } catch (error) {
-    console.error('Error cargando marcas o categorías:', error)
+    console.error(
+      "Error inesperado cargando dependencias de fichas técnicas:",
+      error,
+    );
   }
-}
+};
 
 const list = async () => {
   try {
-    isLoading.value = true
-    let query = '/products?per_page=100'
-    if (buscar.value) query += '&search=' + encodeURIComponent(buscar.value)
-    if (selectedBrand.value) query += '&brand_id=' + selectedBrand.value
-    if (selectedCategory.value) query += '&category_id=' + selectedCategory.value
+    isLoading.value = true;
+    let query = "/products?per_page=100";
+    if (buscar.value) query += "&search=" + encodeURIComponent(buscar.value);
+    if (selectedBrand.value) query += "&brand_id=" + selectedBrand.value;
+    if (selectedCategory.value)
+      query += "&category_id=" + selectedCategory.value;
 
     const response = await $api(query, {
-      method: 'GET',
+      method: "GET",
       onResponseError({ response }) {
-        console.error(response._data?.error)
+        console.error(response._data?.error);
       },
-    })
+    });
 
-    const rawData = response.data
+    const rawData = response.data;
     if (rawData && Array.isArray(rawData.data)) {
-      list_products.value = rawData.data
+      list_products.value = rawData.data;
     } else if (Array.isArray(rawData)) {
-      list_products.value = rawData
+      list_products.value = rawData;
     } else {
-      list_products.value = []
+      list_products.value = [];
     }
   } catch (error) {
-    console.error(error)
+    console.error(error);
   } finally {
-    isLoading.value = false
+    isLoading.value = false;
   }
-}
+};
 
-const openVariants = item => {
-  product_variants.value = item
-  isVariantsDrawerVisible.value = true
-}
+const openVariants = (item) => {
+  product_variants.value = item;
+  isVariantsDrawerVisible.value = true;
+};
 
-const editItem = item => {
-  product_edit.value = item
-  isProductEditDialog.value = true
-}
+const editItem = (item) => {
+  product_edit.value = item;
+  isProductEditDialog.value = true;
+};
 
-const deleteItem = item => {
-  product_delete.value = item
-  isProductDeleteDialog.value = true
-}
+const deleteItem = (item) => {
+  product_delete.value = item;
+  isProductDeleteDialog.value = true;
+};
 
-const avatarText = value => {
-  if (!value) return ''
-  return value.substring(0, 2).toUpperCase()
-}
+const avatarText = (value) => {
+  if (!value) return "";
+  return value.substring(0, 2).toUpperCase();
+};
 
 onMounted(() => {
-  loadDependencies()
-  list()
-})
+  loadDependencies();
+  list();
+});
 
 definePage({
   meta: {
-    permission: 'listar_ficha_tecnica',
+    permission: "listar_ficha_tecnica",
   },
-})
+});
 </script>
 
 <template>
@@ -118,27 +150,36 @@ definePage({
       <VCol cols="12">
         <VCard>
           <VCardTitle class="d-flex align-center">
-            <VIcon icon="ri-file-list-3-line" size="24" class="me-2 text-primary" />
-            <span>Catálogo Master — Fichas Técnicas</span>
+            <VIcon
+              icon="ri-file-list-3-line"
+              size="24"
+              class="me-2 text-primary"
+            />
+            <span class="font-weight-bold"
+              >Catálogo Master — Fichas Técnicas</span
+            >
           </VCardTitle>
 
           <VCardText>
             <!-- Barra de Filtros -->
-            <VRow class="align-center mb-2">
-              <VCol cols="12" md="4">
+            <VRow class="justify-space-between align-center mb-2">
+              <VCol cols="12" sm="3">
                 <VTextField
                   v-model="buscar"
-                  placeholder="Buscar modelo o SKU base..."
+                  placeholder="Buscar modelo..."
                   density="compact"
                   prepend-inner-icon="ri-search-line"
                   clearable
                   @keyup.enter="list()"
-                  @click:clear="buscar = ''; list()"
+                  @click:clear="
+                    buscar = '';
+                    list();
+                  "
                 />
               </VCol>
 
-              <VCol cols="12" sm="6" md="3">
-                <VSelect
+              <VCol cols="12" sm="2">
+                <VAutocomplete
                   v-model="selectedBrand"
                   :items="list_brands"
                   item-title="name"
@@ -146,12 +187,13 @@ definePage({
                   label="Filtrar Marca"
                   density="compact"
                   clearable
+                  placeholder="Escribe o selecciona"
                   @update:model-value="list()"
                 />
               </VCol>
 
-              <VCol cols="12" sm="6" md="3">
-                <VSelect
+              <VCol cols="12" sm="2">
+                <VAutocomplete
                   v-model="selectedCategory"
                   :items="list_categories"
                   item-title="name"
@@ -159,14 +201,24 @@ definePage({
                   label="Filtrar Tipo"
                   density="compact"
                   clearable
+                  placeholder="Escribe o selecciona"
                   @update:model-value="list()"
                 />
               </VCol>
 
-              <VCol cols="12" md="2" class="text-md-end">
-                <VBtn color="primary" block @click="isProductAddDialog = true">
-                  <VIcon start icon="ri-add-line" />
-                  Nueva Ficha
+              <VCol cols="12" sm="5" class="text-sm-end d-flex justify-sm-end gap-2">
+                <VBtn
+                  color="primary"
+                  variant="tonal"
+                  @click="isImportExcelDialog = true"
+                >
+                  <VIcon start icon="ri-file-excel-2-line" />
+                  Importar Excel
+                </VBtn>
+
+                <VBtn color="success" @click="isProductAddDialog = true">
+                  <VIcon start icon="ri-add-circle-fill" />
+                  Agregar Ficha Técnica
                 </VBtn>
               </VCol>
             </VRow>
@@ -175,34 +227,60 @@ definePage({
             <VDataTable
               :headers="headers"
               :items="list_products"
+              :items-per-page="10"
               :loading="isLoading"
               loading-text="Cargando fichas técnicas..."
-              no-data-text="No se encontraron modelos registrados"
-              class="elevation-1 rounded"
-              hover
+              no-data-text="No se encontraron fichas técnicas registradas"
+              class="text-no-wrap"
+              :items-per-page-text="'Fichas por página:'"
+              :page-text="'{0}-{1} de {2}'"
+              :items-per-page-options="[
+                { value: 5, title: '5' },
+                { value: 10, title: '10' },
+                { value: 25, title: '25' },
+                { value: 50, title: '50' },
+                { value: -1, title: 'Todo' },
+              ]"
             >
-              <!-- Foto de Portada -->
+              <!-- Foto de Portada (Clic para ver/editar galería) -->
               <template #[`item.cover_image_url`]="{ item }">
                 <VAvatar
-                  size="42"
+                  size="44"
                   rounded
                   color="primary"
                   variant="tonal"
+                  class="cursor-pointer border elevation-1"
+                  title="Clic para gestionar galería de imágenes"
+                  @click="openGallery(item)"
                 >
-                  <VImg v-if="item.cover_image_url" :src="item.cover_image_url" cover />
-                  <span v-else class="text-caption font-weight-bold">{{ avatarText(item.model_name) }}</span>
+                  <VImg
+                    v-if="item.cover_image_url"
+                    :src="item.cover_image_url"
+                    cover
+                  />
+                  <span v-else class="text-caption font-weight-bold">{{
+                    avatarText(item.model_name)
+                  }}</span>
                 </VAvatar>
               </template>
 
               <!-- Modelo y SKU Base -->
               <template #[`item.model_name`]="{ item }">
                 <div class="d-flex flex-column py-1">
-                  <span class="font-weight-bold text-body-1">{{ item.model_name }}</span>
+                  <span class="font-weight-bold text-body-1">{{
+                    item.model_name
+                  }}</span>
                   <div class="d-flex gap-2 align-center">
-                    <span v-if="item.sku_base" class="text-caption text-primary font-weight-medium">
+                    <span
+                      v-if="item.sku_base"
+                      class="text-caption text-primary font-weight-medium"
+                    >
                       {{ item.sku_base }}
                     </span>
-                    <span v-if="item.commercial_tier" class="text-caption text-medium-emphasis">
+                    <span
+                      v-if="item.commercial_tier"
+                      class="text-caption text-medium-emphasis"
+                    >
                       • {{ item.commercial_tier }}
                     </span>
                   </div>
@@ -211,28 +289,49 @@ definePage({
 
               <!-- Marca -->
               <template #[`item.brand`]="{ item }">
-                <VChip size="small" variant="tonal" color="primary" class="font-weight-medium">
-                  {{ item.brand?.name || '-' }}
+                <VChip
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  class="font-weight-medium"
+                >
+                  {{ item.brand?.name || "-" }}
                 </VChip>
               </template>
 
               <!-- Tipo / Categoría -->
               <template #[`item.category`]="{ item }">
                 <VChip size="small" variant="tonal" color="secondary">
-                  {{ item.category?.name || '-' }}
+                  {{ item.category?.name || "-" }}
                 </VChip>
               </template>
 
               <!-- Especificaciones Chasis -->
               <template #[`item.specs`]="{ item }">
                 <div class="d-flex flex-column text-caption py-1">
-                  <span v-if="item.specs?.processor_model" class="font-weight-medium text-high-emphasis">
-                    <VIcon icon="ri-cpu-line" size="14" class="me-1 text-primary" />
+                  <span
+                    v-if="item.specs?.processor_model"
+                    class="font-weight-medium text-high-emphasis"
+                  >
+                    <VIcon
+                      icon="ri-cpu-line"
+                      size="14"
+                      class="me-1 text-primary"
+                    />
                     {{ item.specs.processor_model }}
                   </span>
                   <span v-if="item.specs?.screen_size || item.screen_size">
-                    Pantalla: {{ item.specs?.screen_size || item.screen_size }} {{ item.specs?.screen_resolution || item.screen_resolution || '' }}
-                    <strong v-if="item.specs?.is_touch ?? item.is_touch" class="text-primary">(Táctil)</strong>
+                    Pantalla: {{ item.specs?.screen_size || item.screen_size }}
+                    {{
+                      item.specs?.screen_resolution ||
+                      item.screen_resolution ||
+                      ""
+                    }}
+                    <strong
+                      v-if="item.specs?.is_touch ?? item.is_touch"
+                      class="text-primary"
+                      >(Táctil)</strong
+                    >
                   </span>
                   <span v-if="item.specs?.panel_type || item.screen_type">
                     Panel: {{ item.specs?.panel_type || item.screen_type }}
@@ -240,26 +339,38 @@ definePage({
                   <span v-if="item.specs?.power_supply">
                     Fuente: {{ item.specs.power_supply }}
                   </span>
-                  <span v-if="item.keyboard_type && item.keyboard_type !== 'No Aplica' && !item.specs?.processor_model">
+                  <span
+                    v-if="
+                      item.keyboard_type &&
+                      item.keyboard_type !== 'No Aplica' &&
+                      !item.specs?.processor_model
+                    "
+                  >
                     Teclado: {{ item.keyboard_type }}
                   </span>
-                  <span v-if="item.form_factor && !item.screen_size && !item.specs?.screen_size">
+                  <span
+                    v-if="
+                      item.form_factor &&
+                      !item.screen_size &&
+                      !item.specs?.screen_size
+                    "
+                  >
                     Form Factor: {{ item.form_factor }}
                   </span>
                 </div>
               </template>
 
-              <!-- Variantes (CAT A/B/C/D) -->
+              <!-- Tarifario de Precios (CAT A/B/C/D) -->
               <template #[`item.variants`]="{ item }">
                 <VBtn
                   size="small"
                   variant="tonal"
-                  color="info"
+                  color="primary"
                   class="text-none"
                   prepend-icon="ri-price-tag-3-line"
                   @click="openVariants(item)"
                 >
-                  {{ item.variants_count }} {{ item.variants_count === 1 ? 'Variante' : 'Variantes' }}
+                  Tarifario ({{ item.variants_count || 1 }})
                 </VBtn>
               </template>
 
@@ -270,7 +381,7 @@ definePage({
                   :color="item.is_active ? 'success' : 'error'"
                   variant="tonal"
                 >
-                  {{ item.is_active ? 'Activo' : 'Inactivo' }}
+                  {{ item.is_active ? "Activo" : "Inactivo" }}
                 </VChip>
               </template>
 
@@ -280,12 +391,22 @@ definePage({
                   <VBtn
                     icon
                     size="x-small"
-                    color="info"
+                    color="primary"
                     variant="text"
-                    title="Gestionar Variantes y Precios"
+                    title="Tarifario de Precios (Bs)"
                     @click="openVariants(item)"
                   >
-                    <VIcon icon="ri-cpu-line" size="18" />
+                    <VIcon icon="ri-price-tag-3-line" size="18" />
+                  </VBtn>
+                  <VBtn
+                    icon
+                    size="x-small"
+                    color="secondary"
+                    variant="text"
+                    title="Galería de Fotos"
+                    @click="openGallery(item)"
+                  >
+                    <VIcon icon="ri-image-line" size="18" />
                   </VBtn>
                   <VBtn
                     icon
@@ -347,6 +468,22 @@ definePage({
       v-model:is-drawer-visible="isVariantsDrawerVisible"
       :product="product_variants"
       @variants-updated="list"
+    />
+
+    <!-- Modal de Galería de Fotos -->
+    <ProductGalleryDialog
+      v-if="product_gallery"
+      v-model:is-dialog-visible="isProductGalleryDialog"
+      :product-selected="product_gallery"
+      @updated="list"
+    />
+
+    <!-- Diálogo de Importación y Staging de Excel -->
+    <ProductImportExcelDialog
+      v-model:is-dialog-visible="isImportExcelDialog"
+      :brands="list_brands"
+      :categories="list_categories"
+      @imported="list"
     />
   </div>
 </template>

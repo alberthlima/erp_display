@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Branch extends Model
@@ -71,5 +72,13 @@ class Branch extends Model
     public function scopePublic(Builder $query): Builder
     {
         return $query->where('is_public', true)->where('is_active', true);
+    }
+
+    /**
+     * Unidades serializadas que se encuentran fisicamente en esta sucursal.
+     */
+    public function units(): HasMany
+    {
+        return $this->hasMany(InventoryUnit::class);
     }
 }

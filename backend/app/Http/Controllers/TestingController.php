@@ -11,9 +11,15 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class TestingController extends Controller
 {
+    /**
+     * Estados terminales: un serial en estos estados no puede volver a testearse.
+     */
+    private const RE_TEST_BLOCKED_STATUSES = ['VENDIDO', 'EN_TRANSITO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'];
+
     public function __construct(private readonly VariantService $variants)
     {
     }
@@ -33,7 +39,7 @@ class TestingController extends Controller
             ->where('serial', $serial)
             ->orWhere('serial_tapa', $serial)
             ->orWhere('serial_alias', $serial)
-            ->with(['product.brand', 'product.category.gradeRules', 'variant.prices', 'branch'])
+            ->with(['product.brand', 'product.category', 'variant.prices', 'branch'])
             ->first();
 
         if (! $unit) {
@@ -60,7 +66,7 @@ class TestingController extends Controller
         $serial = strtoupper(trim($data['serial']));
 
         return DB::transaction(function () use ($data, $serial) {
-            $product = Product::with('category.gradeRules')->findOrFail($data['product_id']);
+            $product = Product::with('category')->findOrFail($data['product_id']);
 
             // 1. Almacén destino (por defecto Almacén Calatayud DEP-C)
             $branchId = $data['branch_id'] ?? null;
@@ -76,36 +82,154 @@ class TestingController extends Controller
 
             // 3. Unidad física: aquí vive el CAT
             $grade = strtoupper($data['condition_grade']);
-            $isApproved = in_array($data['status'], ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE']);
 
-            $unit = InventoryUnit::updateOrCreate(
-                ['serial' => $serial],
-                [
-                    'product_id' => $product->id,
-                    'variant_id' => $variant->id,
-                    'branch_id' => $branchId,
-                    'condition_grade' => $grade,
-                    'status' => $data['status'],
-                    'defects' => $data['defects'] ?? [],
-                    'details' => $data['details'] ?? null,
-                    'battery_health' => $data['battery_health'] ?? null,
-                    'battery_cycles' => $data['battery_cycles'] ?? null,
-                    'tested_by' => auth()->id(),
-                    'tested_at' => now(),
-                    'approved_by' => $isApproved ? auth()->id() : null,
-                    'approved_at' => $isApproved ? now() : null,
-                    'is_approved' => $isApproved,
-                ]
+            $unit = InventoryUnit::where('serial', $serial)->first();
+
+            if ($unit && $unit->product_id !== $product->id) {
+                throw ValidationException::withMessages([
+                    'serial' => 'El serial ya esta registrado para otro modelo. Verifique el serial o el modelo master.',
+                ]);
+            }
+
+            if ($unit && in_array($unit->status, self::RE_TEST_BLOCKED_STATUSES, true)) {
+                throw ValidationException::withMessages([
+                    'serial' => "El serial ya se encuentra en un estado no testeable ({$unit->status}).",
+                ]);
+            }
+
+            $isNew = ! $unit;
+            $previousStatus = $unit ? $unit->status : 'EN_TESTEO';
+            $previousGrade = $unit ? $unit->condition_grade : null;
+
+            $unit ??= new InventoryUnit(['serial' => $serial]);
+
+            $unit->fill([
+                'product_id' => $product->id,
+                'variant_id' => $variant->id,
+                'branch_id' => $branchId,
+                'condition_grade' => $grade,
+                'status' => $data['status'],
+                'defects' => $data['defects'] ?? [],
+                'details' => $data['details'] ?? null,
+                'battery_health' => $data['battery_health'] ?? null,
+                'battery_cycles' => $data['battery_cycles'] ?? null,
+                'tested_by' => auth()->id(),
+                'tested_at' => now(),
+                'approved_by' => null,
+                'approved_at' => null,
+                'is_approved' => false,
+            ]);
+
+            $unit->save();
+
+            $movementService = app(\App\Services\StockMovementService::class);
+            if (! $isNew && $previousGrade && $previousGrade !== $grade) {
+                $movementService->recordGradeChange(
+                    unit: $unit,
+                    newGrade: $grade,
+                    previousGrade: $previousGrade,
+                    reason: 'Actualización en testeo técnico'
+                );
+            }
+
+            $movementService->recordMovement(
+                unit: $unit,
+                movementType: $isNew ? 'TESTEO_INICIAL' : 'RETESTEO',
+                toStatus: $unit->status,
+                fromStatus: $previousStatus,
+                fromBranchId: $unit->branch_id,
+                toBranchId: $unit->branch_id,
+                userId: auth()->id(),
+                notes: $data['details'] ?? 'Testeo técnico procesado'
             );
 
-            $unit->load(['product.brand', 'product.category.gradeRules', 'variant.prices', 'branch', 'tester']);
+            $unit->load(['product.brand', 'product.category', 'variant.prices', 'branch', 'tester']);
 
             return response()->json([
-                'message' => 'Equipo procesado e ingresado al inventario correctamente.',
+                'message' => 'Equipo procesado e ingresado al inventario correctamente. Queda pendiente de aprobacion de calidad.',
                 'data' => $this->unitData($unit),
                 'variant_created' => $variantCreated,
             ], 200);
         });
+    }
+
+    /**
+     * Aprobar una unidad tras la revision de calidad (Wendy 95/5).
+     */
+    public function approve(InventoryUnit $inventory_unit): JsonResponse
+    {
+        if (! $inventory_unit->tested_at) {
+            throw ValidationException::withMessages([
+                'unit' => 'La unidad aun no fue testeada por un tecnico.',
+            ]);
+        }
+
+        if (! in_array($inventory_unit->status, ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'], true)) {
+            throw ValidationException::withMessages([
+                'unit' => 'Solo se pueden aprobar unidades en estado disponible o disponible con detalle.',
+            ]);
+        }
+
+        $inventory_unit->update([
+            'is_approved' => true,
+            'approved_by' => auth()->id(),
+            'approved_at' => now(),
+        ]);
+
+        app(\App\Services\StockMovementService::class)->recordMovement(
+            unit: $inventory_unit,
+            movementType: 'APROBACION_CALIDAD',
+            toStatus: $inventory_unit->status,
+            fromStatus: $inventory_unit->status,
+            fromBranchId: $inventory_unit->branch_id,
+            toBranchId: $inventory_unit->branch_id,
+            userId: auth()->id(),
+            notes: 'Aprobación de calidad 95/5 (Wendy)'
+        );
+
+        $inventory_unit->load(['product.brand', 'product.category', 'variant.prices', 'branch', 'tester', 'approver']);
+
+        return response()->json([
+            'message' => 'Unidad aprobada para la venta.',
+            'data' => $this->unitData($inventory_unit),
+        ]);
+    }
+
+    /**
+     * Rechazar una unidad en la revision de calidad, dejando el motivo registrado.
+     */
+    public function reject(Request $request, InventoryUnit $inventory_unit): JsonResponse
+    {
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+        ]);
+
+        $details = trim(($inventory_unit->details ? $inventory_unit->details . ' | ' : '') . $data['reason']);
+
+        $inventory_unit->update([
+            'is_approved' => false,
+            'approved_by' => auth()->id(),
+            'approved_at' => now(),
+            'details' => $details,
+        ]);
+
+        app(\App\Services\StockMovementService::class)->recordMovement(
+            unit: $inventory_unit,
+            movementType: 'RECHAZO_CALIDAD',
+            toStatus: $inventory_unit->status,
+            fromStatus: $inventory_unit->status,
+            fromBranchId: $inventory_unit->branch_id,
+            toBranchId: $inventory_unit->branch_id,
+            userId: auth()->id(),
+            notes: 'Rechazo de calidad: ' . $data['reason']
+        );
+
+        $inventory_unit->load(['product.brand', 'product.category', 'variant.prices', 'branch', 'tester', 'approver']);
+
+        return response()->json([
+            'message' => 'Unidad rechazada. El motivo quedo registrado para el tecnico.',
+            'data' => $this->unitData($inventory_unit),
+        ]);
     }
 
     /**
@@ -118,6 +242,11 @@ class TestingController extends Controller
         $testedToday = InventoryUnit::where('tested_at', '>=', $today)->count();
         $availableToday = InventoryUnit::where('tested_at', '>=', $today)
             ->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])
+            ->where('is_approved', true)
+            ->count();
+        $pendingApprovalToday = InventoryUnit::where('tested_at', '>=', $today)
+            ->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])
+            ->where('is_approved', false)
             ->count();
         $waitingPartsToday = InventoryUnit::where('tested_at', '>=', $today)
             ->where('status', 'EN_ESPERA_REPUESTO')
@@ -127,7 +256,7 @@ class TestingController extends Controller
             ->count();
 
         $recentUnits = InventoryUnit::query()
-            ->with(['product.brand', 'product.category.gradeRules', 'variant.prices', 'branch'])
+            ->with(['product.brand', 'product.category', 'variant.prices', 'branch'])
             ->latest('tested_at')
             ->limit(15)
             ->get()
@@ -137,6 +266,7 @@ class TestingController extends Controller
             'stats' => [
                 'tested_today' => $testedToday,
                 'available_today' => $availableToday,
+                'pending_approval_today' => $pendingApprovalToday,
                 'waiting_parts_today' => $waitingPartsToday,
                 'donor_today' => $donorToday,
             ],

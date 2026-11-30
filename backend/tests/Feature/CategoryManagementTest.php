@@ -21,23 +21,19 @@ class CategoryManagementTest extends TestCase
         $this->seed(PermissionsDemoSeeder::class);
     }
 
-    public function test_can_list_categories_with_grade_rules(): void
+    public function test_can_list_categories(): void
     {
         $admin = $this->createAdminUser();
 
-        $category = Category::create(['code' => 'LAPTOP', 'name' => 'Laptops', 'slug' => 'laptops']);
-        $category->syncGradeRules();
+        Category::create(['code' => 'LAPTOP', 'name' => 'Laptops', 'slug' => 'laptops']);
 
         $response = $this->actingAs($admin, 'api')->getJson('/api/categories');
 
         $response->assertOk()
-            ->assertJsonPath('data.data.0.code', 'LAPTOP')
-            ->assertJsonPath('data.data.0.warranties.A', 24)
-            ->assertJsonPath('data.data.0.grade_rules.0.grade', 'A')
-            ->assertJsonPath('data.data.0.grade_rules.0.publish_web', true);
+            ->assertJsonPath('data.data.0.code', 'LAPTOP');
     }
 
-    public function test_can_create_a_category_with_custom_grade_rules_and_templates(): void
+    public function test_can_create_a_category_with_templates(): void
     {
         $admin = $this->createAdminUser();
 
@@ -45,10 +41,6 @@ class CategoryManagementTest extends TestCase
             'code' => 'MONITOR',
             'name' => 'Monitores',
             'requires_specs' => false,
-            'grade_rules' => [
-                ['grade' => 'A', 'warranty_months' => 3, 'publish_web' => true],
-                ['grade' => 'D', 'warranty_months' => 1, 'publish_web' => false],
-            ],
             'attributes_schema' => [
                 ['key' => 'screen_size', 'label' => 'Pulgadas', 'type' => 'select', 'options' => ['24"', '27"'], 'required' => true],
             ],
@@ -56,13 +48,9 @@ class CategoryManagementTest extends TestCase
         ]);
 
         $response->assertCreated()
-            ->assertJsonPath('data.requires_specs', false)
-            ->assertJsonPath('data.warranties.A', 3)
-            ->assertJsonPath('data.warranties.B', 12) // CAT sin regla enviada toma el valor por defecto
-            ->assertJsonPath('data.warranties.D', 1);
+            ->assertJsonPath('data.requires_specs', false);
 
         $category = Category::where('code', 'MONITOR')->first();
-        $this->assertEquals(4, $category->gradeRules()->count());
         $this->assertEquals('screen_size', $category->attributes_schema[0]['key']);
     }
 
@@ -80,28 +68,22 @@ class CategoryManagementTest extends TestCase
             ->assertJsonValidationErrors(['attributes_schema.0.key', 'attributes_schema.0.options']);
     }
 
-    public function test_can_update_a_category_and_its_grade_rules(): void
+    public function test_can_update_a_category(): void
     {
         $admin = $this->createAdminUser();
 
         $category = Category::create(['code' => 'TABLET', 'name' => 'Tablets', 'slug' => 'tablets']);
-        $category->syncGradeRules();
 
         $response = $this->actingAs($admin, 'api')->postJson('/api/categories/'.$category->id, [
             'name' => 'Tablets y iPads',
-            'grade_rules' => [['grade' => 'A', 'warranty_months' => 12, 'publish_web' => false]],
         ]);
 
         $response->assertOk()
-            ->assertJsonPath('data.name', 'Tablets y iPads')
-            ->assertJsonPath('data.warranties.A', 12)
-            ->assertJsonPath('data.warranties.B', 12);
+            ->assertJsonPath('data.name', 'Tablets y iPads');
 
-        $this->assertDatabaseHas('category_grade_rules', [
-            'category_id' => $category->id,
-            'grade' => 'A',
-            'warranty_months' => 12,
-            'publish_web' => false,
+        $this->assertDatabaseHas('categories', [
+            'id' => $category->id,
+            'name' => 'Tablets y iPads',
         ]);
     }
 

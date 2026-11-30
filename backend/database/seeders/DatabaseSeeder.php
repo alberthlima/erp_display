@@ -13,12 +13,11 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // Llamamos al seeder de permisos y roles
+        // Llamamos al seeder de permisos, sucursales y tipos de producto base
         $this->call([
             PermissionsDemoSeeder::class,
             BranchSeeder::class,
             CategorySeeder::class,
-            ProductSeeder::class,
         ]);
     }
 }

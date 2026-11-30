@@ -1,14 +1,15 @@
 <?php
 
 use App\Http\Controllers\AuthController;
-use App\Http\Controllers\BrandController;
 use App\Http\Controllers\BranchController;
+use App\Http\Controllers\BrandController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\InventoryBatchController;
 use App\Http\Controllers\InventoryExitController;
 use App\Http\Controllers\InventoryUnitController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\ProductImportController;
 use App\Http\Controllers\ProductVariantController;
 use App\Http\Controllers\TransferController;
 use App\Http\Controllers\VariantPriceController;
@@ -18,65 +19,127 @@ use App\Http\Controllers\TestingController;
 use App\Http\Controllers\User\UserController;
 use Illuminate\Support\Facades\Route;
 
-// Rutas Públicas (compatibles con Catálogo Web y Agentes IA)
+// Rutas publicas (compatibles con catalogo web y agentes IA)
 Route::get('public/branches', [BranchController::class, 'publicList']);
 
-Route::group([
-    // 'middleware' => 'auth:api',
-    'prefix' => 'auth',
-], function ($router) {
-    Route::post('/register', [AuthController::class, 'register'])->name('register');
+Route::prefix('auth')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])->name('login');
-    Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth:api')->name('logout');
-    Route::post('/refresh', [AuthController::class, 'refresh'])->middleware('auth:api')->name('refresh');
-    Route::post('/me', [AuthController::class, 'me'])->middleware('auth:api')->name('me');
 });
 
-Route::group([
-    'middleware' => ['auth:api'],
-], function ($router) {
-    Route::get('dashboard/stats', [DashboardController::class, 'stats']);
-    Route::resource('role', RoleController::class);
-    Route::post('brands/{brand}', [BrandController::class, 'update']);
-    Route::apiResource('brands', BrandController::class);
-    Route::post('branches/{branch}', [BranchController::class, 'update']);
-    Route::apiResource('branches', BranchController::class);
-    Route::post('categories/{category}', [CategoryController::class, 'update']);
-    Route::apiResource('categories', CategoryController::class);
-    Route::post('products/{product}', [ProductController::class, 'update']);
-    Route::apiResource('products', ProductController::class);
-    Route::apiResource('variants', ProductVariantController::class);
-    Route::post('warranty-rules/calculate', [WarrantyRuleController::class, 'calculate']);
-    Route::apiResource('warranty-rules', WarrantyRuleController::class);
-    Route::get('products/{product}/price-matrix', [VariantPriceController::class, 'show']);
-    Route::put('products/{product}/price-matrix', [VariantPriceController::class, 'update']);
+Route::middleware('auth:api')->group(function () {
+    // Sesion
+    Route::post('auth/logout', [AuthController::class, 'logout'])->name('logout');
+    Route::post('auth/refresh', [AuthController::class, 'refresh'])->name('refresh');
+    Route::post('auth/me', [AuthController::class, 'me'])->name('me');
+    Route::post('auth/register', [AuthController::class, 'register'])
+        ->middleware('permission:registrar_usuario,api')
+        ->name('register');
 
-    // Testing y Recepción de Unidades Serializadas
-    Route::get('testing/search', [TestingController::class, 'searchUnit']);
-    Route::post('testing/process', [TestingController::class, 'processUnit']);
-    Route::get('testing/stats', [TestingController::class, 'stats']);
+    // Panel ejecutivo
+    Route::get('dashboard/stats', [DashboardController::class, 'stats'])
+        ->middleware('permission:escritorio,api');
 
-    // Inventario Físico Serializado
-    Route::get('inventory-units/stats', [InventoryUnitController::class, 'stats']);
-    Route::apiResource('inventory-units', InventoryUnitController::class)->only(['index', 'show']);
+    // Roles y permisos
+    Route::get('role', [RoleController::class, 'index'])->middleware('permission:listar_rol,api');
+    Route::post('role', [RoleController::class, 'store'])->middleware('permission:registrar_rol,api');
+    Route::get('role/{id}', [RoleController::class, 'show'])->middleware('permission:listar_rol,api');
+    Route::match(['put', 'patch'], 'role/{id}', [RoleController::class, 'update'])->middleware('permission:editar_rol,api');
+    Route::delete('role/{id}', [RoleController::class, 'destroy'])->middleware('permission:eliminar_rol,api');
 
-    // Lotes / Ingresos de Mercadería (Alison / Importación)
-    Route::post('inventory-batches/{inventory_batch}/serials', [InventoryBatchController::class, 'addSerials']);
-    Route::apiResource('inventory-batches', InventoryBatchController::class);
+    // Usuarios
+    Route::get('user/get-roles', [UserController::class, 'getRoles'])->middleware('permission:listar_rol,api');
+    Route::get('user', [UserController::class, 'index'])->middleware('permission:listar_usuario,api');
+    Route::post('user', [UserController::class, 'store'])->middleware('permission:registrar_usuario,api');
+    Route::post('user/{id}', [UserController::class, 'update'])->middleware('permission:editar_usuario,api');
+    Route::delete('user/{id}', [UserController::class, 'destroy'])->middleware('permission:eliminar_usuario,api');
 
-    // Traspasos entre Almacenes y Tiendas
-    Route::post('transfers/{transfer}/ship', [TransferController::class, 'ship']);
-    Route::post('transfers/{transfer}/receive', [TransferController::class, 'receive']);
-    Route::post('transfers/{transfer}/cancel', [TransferController::class, 'cancel']);
-    Route::apiResource('transfers', TransferController::class);
+    // Marcas
+    Route::get('brands', [BrandController::class, 'index'])->middleware('permission:listar_marca,api');
+    Route::post('brands', [BrandController::class, 'store'])->middleware('permission:registrar_marca,api');
+    Route::get('brands/{brand}', [BrandController::class, 'show'])->middleware('permission:listar_marca,api');
+    Route::post('brands/{brand}', [BrandController::class, 'update'])->middleware('permission:editar_marca,api');
+    Route::match(['put', 'patch'], 'brands/{brand}', [BrandController::class, 'update'])->middleware('permission:editar_marca,api');
+    Route::delete('brands/{brand}', [BrandController::class, 'destroy'])->middleware('permission:eliminar_marca,api');
 
-    // Salidas Físicas (Ventas, Bajas Técnicas, Donantes, Garantías, Uso Interno)
-    Route::post('inventory-exits/{inventory_exit}/cancel', [InventoryExitController::class, 'cancel']);
-    Route::apiResource('inventory-exits', InventoryExitController::class);
+    // Sucursales y almacenes
+    Route::get('branches', [BranchController::class, 'index'])->middleware('permission:listar_sucursal|listar_almacen,api');
+    Route::post('branches', [BranchController::class, 'store'])->middleware('permission:registrar_sucursal|registrar_almacen,api');
+    Route::get('branches/{branch}', [BranchController::class, 'show'])->middleware('permission:listar_sucursal|listar_almacen,api');
+    Route::post('branches/{branch}', [BranchController::class, 'update'])->middleware('permission:editar_sucursal|editar_almacen,api');
+    Route::match(['put', 'patch'], 'branches/{branch}', [BranchController::class, 'update'])->middleware('permission:editar_sucursal|editar_almacen,api');
+    Route::delete('branches/{branch}', [BranchController::class, 'destroy'])->middleware('permission:eliminar_sucursal|eliminar_almacen,api');
 
-    Route::get('user/get-roles', [UserController::class, 'getRoles']);
-    Route::get('user', [UserController::class, 'index']);
-    Route::post('user', [UserController::class, 'store']);
-    Route::post('user/{id}', [UserController::class, 'update']);
-    Route::delete('user/{id}', [UserController::class, 'destroy']);
+    // Categorias / tipos de producto
+    Route::get('categories', [CategoryController::class, 'index'])->middleware('permission:listar_categoria,api');
+    Route::post('categories', [CategoryController::class, 'store'])->middleware('permission:registrar_categoria,api');
+    Route::get('categories/{category}', [CategoryController::class, 'show'])->middleware('permission:listar_categoria,api');
+    Route::post('categories/{category}', [CategoryController::class, 'update'])->middleware('permission:editar_categoria,api');
+    Route::match(['put', 'patch'], 'categories/{category}', [CategoryController::class, 'update'])->middleware('permission:editar_categoria,api');
+    Route::delete('categories/{category}', [CategoryController::class, 'destroy'])->middleware('permission:eliminar_categoria,api');
+
+    // Fichas tecnicas (modelos master)
+    Route::post('products/import-preview', [ProductImportController::class, 'preview'])->middleware('permission:registrar_ficha_tecnica,api');
+    Route::post('products/import-commit', [ProductImportController::class, 'commit'])->middleware('permission:registrar_ficha_tecnica,api');
+    Route::get('products', [ProductController::class, 'index'])->middleware('permission:listar_ficha_tecnica,api');
+    Route::post('products', [ProductController::class, 'store'])->middleware('permission:registrar_ficha_tecnica,api');
+    Route::post('products/ai-suggest', [ProductController::class, 'aiSuggest'])->middleware('permission:registrar_ficha_tecnica|editar_ficha_tecnica,api');
+    Route::get('products/{product}', [ProductController::class, 'show'])->middleware('permission:listar_ficha_tecnica,api');
+    Route::post('products/{product}/images', [ProductController::class, 'updateImages'])->middleware('permission:editar_ficha_tecnica,api');
+    Route::post('products/{product}', [ProductController::class, 'update'])->middleware('permission:editar_ficha_tecnica,api');
+    Route::match(['put', 'patch'], 'products/{product}', [ProductController::class, 'update'])->middleware('permission:editar_ficha_tecnica,api');
+    Route::delete('products/{product}', [ProductController::class, 'destroy'])->middleware('permission:eliminar_ficha_tecnica,api');
+
+    // Variantes de hardware
+    Route::get('variants', [ProductVariantController::class, 'index'])->middleware('permission:listar_ficha_tecnica,api');
+    Route::post('variants', [ProductVariantController::class, 'store'])->middleware('permission:registrar_ficha_tecnica,api');
+    Route::get('variants/{variant}', [ProductVariantController::class, 'show'])->middleware('permission:listar_ficha_tecnica,api');
+    Route::match(['put', 'patch'], 'variants/{variant}', [ProductVariantController::class, 'update'])->middleware('permission:editar_ficha_tecnica,api');
+    Route::delete('variants/{variant}', [ProductVariantController::class, 'destroy'])->middleware('permission:eliminar_ficha_tecnica,api');
+
+    // Matriz de precios variante x CAT
+    Route::get('products/{product}/price-matrix', [VariantPriceController::class, 'show'])->middleware('permission:listar_ficha_tecnica,api');
+    Route::put('products/{product}/price-matrix', [VariantPriceController::class, 'update'])->middleware('permission:editar_ficha_tecnica,api');
+
+    // Reglas de garantia
+    Route::get('warranty-rules', [WarrantyRuleController::class, 'index'])->middleware('permission:listar_garantias,api');
+    Route::post('warranty-rules/calculate', [WarrantyRuleController::class, 'calculate'])->middleware('permission:listar_garantias,api');
+    Route::post('warranty-rules', [WarrantyRuleController::class, 'store'])->middleware('permission:gestionar_garantias,api');
+    Route::get('warranty-rules/{warranty_rule}', [WarrantyRuleController::class, 'show'])->middleware('permission:listar_garantias,api');
+    Route::match(['put', 'patch'], 'warranty-rules/{warranty_rule}', [WarrantyRuleController::class, 'update'])->middleware('permission:gestionar_garantias,api');
+    Route::delete('warranty-rules/{warranty_rule}', [WarrantyRuleController::class, 'destroy'])->middleware('permission:gestionar_garantias,api');
+
+    // Testing de mesa y aprobacion de calidad
+    Route::get('testing/search', [TestingController::class, 'searchUnit'])->middleware('permission:listar_testing,api');
+    Route::get('testing/stats', [TestingController::class, 'stats'])->middleware('permission:listar_testing,api');
+    Route::post('testing/process', [TestingController::class, 'processUnit'])->middleware('permission:registrar_testing,api');
+    Route::post('testing/{inventory_unit}/approve', [TestingController::class, 'approve'])->middleware('permission:aprobar_testing,api');
+    Route::post('testing/{inventory_unit}/reject', [TestingController::class, 'reject'])->middleware('permission:aprobar_testing,api');
+
+    // Inventario fisico serializado
+    Route::get('inventory-units/stats', [InventoryUnitController::class, 'stats'])->middleware('permission:listar_inventario,api');
+    Route::get('inventory-units', [InventoryUnitController::class, 'index'])->middleware('permission:listar_inventario,api');
+    Route::get('inventory-units/{inventory_unit}', [InventoryUnitController::class, 'show'])->middleware('permission:listar_inventario,api');
+    Route::get('inventory-units/{inventory_unit}/movements', [InventoryUnitController::class, 'movements'])->middleware('permission:listar_inventario,api');
+
+    // Lotes / ingresos de mercaderia
+    Route::get('inventory-batches', [InventoryBatchController::class, 'index'])->middleware('permission:listar_lotes,api');
+    Route::post('inventory-batches', [InventoryBatchController::class, 'store'])->middleware('permission:registrar_lotes,api');
+    Route::get('inventory-batches/{inventory_batch}', [InventoryBatchController::class, 'show'])->middleware('permission:listar_lotes,api');
+    Route::post('inventory-batches/{inventory_batch}/serials', [InventoryBatchController::class, 'addSerials'])->middleware('permission:registrar_lotes,api');
+    Route::match(['put', 'patch'], 'inventory-batches/{inventory_batch}', [InventoryBatchController::class, 'update'])->middleware('permission:editar_lotes,api');
+    Route::delete('inventory-batches/{inventory_batch}', [InventoryBatchController::class, 'destroy'])->middleware('permission:editar_lotes,api');
+
+    // Traspasos entre almacenes y tiendas
+    Route::get('transfers', [TransferController::class, 'index'])->middleware('permission:listar_traspasos,api');
+    Route::post('transfers', [TransferController::class, 'store'])->middleware('permission:registrar_traspasos,api');
+    Route::get('transfers/{transfer}', [TransferController::class, 'show'])->middleware('permission:listar_traspasos,api');
+    Route::post('transfers/{transfer}/ship', [TransferController::class, 'ship'])->middleware('permission:registrar_traspasos,api');
+    Route::post('transfers/{transfer}/receive', [TransferController::class, 'receive'])->middleware('permission:recibir_traspasos,api');
+    Route::post('transfers/{transfer}/cancel', [TransferController::class, 'cancel'])->middleware('permission:registrar_traspasos,api');
+
+    // Salidas fisicas (ventas, bajas, donantes, garantias, uso interno)
+    Route::get('inventory-exits', [InventoryExitController::class, 'index'])->middleware('permission:listar_salidas,api');
+    Route::post('inventory-exits', [InventoryExitController::class, 'store'])->middleware('permission:registrar_salidas,api');
+    Route::get('inventory-exits/{inventory_exit}', [InventoryExitController::class, 'show'])->middleware('permission:listar_salidas,api');
+    Route::post('inventory-exits/{inventory_exit}/cancel', [InventoryExitController::class, 'cancel'])->middleware('permission:registrar_salidas,api');
 });

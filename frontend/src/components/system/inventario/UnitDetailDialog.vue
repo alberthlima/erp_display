@@ -10,10 +10,34 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['update:isDialogVisible'])
+const emit = defineEmits(['update:isDialogVisible', 'unitUpdated'])
 
 const activeTab = ref('specs')
 const toast = useMaterializeToast()
+
+const isProcessing = ref(false)
+const rejectDialog = ref(false)
+const rejectReason = ref('')
+
+const currentUser = computed(() => {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null')
+  } catch (e) {
+    return null
+  }
+})
+
+const canApprove = computed(() => {
+  const user = currentUser.value
+  if (!user) return false
+  return user.role?.name === 'Super-Admin' || (user.permissions || []).includes('aprobar_testing')
+})
+
+const canBeReviewed = computed(() => {
+  const unit = props.unit
+  return !!unit && !!unit.tested_at && ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'].includes(unit.status)
+})
 
 // Colores según los estados operativos de Vania
 const getStatusBadge = (status) => {
@@ -70,6 +94,113 @@ const copyToClipboard = (text, label = 'Serial') => {
 const printSticker = () => {
   toast.showInfo(`Preparando etiqueta técnica para ${props.unit?.serial}...`, 'Impresión de Ticket')
   window.print()
+}
+
+const approveUnit = async () => {
+  if (!canBeReviewed.value || isProcessing.value) return
+
+  try {
+    isProcessing.value = true
+    const response = await $api(`/testing/${props.unit.id}/approve`, { method: 'POST' })
+    toast.showSuccess(response?.message || 'Unidad aprobada para la venta', 'Aprobación de Calidad')
+    emit('unitUpdated', response?.data || null)
+  } catch (error) {
+    toast.showError(error?.data?.message || 'No se pudo aprobar la unidad', 'Error')
+  } finally {
+    isProcessing.value = false
+  }
+}
+
+const rejectUnit = async () => {
+  if (!rejectReason.value.trim() || isProcessing.value) return
+
+  try {
+    isProcessing.value = true
+    const response = await $api(`/testing/${props.unit.id}/reject`, {
+      method: 'POST',
+      body: { reason: rejectReason.value.trim() },
+    })
+    toast.showSuccess(response?.message || 'Unidad rechazada en calidad', 'Aprobación de Calidad')
+    rejectDialog.value = false
+    rejectReason.value = ''
+    emit('unitUpdated', response?.data || null)
+  } catch (error) {
+    toast.showError(error?.data?.message || 'No se pudo rechazar la unidad', 'Error')
+  } finally {
+    isProcessing.value = false
+  }
+}
+
+// Historial y Auditoría de Movimientos
+const auditData = ref({ movements: [], grade_history: [] })
+const isLoadingAudit = ref(false)
+
+const loadAuditHistory = async () => {
+  if (!props.unit?.id) return
+  try {
+    isLoadingAudit.value = true
+    const res = await $api(`/inventory-units/${props.unit.id}/movements`)
+    auditData.value = res?.data || { movements: [], grade_history: [] }
+  } catch (error) {
+    console.error('Error al cargar historial de auditoría:', error)
+  } finally {
+    isLoadingAudit.value = false
+  }
+}
+
+watch(() => props.isDialogVisible, (visible) => {
+  if (visible && props.unit?.id) {
+    loadAuditHistory()
+  }
+})
+
+watch(() => props.unit?.id, (newId) => {
+  if (newId && props.isDialogVisible) {
+    loadAuditHistory()
+  }
+})
+
+const formatDate = (isoString) => {
+  if (!isoString) return 'N/A'
+  const d = new Date(isoString)
+  return d.toLocaleString('es-BO', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+const getMovementBadge = (type) => {
+  switch (type) {
+    case 'INGRESO_LOTE':
+      return { text: 'Ingreso por Lote', color: 'primary', icon: 'ri-inbox-archive-line' }
+    case 'TESTEO_INICIAL':
+      return { text: 'Testeo Técnico Inicial', color: 'info', icon: 'ri-flask-line' }
+    case 'RETESTEO':
+      return { text: 'Re-testeo', color: 'indigo', icon: 'ri-refresh-line' }
+    case 'APROBACION_CALIDAD':
+      return { text: 'Aprobación Calidad', color: 'success', icon: 'ri-shield-check-line' }
+    case 'RECHAZO_CALIDAD':
+      return { text: 'Rechazo Calidad', color: 'error', icon: 'ri-close-circle-line' }
+    case 'TRASPASO_DESPACHO':
+      return { text: 'Despacho de Traspaso', color: 'purple', icon: 'ri-truck-line' }
+    case 'TRASPASO_RECEPCION':
+      return { text: 'Recepción de Traspaso', color: 'teal', icon: 'ri-checkbox-circle-line' }
+    case 'TRASPASO_CANCELADO':
+      return { text: 'Traspaso Cancelado', color: 'warning', icon: 'ri-arrow-go-back-line' }
+    case 'VENTA':
+      return { text: 'Venta a Cliente', color: 'success', icon: 'ri-shopping-bag-line' }
+    case 'SALIDA_ANULADA':
+      return { text: 'Salida Anulada', color: 'warning', icon: 'ri-arrow-go-back-line' }
+    case 'BAJA_TECNICA':
+      return { text: 'Baja Técnica', color: 'error', icon: 'ri-delete-bin-line' }
+    case 'USO_DONANTE':
+      return { text: 'Uso Donante / Repuestos', color: 'pink', icon: 'ri-cpu-line' }
+    default:
+      return { text: type, color: 'secondary', icon: 'ri-history-line' }
+  }
 }
 </script>
 
@@ -483,6 +614,33 @@ const printSticker = () => {
                 <p class="text-body-2 mb-0">
                   <strong>Fecha de Aprobación:</strong> {{ unit.approved_at || 'N/A' }}
                 </p>
+
+                <div v-if="canApprove && !unit.is_approved" class="mt-3">
+                  <div v-if="canBeReviewed" class="d-flex flex-wrap gap-2">
+                    <VBtn
+                      color="success"
+                      size="small"
+                      :loading="isProcessing"
+                      @click="approveUnit"
+                    >
+                      <VIcon start icon="ri-check-line" />
+                      Aprobar para Venta
+                    </VBtn>
+                    <VBtn
+                      color="error"
+                      variant="tonal"
+                      size="small"
+                      :disabled="isProcessing"
+                      @click="rejectDialog = true"
+                    >
+                      <VIcon start icon="ri-close-line" />
+                      Rechazar
+                    </VBtn>
+                  </div>
+                  <p v-else class="text-caption text-medium-emphasis mb-0">
+                    Debe estar testeada y en estado disponible para poder aprobarse.
+                  </p>
+                </div>
               </VCard>
             </VCol>
 
@@ -497,6 +655,106 @@ const printSticker = () => {
                     {{ unit.branch?.type === 'warehouse' ? 'Almacén Central' : 'Punto de Venta' }}
                   </VChip>
                 </div>
+              </VCard>
+            </VCol>
+
+            <!-- Reclasificaciones de Grado (CAT) si existen -->
+            <VCol v-if="auditData.grade_history && auditData.grade_history.length" cols="12">
+              <VCard variant="outlined" class="pa-4">
+                <h6 class="text-subtitle-1 font-weight-bold mb-3 d-flex align-center">
+                  <VIcon icon="ri-exchange-box-line" class="me-2 text-warning" />
+                  Historial de Reclasificación Estética (CAT)
+                </h6>
+                <VTable density="compact" class="text-caption">
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Grado Origen</th>
+                      <th>Nuevo Grado</th>
+                      <th>Motivo / Razón</th>
+                      <th>Usuario</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="gradeItem in auditData.grade_history" :key="gradeItem.id">
+                      <td>{{ formatDate(gradeItem.created_at) }}</td>
+                      <td>
+                        <VChip size="x-small" :color="getGradeColor(gradeItem.from_grade)">
+                          CAT {{ gradeItem.from_grade }}
+                        </VChip>
+                      </td>
+                      <td>
+                        <VChip size="x-small" :color="getGradeColor(gradeItem.to_grade)">
+                          CAT {{ gradeItem.to_grade }}
+                        </VChip>
+                      </td>
+                      <td>{{ gradeItem.reason || 'Sin motivo especificado' }}</td>
+                      <td>{{ gradeItem.user?.name || 'Sistema' }}</td>
+                    </tr>
+                  </tbody>
+                </VTable>
+              </VCard>
+            </VCol>
+
+            <!-- Historial Unificado de Movimientos de Stock -->
+            <VCol cols="12">
+              <VCard variant="outlined" class="pa-4">
+                <div class="d-flex align-center justify-space-between mb-3">
+                  <h6 class="text-subtitle-1 font-weight-bold d-flex align-center mb-0">
+                    <VIcon icon="ri-time-line" class="me-2 text-primary" />
+                    Historial de Movimientos y Auditoría
+                  </h6>
+                  <VBtn
+                    variant="text"
+                    size="small"
+                    density="compact"
+                    :loading="isLoadingAudit"
+                    @click="loadAuditHistory"
+                  >
+                    <VIcon icon="ri-refresh-line" />
+                  </VBtn>
+                </div>
+
+                <div v-if="isLoadingAudit" class="text-center py-4">
+                  <VProgressCircular indeterminate color="primary" size="28" />
+                  <span class="text-caption text-medium-emphasis ms-2">Cargando historial...</span>
+                </div>
+
+                <div v-else-if="!auditData.movements || auditData.movements.length === 0" class="text-center py-4 text-medium-emphasis text-caption">
+                  No hay movimientos registrados para esta unidad.
+                </div>
+
+                <VList v-else density="compact" class="pa-0">
+                  <VListItem
+                    v-for="mov in auditData.movements"
+                    :key="mov.id"
+                    class="px-2 py-2 mb-2 border rounded"
+                  >
+                    <template #prepend>
+                      <VAvatar size="32" :color="getMovementBadge(mov.movement_type).color" variant="tonal" class="me-2">
+                        <VIcon size="18" :icon="getMovementBadge(mov.movement_type).icon" />
+                      </VAvatar>
+                    </template>
+
+                    <VListItemTitle class="font-weight-bold text-body-2 d-flex flex-wrap align-center gap-2">
+                      <span>{{ getMovementBadge(mov.movement_type).text }}</span>
+                      <VChip size="x-small" :color="getStatusBadge(mov.to_status).color" variant="tonal">
+                        {{ mov.from_status }} &rarr; {{ mov.to_status }}
+                      </VChip>
+                    </VListItemTitle>
+
+                    <VListItemSubtitle class="text-caption mt-1">
+                      <span v-if="mov.from_branch?.name !== mov.to_branch?.name">
+                        <strong>Sucursal:</strong> {{ mov.from_branch?.name || 'Origen' }} &rarr; {{ mov.to_branch?.name || 'Destino' }} &bull;
+                      </span>
+                      <span><strong>Fecha:</strong> {{ formatDate(mov.created_at) }}</span> &bull;
+                      <span><strong>Responsable:</strong> {{ mov.user?.name || 'Sistema' }}</span>
+                      <div v-if="mov.notes" class="text-medium-emphasis mt-0 font-italic">
+                        {{ mov.notes }}
+                      </div>
+                    </VListItemSubtitle>
+                  </VListItem>
+                </VList>
               </VCard>
             </VCol>
           </VRow>
@@ -523,6 +781,41 @@ const printSticker = () => {
           Cerrar Ficha
         </VBtn>
       </div>
+
+      <!-- Rechazo de calidad -->
+      <VDialog v-model="rejectDialog" max-width="480">
+        <VCard class="pa-4">
+          <VCardTitle class="text-h6 font-weight-bold">
+            Rechazar unidad en calidad
+          </VCardTitle>
+          <VCardText>
+            <p class="text-body-2 text-medium-emphasis mb-3">
+              Indica el motivo del rechazo. Quedará registrado en las observaciones de la unidad para el técnico.
+            </p>
+            <VTextarea
+              v-model="rejectReason"
+              label="Motivo del rechazo *"
+              rows="3"
+              density="compact"
+              placeholder="Ej: Pantalla con rayones profundos, batería bajo 80%..."
+            />
+          </VCardText>
+          <VCardActions>
+            <VSpacer />
+            <VBtn variant="text" :disabled="isProcessing" @click="rejectDialog = false">
+              Cancelar
+            </VBtn>
+            <VBtn
+              color="error"
+              :loading="isProcessing"
+              :disabled="!rejectReason.trim()"
+              @click="rejectUnit"
+            >
+              Confirmar Rechazo
+            </VBtn>
+          </VCardActions>
+        </VCard>
+      </VDialog>
     </VCard>
   </VDialog>
 </template>
