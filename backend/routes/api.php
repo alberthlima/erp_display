@@ -7,6 +7,7 @@ use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\InventoryBatchController;
 use App\Http\Controllers\InventoryExitController;
+use App\Http\Controllers\InventoryImportController;
 use App\Http\Controllers\InventoryUnitController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductImportController;
@@ -117,12 +118,16 @@ Route::middleware('auth:api')->group(function () {
 
     // Inventario fisico serializado
     Route::get('inventory-units/stats', [InventoryUnitController::class, 'stats'])->middleware('permission:listar_inventario,api');
+    Route::post('inventory-units/import-initial-preview', [InventoryImportController::class, 'preview'])->middleware('permission:registrar_lotes,api');
+    Route::post('inventory-units/import-initial-commit', [InventoryImportController::class, 'commit'])->middleware('permission:registrar_lotes,api');
     Route::get('inventory-units', [InventoryUnitController::class, 'index'])->middleware('permission:listar_inventario,api');
     Route::get('inventory-units/{inventory_unit}', [InventoryUnitController::class, 'show'])->middleware('permission:listar_inventario,api');
     Route::get('inventory-units/{inventory_unit}/movements', [InventoryUnitController::class, 'movements'])->middleware('permission:listar_inventario,api');
 
     // Lotes / ingresos de mercaderia
     Route::get('inventory-batches', [InventoryBatchController::class, 'index'])->middleware('permission:listar_lotes,api');
+    Route::post('inventory-batches/import-preview', [InventoryBatchController::class, 'importPreview'])->middleware('permission:registrar_lotes,api');
+    Route::post('inventory-batches/import-commit', [InventoryBatchController::class, 'importCommit'])->middleware('permission:registrar_lotes,api');
     Route::post('inventory-batches', [InventoryBatchController::class, 'store'])->middleware('permission:registrar_lotes,api');
     Route::get('inventory-batches/{inventory_batch}', [InventoryBatchController::class, 'show'])->middleware('permission:listar_lotes,api');
     Route::post('inventory-batches/{inventory_batch}/serials', [InventoryBatchController::class, 'addSerials'])->middleware('permission:registrar_lotes,api');

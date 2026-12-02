@@ -1,4 +1,5 @@
 <script setup>
+import InitialInventoryImportDialog from '@/components/system/inventario/InitialInventoryImportDialog.vue'
 import UnitDetailDialog from '@/components/system/inventario/UnitDetailDialog.vue'
 
 const toast = useMaterializeToast()
@@ -34,8 +35,9 @@ const stats = ref({
   vendidos: 0,
 })
 
-// Diálogo de Inspección Técnica
+// Diálogos
 const isDetailDialogVisible = ref(false)
+const isInitialImportDialogVisible = ref(false)
 const selectedUnit = ref(null)
 
 // Opciones de Grado
@@ -255,7 +257,15 @@ definePage({
           </p>
         </div>
 
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
+          <VBtn
+            color="success"
+            prepend-icon="ri-file-excel-2-line"
+            @click="isInitialImportDialogVisible = true"
+          >
+            Cargar Inventario Inicial (Excel General)
+          </VBtn>
+
           <VBtn
             color="primary"
             variant="tonal"
@@ -587,6 +597,13 @@ definePage({
       v-model:is-dialog-visible="isDetailDialogVisible"
       :unit="selectedUnit"
       @unit-updated="handleUnitUpdated"
+    />
+
+    <!-- DIÁLOGO DE CARGA DE INVENTARIO INICIAL (EXCEL GENERAL 02) -->
+    <InitialInventoryImportDialog
+      v-model:is-dialog-visible="isInitialImportDialogVisible"
+      :branches="list_branches"
+      @imported="handleUnitUpdated"
     />
   </div>
 </template>

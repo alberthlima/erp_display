@@ -1,0 +1,924 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Branch;
+use App\Models\InventoryBatch;
+use App\Models\InventoryUnit;
+use App\Models\Product;
+use App\Models\ProductVariant;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+
+class InitialInventoryImportService
+{
+    private const STAGING_DIR = 'initial_import_staging';
+
+    public function __construct(
+        private readonly VariantService $variantService,
+        private readonly StockMovementService $movementService,
+    ) {
+    }
+
+    /**
+     * Analiza el Excel General (02 EXCEL GENERAL) con sus 5 hojas y colores XML,
+     * guarda el staging temporal en disco y devuelve la previsualización agrupada.
+     */
+    public function extractPreview(string $filePath, ?string $originalFileName = null): array
+    {
+        // IMPORTANTE: setReadDataOnly(false) para poder leer los colores RGB de fondo de celda (estados de Vania)
+        $reader = IOFactory::createReaderForFile($filePath);
+        $reader->setReadDataOnly(false);
+        $spreadsheet = $reader->load($filePath);
+
+        $dbProducts = Product::with(['brand', 'category'])->get();
+        $dbBranches = Branch::all();
+
+        $existingSerials = InventoryUnit::withTrashed()
+            ->pluck('serial')
+            ->map(fn ($s) => strtoupper(trim((string) $s)))
+            ->flip()
+            ->all();
+
+        $rows = [];
+        $modelGroups = [];
+        $locationMap = []; // raw_location_key => { label, branch_id, count }
+        $bySheet = [];
+        $byStatus = [];
+        $sampleWarnings = [];
+        $seenInFile = [];
+
+        $totalRows = 0;
+        $totalNewSerials = 0;
+        $totalDuplicateSerials = 0;
+        $totalMissingSerials = 0;
+        $totalSlashAliases = 0;
+
+        foreach ($spreadsheet->getSheetNames() as $sheetName) {
+            $worksheet = $spreadsheet->getSheetByName($sheetName);
+            if (! $worksheet) {
+                continue;
+            }
+
+            $highestRow = $worksheet->getHighestDataRow();
+            $highestCol = $worksheet->getHighestDataColumn();
+            if ($highestRow < 2) {
+                continue;
+            }
+
+            $maxColIndex = Coordinate::columnIndexFromString($highestCol);
+            $headerRow = null;
+            $cols = [];
+
+            for ($r = 1; $r <= min(5, $highestRow); $r++) {
+                $candidate = $this->detectColumns($worksheet, $r, $maxColIndex);
+                if ($candidate['model'] !== null && $candidate['serial'] !== null) {
+                    $headerRow = $r;
+                    $cols = $candidate;
+                    break;
+                }
+            }
+
+            if ($headerRow === null) {
+                continue;
+            }
+
+            $sheetCount = 0;
+
+            for ($row = $headerRow + 1; $row <= $highestRow; $row++) {
+                $rawModel = $this->cellStr($worksheet, $cols['model'], $row);
+                $rawSerial = $this->cellStr($worksheet, $cols['serial'], $row);
+
+                if ($rawModel === '' && $rawSerial === '') {
+                    continue;
+                }
+                if (in_array(strtoupper($rawModel), ['TOTAL', 'SUBTOTAL', '-'], true)) {
+                    continue;
+                }
+
+                $rawBrand = $cols['brand'] !== null ? $this->cellStr($worksheet, $cols['brand'], $row) : '';
+                $rawType = $cols['type'] !== null ? $this->cellStr($worksheet, $cols['type'], $row) : '';
+                $rawCpu = $cols['cpu'] !== null ? $this->cellStr($worksheet, $cols['cpu'], $row) : '';
+                $rawRam = $cols['ram'] !== null ? $this->cellStr($worksheet, $cols['ram'], $row) : '';
+                $rawDisk = $cols['disk'] !== null ? $this->cellStr($worksheet, $cols['disk'], $row) : '';
+                $rawVideo = $cols['video'] !== null ? $this->cellStr($worksheet, $cols['video'], $row) : '';
+                $rawCat = $cols['cat'] !== null ? $this->cellStr($worksheet, $cols['cat'], $row) : '';
+                $rawDetails = $cols['details'] !== null ? $this->cellStr($worksheet, $cols['details'], $row) : '';
+                $rawPrice = $cols['price'] !== null ? $this->parsePrice($worksheet->getCell(Coordinate::stringFromColumnIndex($cols['price']).$row)->getCalculatedValue()) : null;
+                $rawLocation = $cols['location'] !== null ? $this->cellStr($worksheet, $cols['location'], $row) : '';
+                $colATag = strtoupper(trim($this->cellStr($worksheet, 1, $row)));
+
+                // Color de fondo en columna DETALLES (mapeo oficial de colores de Vania)
+                $cellColorRgb = $cols['details'] !== null
+                    ? $this->getCellFillRgb($worksheet, $cols['details'], $row)
+                    : null;
+
+                // Resolver ubicación lógica (clave para mapear a branch_id)
+                $locationKey = $this->resolveLocationKey($sheetName, $rawLocation);
+                if (! isset($locationMap[$locationKey])) {
+                    $matchedBranch = $this->matchBranch($locationKey, $dbBranches);
+                    $locationMap[$locationKey] = [
+                        'location_key' => $locationKey,
+                        'branch_id' => $matchedBranch?->id,
+                        'branch_name' => $matchedBranch?->name,
+                        'count' => 0,
+                    ];
+                }
+                $locationMap[$locationKey]['count']++;
+
+                // Resolver estado operativo por etiqueta Col A + color XML
+                $status = $this->resolveStatus($sheetName, $colATag, $cellColorRgb);
+                $grade = $this->normalizeGrade($rawCat);
+
+                // Limpiar y normalizar serial (preservando sufijos /G, /T, /G2 en serial_alias)
+                [$cleanSerial, $serialAlias, $serialState] = $this->parseSerial($rawSerial);
+
+                if ($serialState === 'MISSING') {
+                    $totalMissingSerials++;
+                    if (count($sampleWarnings) < 60) {
+                        $sampleWarnings[] = [
+                            'type' => 'MISSING_SERIAL',
+                            'sheet' => $sheetName,
+                            'row' => $row,
+                            'model' => $rawModel,
+                            'serial' => $rawSerial ?: '(vacío)',
+                            'message' => 'Sin número de serie válido (se puede autogenerar código interno)',
+                        ];
+                    }
+                } else {
+                    if ($serialAlias !== null) {
+                        $totalSlashAliases++;
+                    }
+
+                    // Si el serial base ya apareció en el mismo archivo o en BD, intentar usar el serial completo si tenía alias, o marcar duplicado
+                    if (isset($existingSerials[$cleanSerial]) || isset($seenInFile[$cleanSerial])) {
+                        if ($serialAlias !== null && ! isset($existingSerials[$serialAlias]) && ! isset($seenInFile[$serialAlias])) {
+                            $cleanSerial = $serialAlias;
+                            $seenInFile[$cleanSerial] = true;
+                            $totalNewSerials++;
+                        } else {
+                            $serialState = 'DUPLICATE';
+                            $totalDuplicateSerials++;
+                            if (count($sampleWarnings) < 60) {
+                                $sampleWarnings[] = [
+                                    'type' => 'DUPLICATE',
+                                    'sheet' => $sheetName,
+                                    'row' => $row,
+                                    'model' => $rawModel,
+                                    'serial' => $cleanSerial,
+                                    'message' => isset($existingSerials[$cleanSerial])
+                                        ? 'Serial ya existe en el inventario del ERP (se omitirá)'
+                                        : 'Serial duplicado dentro del mismo Excel (se omitirá)',
+                                ];
+                            }
+                        }
+                    } else {
+                        $seenInFile[$cleanSerial] = true;
+                        $totalNewSerials++;
+                    }
+                }
+
+                // Agrupación de modelo (mismo criterio de clustering que el importador de Fichas Técnicas)
+                $cleanedModel = $this->cleanModelString($rawModel, $rawBrand);
+                $groupKey = $this->generateClusterKey($rawBrand, $cleanedModel);
+
+                if (! isset($modelGroups[$groupKey])) {
+                    $matchedProduct = $this->matchProduct($cleanedModel, $rawBrand, $dbProducts);
+                    $modelGroups[$groupKey] = [
+                        'group_key' => $groupKey,
+                        'brand_raw' => $rawBrand,
+                        'type_raw' => $rawType,
+                        'model_raw' => $cleanedModel !== '' ? $cleanedModel : $rawModel,
+                        'product_id' => $matchedProduct?->id,
+                        'matched_product_name' => $matchedProduct
+                            ? trim(($matchedProduct->brand?->name ? $matchedProduct->brand->name.' ' : '').$matchedProduct->model_name)
+                            : null,
+                        'total_units' => 0,
+                        'ready_units' => 0,
+                        'duplicate_units' => 0,
+                        'missing_serial_units' => 0,
+                        'action' => 'IMPORT',
+                    ];
+                }
+
+                $modelGroups[$groupKey]['total_units']++;
+                if ($serialState === 'OK') {
+                    $modelGroups[$groupKey]['ready_units']++;
+                } elseif ($serialState === 'DUPLICATE') {
+                    $modelGroups[$groupKey]['duplicate_units']++;
+                } else {
+                    $modelGroups[$groupKey]['missing_serial_units']++;
+                }
+
+                $byStatus[$status] = ($byStatus[$status] ?? 0) + 1;
+                $sheetCount++;
+                $totalRows++;
+
+                // Guardar fila normalizada para el commit (sin duplicados ya descartados)
+                if ($serialState !== 'DUPLICATE') {
+                    [$storageCap, $storageType] = $this->parseStorage($rawDisk);
+                    $rows[] = [
+                        'sheet' => $sheetName,
+                        'row' => $row,
+                        'group_key' => $groupKey,
+                        'location_key' => $locationKey,
+                        'serial' => $cleanSerial,
+                        'serial_alias' => $serialAlias,
+                        'serial_state' => $serialState,
+                        'grade' => $grade,
+                        'status' => $status,
+                        'details' => $rawDetails !== '' ? mb_substr($rawDetails, 0, 1000) : null,
+                        'price' => $rawPrice,
+                        'cpu' => $this->normalizeHardwareText($rawCpu),
+                        'ram_gb' => $this->parseRamGb($rawRam),
+                        'storage_capacity' => $storageCap,
+                        'storage_type' => $storageType,
+                        'gpu' => $this->normalizeGpu($rawVideo),
+                    ];
+                }
+            }
+
+            if ($sheetCount > 0) {
+                $bySheet[$sheetName] = $sheetCount;
+            }
+        }
+
+        if ($totalRows === 0) {
+            throw ValidationException::withMessages([
+                'excel_file' => 'No se encontraron filas de inventario válidas. Verifique que el Excel contenga columnas MODELO y SERIAL.',
+            ]);
+        }
+
+        // Ordenar grupos: primero los sin ficha asociada, luego por volumen descendente
+        $groupList = array_values($modelGroups);
+        usort($groupList, function ($a, $b) {
+            $aMiss = $a['product_id'] === null ? 0 : 1;
+            $bMiss = $b['product_id'] === null ? 0 : 1;
+            if ($aMiss !== $bMiss) {
+                return $aMiss <=> $bMiss;
+            }
+
+            return $b['total_units'] <=> $a['total_units'];
+        });
+
+        $locationsList = array_values($locationMap);
+
+        // Guardar archivo temporal de staging para commit rápido
+        $stagingToken = (string) Str::uuid();
+        $stagingPayload = [
+            'created_at' => now()->toIso8601String(),
+            'file_name' => $originalFileName,
+            'rows' => $rows,
+            'default_locations' => collect($locationsList)->pluck('branch_id', 'location_key')->all(),
+        ];
+
+        Storage::disk('local')->put(
+            self::STAGING_DIR."/{$stagingToken}.json",
+            json_encode($stagingPayload, JSON_UNESCAPED_UNICODE)
+        );
+
+        return [
+            'staging_token' => $stagingToken,
+            'summary' => [
+                'file_name' => $originalFileName,
+                'total_rows' => $totalRows,
+                'total_new_serials' => $totalNewSerials,
+                'total_duplicate_serials' => $totalDuplicateSerials,
+                'total_missing_serials' => $totalMissingSerials,
+                'total_slash_aliases' => $totalSlashAliases,
+                'total_model_groups' => count($groupList),
+                'unmatched_groups' => count(array_filter($groupList, fn ($g) => $g['product_id'] === null)),
+                'by_sheet' => $bySheet,
+                'by_status' => $byStatus,
+            ],
+            'branch_mappings' => $locationsList,
+            'model_groups' => $groupList,
+            'sample_warnings' => $sampleWarnings,
+        ];
+    }
+
+    /**
+     * Ejecuta la carga masiva del inventario inicial en una transacción:
+     * crea variantes técnicas, actualiza precios por CAT, crea unidades en sus sucursales
+     * y registra trazabilidad en stock_movements.
+     */
+    public function commitImport(array $data, ?int $userId): array
+    {
+        $token = $data['staging_token'];
+        $stagingPath = self::STAGING_DIR."/{$token}.json";
+
+        if (! Storage::disk('local')->exists($stagingPath)) {
+            throw ValidationException::withMessages([
+                'staging_token' => 'La sesión de previsualización expiró o no existe. Vuelve a subir el archivo Excel.',
+            ]);
+        }
+
+        $staging = json_decode((string) Storage::disk('local')->get($stagingPath), true);
+        $rows = $staging['rows'] ?? [];
+        $defaultLocations = $staging['default_locations'] ?? [];
+
+        // Mapa de decisiones del usuario por group_key
+        $groupDecisions = [];
+        foreach ($data['groups'] as $g) {
+            $groupDecisions[$g['group_key']] = [
+                'action' => $g['action'] ?? 'IMPORT',
+                'product_id' => $g['product_id'] ?? null,
+            ];
+        }
+
+        $branchOverrides = $data['branch_overrides'] ?? [];
+        $generateInternalSerials = (bool) ($data['generate_internal_serials'] ?? true);
+        $syncVariantPrices = (bool) ($data['sync_variant_prices'] ?? true);
+
+        $fallbackBranch = Branch::where('code', 'DEP-C')->first()
+            ?? Branch::where('type', 'warehouse')->first()
+            ?? Branch::firstOrFail();
+
+        $createdUnits = 0;
+        $createdVariants = 0;
+        $updatedPrices = 0;
+        $skippedDuplicate = 0;
+        $skippedUnmatched = 0;
+        $skippedMissingSerial = 0;
+        $generatedSerialsCount = 0;
+
+        $batchCode = 'MIG-INICIAL-'.now()->format('Ymd-His');
+        $productCache = [];
+        $variantCache = []; // "productId::signature" => ProductVariant
+        $priceRegistry = []; // "variantId::grade" => price (evita múltiples writes iguales)
+
+        $batch = DB::transaction(function () use (
+            $rows,
+            $groupDecisions,
+            $defaultLocations,
+            $branchOverrides,
+            $fallbackBranch,
+            $generateInternalSerials,
+            $syncVariantPrices,
+            $userId,
+            $batchCode,
+            $staging,
+            &$productCache,
+            &$variantCache,
+            &$priceRegistry,
+            &$createdUnits,
+            &$createdVariants,
+            &$updatedPrices,
+            &$skippedDuplicate,
+            &$skippedUnmatched,
+            &$skippedMissingSerial,
+            &$generatedSerialsCount
+        ) {
+            // Crear lote técnico de auditoría para la migración inicial
+            $auditBatch = InventoryBatch::create([
+                'code' => $batchCode,
+                'supplier' => 'Migración Inventario Inicial'.(! empty($staging['file_name']) ? ' - '.pathinfo($staging['file_name'], PATHINFO_FILENAME) : ''),
+                'branch_id' => $fallbackBranch->id,
+                'received_by' => $userId,
+                'received_at' => now(),
+                'expected_quantity' => 0,
+                'received_quantity' => 0,
+                'status' => 'FINALIZADO',
+                'notes' => 'Carga masiva de inventario inicial desde Excel General (5 hojas).',
+            ]);
+
+            foreach ($rows as $row) {
+                $decision = $groupDecisions[$row['group_key']] ?? null;
+                if (! $decision || $decision['action'] !== 'IMPORT' || empty($decision['product_id'])) {
+                    $skippedUnmatched++;
+
+                    continue;
+                }
+
+                $serial = $row['serial'] ?? '';
+                $serialAlias = $row['serial_alias'] ?? null;
+
+                if ($row['serial_state'] === 'MISSING' || $serial === '') {
+                    if (! $generateInternalSerials) {
+                        $skippedMissingSerial++;
+
+                        continue;
+                    }
+                    $serial = $this->generateInternalSerial($row['sheet'], $row['row']);
+                    $generatedSerialsCount++;
+                }
+
+                // Verificar duplicado en BD (por seguridad contra concurrencia)
+                if (InventoryUnit::withTrashed()->where('serial', $serial)->exists()) {
+                    $skippedDuplicate++;
+
+                    continue;
+                }
+
+                // Cargar producto con caché en memoria
+                $productId = (int) $decision['product_id'];
+                if (! isset($productCache[$productId])) {
+                    $productCache[$productId] = Product::with('category')->findOrFail($productId);
+                }
+                /** @var Product $product */
+                $product = $productCache[$productId];
+
+                // Resolver sucursal/almacén destino
+                $locKey = $row['location_key'];
+                $branchId = $branchOverrides[$locKey] ?? $defaultLocations[$locKey] ?? $fallbackBranch->id;
+                $branchId = (int) ($branchId ?: $fallbackBranch->id);
+
+                // Crear o reutilizar Variante Técnica (Nivel 2)
+                $variantData = $this->buildVariantPayload($product, $row);
+                $normalizedAttrs = $this->variantService->normalize($variantData);
+                $signature = ProductVariant::makeSignature($normalizedAttrs);
+                $vCacheKey = "{$product->id}::{$signature}";
+
+                if (! isset($variantCache[$vCacheKey])) {
+                    [$variant, $wasCreated] = $this->variantService->findOrCreate($product, $variantData);
+                    $variantCache[$vCacheKey] = $variant;
+                    if ($wasCreated) {
+                        $createdVariants++;
+                    }
+                }
+                /** @var ProductVariant $variant */
+                $variant = $variantCache[$vCacheKey];
+
+                $grade = $row['grade'];
+                $price = $row['price'];
+                $priceOverride = null;
+
+                // Sincronizar matriz de precios (variante × CAT)
+                if ($syncVariantPrices && $price !== null && $price > 0) {
+                    $pKey = "{$variant->id}::{$grade}";
+                    if (! isset($priceRegistry[$pKey])) {
+                        $this->variantService->syncPrices($variant, [
+                            ['grade' => $grade, 'price' => $price],
+                        ]);
+                        $priceRegistry[$pKey] = $price;
+                        $updatedPrices++;
+                    } elseif (abs($priceRegistry[$pKey] - $price) > 0.01) {
+                        // Si esta unidad particular tenía un precio distinto al de la matriz, conservarlo en price_override
+                        $priceOverride = $price;
+                    }
+                }
+
+                $status = $row['status'];
+                $isApproved = in_array($status, ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'], true);
+
+                $unit = InventoryUnit::create([
+                    'product_id' => $product->id,
+                    'variant_id' => $variant->id,
+                    'branch_id' => $branchId,
+                    'batch_id' => $auditBatch->id,
+                    'serial' => $serial,
+                    'serial_alias' => $serialAlias,
+                    'condition_grade' => $grade,
+                    'status' => $status,
+                    'details' => $row['details'],
+                    'price_override' => $priceOverride,
+                    'tested_by' => $isApproved ? $userId : null,
+                    'tested_at' => $isApproved ? now() : null,
+                    'approved_by' => $isApproved ? $userId : null,
+                    'approved_at' => $isApproved ? now() : null,
+                    'is_approved' => $isApproved,
+                ]);
+
+                $this->movementService->recordMovement(
+                    unit: $unit,
+                    movementType: 'INGRESO_INICIAL',
+                    toStatus: $status,
+                    fromStatus: 'MIGRACION',
+                    fromBranchId: $branchId,
+                    toBranchId: $branchId,
+                    userId: $userId,
+                    reference: $auditBatch,
+                    notes: "Carga inventario inicial ({$row['sheet']} fila {$row['row']})"
+                );
+
+                $createdUnits++;
+            }
+
+            $auditBatch->update([
+                'expected_quantity' => $createdUnits,
+                'received_quantity' => $createdUnits,
+            ]);
+
+            return $auditBatch;
+        });
+
+        // Limpiar archivo temporal de staging
+        Storage::disk('local')->delete($stagingPath);
+
+        return [
+            'batch_id' => $batch->id,
+            'batch_code' => $batch->code,
+            'created_units' => $createdUnits,
+            'created_variants' => $createdVariants,
+            'updated_prices' => $updatedPrices,
+            'generated_internal_serials' => $generatedSerialsCount,
+            'skipped_duplicate' => $skippedDuplicate,
+            'skipped_unmatched' => $skippedUnmatched,
+            'skipped_missing_serial' => $skippedMissingSerial,
+        ];
+    }
+
+    private function detectColumns($worksheet, int $row, int $maxColIndex): array
+    {
+        $cols = [
+            'location' => null,
+            'type' => null,
+            'brand' => null,
+            'model' => null,
+            'cpu' => null,
+            'ram' => null,
+            'disk' => null,
+            'video' => null,
+            'serial' => null,
+            'cat' => null,
+            'details' => null,
+            'price' => null,
+        ];
+
+        for ($c = 1; $c <= $maxColIndex; $c++) {
+            $title = strtoupper(trim($this->cellStr($worksheet, $c, $row)));
+            if ($title === '') {
+                continue;
+            }
+
+            if ($cols['location'] === null && (str_contains($title, 'UBICACI') || str_contains($title, 'DEPOSITO'))) {
+                $cols['location'] = $c;
+            } elseif ($cols['type'] === null && (str_contains($title, 'EQUIPO') || str_contains($title, 'TIPO') || str_contains($title, 'CATEGOR'))) {
+                $cols['type'] = $c;
+            } elseif ($cols['brand'] === null && (str_contains($title, 'MARCA') || $title === 'MFG' || $title === 'BRAND')) {
+                $cols['brand'] = $c;
+            } elseif ($cols['model'] === null && (str_contains($title, 'MODELO') || $title === 'MODEL')) {
+                $cols['model'] = $c;
+            } elseif ($cols['cpu'] === null && (str_contains($title, 'PROCESADOR') || $title === 'CPU')) {
+                $cols['cpu'] = $c;
+            } elseif ($cols['ram'] === null && ($title === 'RAM' || str_contains($title, 'MEMORIA'))) {
+                $cols['ram'] = $c;
+            } elseif ($cols['disk'] === null && (str_contains($title, 'DISCO') || $title === 'HDD' || $title === 'SSD')) {
+                $cols['disk'] = $c;
+            } elseif ($cols['video'] === null && (str_contains($title, 'VIDEO') || $title === 'GPU')) {
+                $cols['video'] = $c;
+            } elseif ($cols['serial'] === null && (str_contains($title, 'SERIAL') || str_contains($title, 'SERIE'))) {
+                $cols['serial'] = $c;
+            } elseif ($cols['cat'] === null && (str_starts_with($title, 'CAT') || $title === 'GRADE' || $title === 'GRADO')) {
+                $cols['cat'] = $c;
+            } elseif ($cols['details'] === null && (str_contains($title, 'DETALLE') || str_contains($title, 'OBSERV'))) {
+                $cols['details'] = $c;
+            } elseif ($cols['price'] === null && (str_contains($title, 'PRECIO') || $title === 'PRICE')) {
+                $cols['price'] = $c;
+            }
+        }
+
+        return $cols;
+    }
+
+    private function cellStr($worksheet, int $colIndex, int $row): string
+    {
+        $colLetter = Coordinate::stringFromColumnIndex($colIndex);
+        $val = $worksheet->getCell($colLetter.$row)->getValue();
+        if ($val instanceof \PhpOffice\PhpSpreadsheet\RichText\RichText) {
+            $val = $val->getPlainText();
+        }
+
+        return trim((string) $val);
+    }
+
+    private function getCellFillRgb($worksheet, int $colIndex, int $row): ?string
+    {
+        $colLetter = Coordinate::stringFromColumnIndex($colIndex);
+        $fill = $worksheet->getStyle($colLetter.$row)->getFill();
+        if (! $fill || $fill->getFillType() === \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_NONE) {
+            return null;
+        }
+
+        $rgb = strtoupper((string) $fill->getStartColor()->getRGB());
+        if ($rgb === '' || $rgb === '000000' || $rgb === 'FFFFFF') {
+            return null;
+        }
+
+        return $rgb;
+    }
+
+    private function resolveLocationKey(string $sheetName, string $rawLocation): string
+    {
+        $sheetUpper = strtoupper(trim($sheetName));
+        if ($sheetUpper === 'I.G.' || $sheetUpper === 'IG' || str_contains($sheetUpper, 'GENERAL')) {
+            return $rawLocation !== '' ? trim($rawLocation) : 'Almacen';
+        }
+
+        return trim($sheetName);
+    }
+
+    private function matchBranch(string $locationKey, $dbBranches): ?Branch
+    {
+        $upper = strtoupper(trim($locationKey));
+
+        $hints = [
+            'DEPOSITO C' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
+            'DEPÓSITO C' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
+            'ALMACEN' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
+            'ALMACÉN' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
+            'DEPOSITO K' => ['codes' => ['DEP-K', 'DEP-2'], 'names' => ['KOLLASUYO']],
+            'DEPÓSITO K' => ['codes' => ['DEP-K', 'DEP-2'], 'names' => ['KOLLASUYO']],
+            'DEPOSITO 3' => ['codes' => ['DEP-3'], 'names' => ['EYZAGUIRRE']],
+            'DEPÓSITO 3' => ['codes' => ['DEP-3'], 'names' => ['EYZAGUIRRE']],
+            'LP T1' => ['codes' => ['LPZ-1'], 'names' => ['LA PAZ 1']],
+            'LA PAZ 1' => ['codes' => ['LPZ-1'], 'names' => ['LA PAZ 1']],
+            'LP T2' => ['codes' => ['LPZ-2'], 'names' => ['LA PAZ 2']],
+            'LA PAZ 2' => ['codes' => ['LPZ-2'], 'names' => ['LA PAZ 2']],
+            'CBBA' => ['codes' => ['CBBA-1'], 'names' => ['COCHABAMBA']],
+            'COCHABAMBA' => ['codes' => ['CBBA-1'], 'names' => ['COCHABAMBA']],
+            'SCZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
+            'SANTA CRUZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
+        ];
+
+        $hint = $hints[$upper] ?? null;
+        if ($hint !== null) {
+            foreach ($dbBranches as $b) {
+                if (in_array(strtoupper((string) $b->code), $hint['codes'], true)) {
+                    return $b;
+                }
+            }
+            foreach ($dbBranches as $b) {
+                $bName = strtoupper((string) $b->name);
+                foreach ($hint['names'] as $needle) {
+                    if (str_contains($bName, $needle)) {
+                        return $b;
+                    }
+                }
+            }
+        }
+
+        foreach ($dbBranches as $b) {
+            if (strtoupper((string) $b->code) === $upper || strtoupper((string) $b->name) === $upper) {
+                return $b;
+            }
+            if (str_contains(strtoupper((string) $b->name), $upper) || str_contains($upper, strtoupper((string) $b->code))) {
+                return $b;
+            }
+        }
+
+        // Fallback a Depósito Calatayud o primer almacén
+        foreach ($dbBranches as $b) {
+            if (str_contains(strtoupper((string) $b->name), 'CALATAYUD')) {
+                return $b;
+            }
+        }
+
+        return $dbBranches->firstWhere('type', 'warehouse') ?? $dbBranches->first();
+    }
+
+    private function resolveStatus(string $sheetName, string $colATag, ?string $rgb): string
+    {
+        // 1. Etiquetas explícitas en columna A (tiendas: SCZ, CBBA, LP T2)
+        if (strtoupper(trim($sheetName)) !== 'I.G.') {
+            if ($colATag === 'USO') {
+                return 'USO_INTERNO';
+            }
+            if ($colATag === 'MALO') {
+                return 'SIN_SOLUCION';
+            }
+            if ($colATag === 'ENVIO' || $colATag === 'ENVÍO') {
+                return 'EN_TRANSITO';
+            }
+            if (in_array($colATag, ['GARANTIA', 'GARANTÍA', 'E. GARANTÍA', 'E. GARANTIA', 'EG.T.'], true)) {
+                return 'USADO_POR_GARANTIA';
+            }
+        }
+
+        // 2. Mapeo oficial de colores de Vania en celda DETALLES
+        if ($rgb !== null) {
+            return match ($rgb) {
+                'FFFF00', 'FFF2CC' => 'DISPONIBLE_CON_DETALLE', // Amarillo
+                '92D050', '00B050', 'C6EFCE' => 'EN_ESPERA_REPUESTO', // Verde
+                'FFC000', 'F4B084', 'ED7D31' => 'EN_TESTEO', // Naranja / Miel
+                'F2B4E5', 'FF99CC', 'F8CBAD' => 'PARA_REPUESTO', // Rosado
+                'CCCCFF', 'C189F7', 'D9D2E9' => 'USADO_POR_GARANTIA', // Lila
+                'FF5050', 'FF0000', 'C00000' => 'SIN_SOLUCION', // Rojo
+                default => 'DISPONIBLE',
+            };
+        }
+
+        return 'DISPONIBLE';
+    }
+
+    /**
+     * @return array{0: string, 1: ?string, 2: string} [serialLimpio, aliasConSufijo, estado('OK'|'MISSING')]
+     */
+    private function parseSerial(string $raw): array
+    {
+        // Tomar primera línea si viene con salto de línea
+        $firstLine = trim(preg_split('/\r\n|\r|\n/', $raw)[0] ?? '');
+        $upper = strtoupper(preg_replace('/\s+/', ' ', $firstLine));
+
+        $invalidLiterals = [
+            '', '-', 'N/A', 'NA', 'S/N', 'SN', 'SIN REGISTRO', 'SIN SERIAL',
+            'NO TIENE', 'NO VISIBLE', 'NO TIENE/NO VISIBLE', 'SERVICE TAG/SN',
+        ];
+        if (in_array($upper, $invalidLiterals, true)) {
+            return ['', null, 'MISSING'];
+        }
+
+        // Separar sufijos históricos tipo /G, /G2, /T (ej: 5CG02848XM/G -> serial=5CG02848XM, alias=5CG02848XM/G)
+        if (preg_match('/^(.+?)\/([A-Z0-9]{1,4})$/', $upper, $matches)) {
+            $base = trim($matches[1]);
+            if ($base !== '' && ! in_array($base, $invalidLiterals, true)) {
+                return [mb_substr($base, 0, 100), mb_substr($upper, 0, 100), 'OK'];
+            }
+        }
+
+        return [mb_substr($upper, 0, 100), null, 'OK'];
+    }
+
+    private function normalizeGrade(string $raw): string
+    {
+        $clean = strtoupper(trim($raw));
+        if ($clean === 'C+') {
+            return 'C';
+        }
+
+        return in_array($clean, ['A', 'B', 'C', 'D'], true) ? $clean : 'B';
+    }
+
+    private function parsePrice(mixed $raw): ?float
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (is_numeric($raw)) {
+            $val = round((float) $raw, 2);
+
+            return $val > 0 ? $val : null;
+        }
+        $clean = preg_replace('/[^0-9.]/', '', str_replace(',', '.', (string) $raw));
+        if ($clean === '' || ! is_numeric($clean)) {
+            return null;
+        }
+        $val = round((float) $clean, 2);
+
+        return $val > 0 ? $val : null;
+    }
+
+    private function parseRamGb(string $raw): ?int
+    {
+        $upper = strtoupper(trim($raw));
+        if ($upper === '' || str_contains($upper, 'NO APLICA') || str_contains($upper, 'SIN RAM')) {
+            return null;
+        }
+        if (preg_match('/(\d+)\s*MB/i', $upper)) {
+            return null;
+        }
+        if (preg_match('/(\d+)/', $upper, $m)) {
+            $num = (int) $m[1];
+            if ($num >= 1024) {
+                return (int) round($num / 1024);
+            }
+
+            return $num > 0 && $num <= 512 ? $num : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{0: ?string, 1: ?string} [storage_capacity, storage_type]
+     */
+    private function parseStorage(string $raw): array
+    {
+        $upper = strtoupper(trim($raw));
+        if ($upper === '' || str_contains($upper, 'NO APLICA') || str_contains($upper, 'SIN DISCO')) {
+            return [null, null];
+        }
+
+        $type = null;
+        if (str_contains($upper, 'NVME')) {
+            $type = 'SSD NVMe';
+        } elseif (str_contains($upper, 'SSD')) {
+            $type = 'SSD';
+        } elseif (str_contains($upper, 'HDD') || str_contains($upper, 'MEC')) {
+            $type = 'HDD';
+        } elseif (str_contains($upper, 'EMMC')) {
+            $type = 'eMMC';
+        }
+
+        $capacity = null;
+        if (preg_match('/(\d+(?:\.\d+)?)\s*(TB|GB)/i', $upper, $m)) {
+            $capacity = strtoupper($m[1].$m[2]);
+        } elseif (preg_match('/(\d+)/', $upper, $m)) {
+            $num = (int) $m[1];
+            $capacity = $num >= 1 && $num <= 8 ? "{$num}TB" : "{$num}GB";
+        }
+
+        return [$capacity, $type];
+    }
+
+    private function normalizeHardwareText(string $raw): ?string
+    {
+        $clean = trim(preg_replace('/\s+/', ' ', $raw));
+        $upper = strtoupper($clean);
+        if ($clean === '' || str_contains($upper, 'NO APLICA') || $clean === '-' || preg_match('/^\d+(?:\.\d+)?\s*PLG$/i', $upper)) {
+            return null;
+        }
+
+        return mb_substr($clean, 0, 120);
+    }
+
+    private function normalizeGpu(string $raw): ?string
+    {
+        $clean = trim(preg_replace('/\s+/', ' ', $raw));
+        $upper = strtoupper($clean);
+        if ($clean === '' || str_contains($upper, 'NO APLICA') || $clean === '-') {
+            return null;
+        }
+        if ($upper === 'INTEGRADO' || $upper === 'INTEGRADA') {
+            return 'Integrada';
+        }
+
+        return mb_substr($clean, 0, 120);
+    }
+
+    private function buildVariantPayload(Product $product, array $row): array
+    {
+        if ($product->category && ! $product->category->requires_specs) {
+            return [];
+        }
+
+        return [
+            'cpu' => $row['cpu'],
+            'ram_gb' => $row['ram_gb'],
+            'storage_capacity' => $row['storage_capacity'],
+            'storage_type' => $row['storage_type'],
+            'gpu' => $row['gpu'],
+        ];
+    }
+
+    private function generateInternalSerial(string $sheet, int $row): string
+    {
+        $prefix = 'INT-'.strtoupper(preg_replace('/[^A-Z0-9]/', '', $sheet)).'-R'.$row;
+        $candidate = $prefix;
+        $suffix = 1;
+        while (InventoryUnit::withTrashed()->where('serial', $candidate)->exists()) {
+            $candidate = $prefix.'-'.$suffix++;
+        }
+
+        return $candidate;
+    }
+
+    private function cleanModelString(string $modelRaw, string $brandRaw): string
+    {
+        $m = trim(preg_replace('/\s+/', ' ', $modelRaw));
+        $b = trim($brandRaw);
+        if ($b !== '') {
+            $m = preg_replace('/^'.preg_quote($b, '/').'[\s\-_]+/i', '', $m);
+        }
+        $m = preg_replace('/\b(GEN|GENERACION|LATE|MID|EARLY|A)(\d+)/i', '$1 $2', $m);
+
+        return trim($m);
+    }
+
+    private function generateClusterKey(string $brandRaw, string $cleanedModel): string
+    {
+        $normalized = preg_replace('/\b(GEN|GENERACION)\s*(\d+)/i', 'GEN$2', $cleanedModel);
+        $cleanTokens = preg_replace('/[^A-Za-z0-9]+/', ' ', strtoupper($normalized));
+        $tokens = array_filter(explode(' ', trim($cleanTokens)));
+        sort($tokens);
+        $brandKey = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '', $brandRaw)));
+
+        return ($brandKey ?: 'GENERIC').'::'.implode(' ', $tokens);
+    }
+
+    private function matchProduct(string $cleanedModel, string $rawBrand, $dbProducts): ?Product
+    {
+        if ($cleanedModel === '') {
+            return null;
+        }
+
+        $targetCluster = $this->generateClusterKey($rawBrand, $cleanedModel);
+        $targetUpper = strtoupper($cleanedModel);
+        $targetSlug = Str::slug($cleanedModel);
+        $brandUpper = strtoupper(trim($rawBrand));
+
+        // 1. Coincidencia exacta por cluster key (unifica 'MINI MAC 2018' con 'Mac mini 2018')
+        foreach ($dbProducts as $p) {
+            $pBrand = (string) $p->brand?->name;
+            $pClean = $this->cleanModelString($p->model_name, $pBrand);
+            if ($this->generateClusterKey($pBrand, $pClean) === $targetCluster) {
+                return $p;
+            }
+        }
+
+        // 2. Coincidencia exacta por slug o nombre dentro de misma marca
+        foreach ($dbProducts as $p) {
+            $pBrand = strtoupper(trim((string) $p->brand?->name));
+            $sameBrand = $brandUpper === '' || $pBrand === '' || $pBrand === $brandUpper || str_contains($pBrand, $brandUpper);
+            if ($sameBrand && ($p->slug === $targetSlug || strtoupper(trim($p->model_name)) === $targetUpper)) {
+                return $p;
+            }
+        }
+
+        return null;
+    }
+}

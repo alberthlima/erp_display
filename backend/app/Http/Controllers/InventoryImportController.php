@@ -1,0 +1,66 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\InitialInventoryImportService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class InventoryImportController extends Controller
+{
+    public function __construct(
+        private readonly InitialInventoryImportService $importer
+    ) {
+    }
+
+    /**
+     * Analiza el Excel General (02 EXCEL GENERAL) con sus 5 pestañas y colores de estado.
+     */
+    public function preview(Request $request): JsonResponse
+    {
+        $request->validate([
+            'excel_file' => ['required', 'file', 'mimes:xlsx,xls,csv,bin', 'max:51200'],
+        ], [
+            'excel_file.required' => 'Debe seleccionar el archivo Excel General (.xlsx).',
+            'excel_file.mimes' => 'El archivo debe ser de formato .xlsx o .xls.',
+            'excel_file.max' => 'El archivo no puede exceder los 50MB.',
+        ]);
+
+        $file = $request->file('excel_file');
+        $result = $this->importer->extractPreview(
+            $file->getRealPath(),
+            $file->getClientOriginalName()
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => $result,
+        ]);
+    }
+
+    /**
+     * Ejecuta la carga masiva del inventario inicial confirmado en la mesa de Staging.
+     */
+    public function commit(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'staging_token' => ['required', 'string', 'max:100'],
+            'generate_internal_serials' => ['sometimes', 'boolean'],
+            'sync_variant_prices' => ['sometimes', 'boolean'],
+            'branch_overrides' => ['sometimes', 'nullable', 'array'],
+            'branch_overrides.*' => ['nullable', 'integer', 'exists:branches,id'],
+            'groups' => ['required', 'array', 'min:1'],
+            'groups.*.group_key' => ['required', 'string', 'max:255'],
+            'groups.*.action' => ['required', 'string', 'in:IMPORT,SKIP'],
+            'groups.*.product_id' => ['required_if:groups.*.action,IMPORT', 'nullable', 'integer', 'exists:products,id'],
+        ]);
+
+        $result = $this->importer->commitImport($data, auth()->id());
+
+        return response()->json([
+            'success' => true,
+            'message' => "Inventario inicial cargado: {$result['created_units']} equipos registrados ({$result['created_variants']} variantes, {$result['updated_prices']} precios).",
+            'data' => $result,
+        ], 201);
+    }
+}
