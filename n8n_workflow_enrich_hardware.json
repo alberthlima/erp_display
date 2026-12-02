@@ -1,0 +1,139 @@
+{
+  "name": "ERP Display - Enriquecimiento Hardware IA",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "enrich-hardware",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1d8b6c0e-436f-42a1-b8d4-f6b986b2496a",
+      "name": "Webhook ERP",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        300
+      ],
+      "webhookId": "enrich-hardware"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Investiga y enriquece este modelo de hardware:\n- Marca: {{ $json.body.brand }}\n- Modelo: {{ $json.body.model }}\n- Categoría: {{ $json.body.category }}\n- Esquema de atributos de esta categoría en el ERP: {{ JSON.stringify($json.body.category_schema || []) }}\n\nInstrucciones estrictas de redacción comercial:\n1. Descripción Comercial (2 a 3 párrafos, tono corporativo y orientado a ventas):\n   - Párrafo 1 (Posicionamiento y propuesta de valor): Presenta el equipo, su gama comercial y el estándar de calidad y durabilidad que ofrece el fabricante.\n   - Párrafo 2 (Gamas de aplicación y perfil del cliente): Explica detalladamente los escenarios de uso recomendados (ej: entornos de oficina, trabajo híbrido/remoto, análisis de datos, educación, multitarea exigente o soporte corporativo) y por qué es una inversión rentable.\n   - Párrafo 3 o Sección de ventajas clave (Formato lista con viñetas estándar '•', SIN EMOJIS):\n     • Eficiencia y estabilidad para jornadas continuas de trabajo.\n     • Ergonomía, diseño optimizado para espacios modernos y versatilidad de conexión.\n     • Excelente relación costo-beneficio y confiabilidad operativa.\n\n2. Enlaces oficiales y de soporte:\n   - Prioriza la web oficial o soporte de drivers del fabricante (dell.com, lenovo.com, hp.com, etc.).\n   - Si el equipo está descontinuado y la web oficial no existe, usa la ficha técnica de DisplaySpecifications, PCMag o Amazon Oficial de la marca. Si dudas, devuelve null.\n\n3. Especificaciones técnicas de chasis:\n   - Llena en el objeto \"specs\" únicamente las propiedades que correspondan a los \"key\" recibidos en el esquema de la categoría (ej: screen_size, screen_resolution, panel_type, refresh_rate, video_inputs, ports, base_type, etc.).\n   - Elige el valor más exacto basándote en las opciones permitidas si existen en dicho esquema.\n   - Reglas críticas para Monitores:\n     * Tasa de refresco (refresh_rate): Registra SIEMPRE la tasa MÁXIMA oficial que ofrece el monitor (ej: si soporta 75Hz por HDMI y 60Hz por VGA, el valor comercial oficial es 75Hz, NUNCA el mínimo de 60Hz).\n     * Tamaño de pantalla (screen_size): Distingue entre clase comercial (ej: 24\") y tamaño exacto de panel visible (ej: 23.8\"). Si el esquema tiene 23.8\", elige 23.8\".\n   - Si el producto es MONITOR, PROHIBIDO inventar procesador o memoria RAM.\n\nResponde ÚNICAMENTE en JSON con esta estructura:\n{\n  \"canonical_model\": \"Nombre oficial\",\n  \"official_url\": \"https://...\",\n  \"commercial_description\": \"Párrafos comerciales con viñetas '•' sin emojis aquí...\",\n  \"specs\": {\n    \"propiedad_segun_schema\": \"valor_segun_opciones\"\n  }\n}",
+        "options": {
+          "systemMessage": "Eres un redactor y especialista técnico comercial en hardware corporativo y reacondicionado. Tu objetivo es redactar descripciones de venta altamente profesionales, sobrias (sin emojis, usando viñetas '•'), destacando gamas de aplicación, público objetivo y beneficios de negocio, junto con especificaciones oficiales exactas."
+        }
+      },
+      "id": "e83f2a1b-94cd-4e8a-bf31-893c5d6e7f80",
+      "name": "AI Agent Hardware",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "7b3f9a2c-12de-4c3e-8f55-901b2c3d4e5f",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [
+        480,
+        520
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nlet rawText = input.output || input.text || input;\n\nif (typeof rawText === 'object') {\n  if (rawText.cities && Array.isArray(rawText.cities)) {\n    const lastItem = rawText.cities[rawText.cities.length - 1];\n    rawText = typeof lastItem === 'string' ? lastItem : JSON.stringify(rawText);\n  } else {\n    rawText = JSON.stringify(rawText);\n  }\n}\n\nlet parsed = {};\ntry {\n  const match = String(rawText).match(/\\{[\\s\\S]*\\}/);\n  if (match) {\n    parsed = JSON.parse(match[0]);\n  } else {\n    parsed = { commercial_description: String(rawText) };\n  }\n} catch (e) {\n  parsed = { commercial_description: String(rawText) };\n}\n\nconst model = parsed.canonical_model || $('Webhook ERP').first().json.body.model || 'Equipo';\nconst brand = $('Webhook ERP').first().json.body.brand || '';\nconst googleSearchUrl = `https://www.google.com/search?q=${encodeURIComponent((brand + ' ' + model).trim())}&ie=UTF-8`;\nconst googleImagesUrl = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent((brand + ' ' + model).trim() + ' fondo blanco png')}`;\n\nreturn [{\n  json: {\n    success: true,\n    data: {\n      canonical_model: model,\n      commercial_description: parsed.commercial_description || '',\n      specs: parsed.specs || {},\n      official_url: parsed.official_url || googleSearchUrl,\n      google_search_url: googleSearchUrl,\n      image_search_url: googleImagesUrl\n    }\n  }\n}];"
+      },
+      "id": "a9b8c7d6-e5f4-4321-ba98-7654321fedcb",
+      "name": "Formatear Respuesta ERP",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "3f2e1d0c-ba98-4765-a1b2-c3d4e5f6a7b8",
+      "name": "Responder a ERP",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        980,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook ERP": {
+      "main": [
+        [
+          {
+            "node": "AI Agent Hardware",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent Hardware": {
+      "main": [
+        [
+          {
+            "node": "Formatear Respuesta ERP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent Hardware",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear Respuesta ERP": {
+      "main": [
+        [
+          {
+            "node": "Responder a ERP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

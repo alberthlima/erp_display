@@ -4,10 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreProductRequest;
 use App\Http\Requests\UpdateProductRequest;
+use App\Models\Brand;
+use App\Models\Category;
 use App\Models\Product;
 use App\Services\VariantService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -139,7 +143,9 @@ class ProductController extends Controller
         $data = $request->validated();
         $coverImage = $request->file('cover_image');
         $galleryImages = $request->file('gallery', []);
-        unset($data['cover_image'], $data['gallery']);
+        $removeCover = $request->boolean('remove_cover');
+        $deleteGalleryUrls = $request->input('delete_gallery_urls', []);
+        unset($data['cover_image'], $data['gallery'], $data['remove_cover'], $data['delete_gallery_urls']);
 
         $oldCoverPath = $product->cover_image_path;
 
@@ -149,27 +155,47 @@ class ProductController extends Controller
                 throw new RuntimeException('No se pudo guardar la imagen oficial del producto.');
             }
             $data['cover_image_path'] = $path;
+        } elseif ($removeCover) {
+            $data['cover_image_path'] = null;
+        }
+
+        $currentGallery = is_array($product->official_images) ? $product->official_images : [];
+        $galleryChanged = false;
+
+        if (! empty($deleteGalleryUrls) && is_array($deleteGalleryUrls)) {
+            $remaining = [];
+            foreach ($currentGallery as $path) {
+                $url = Storage::disk('public')->url($path);
+                if (in_array($url, $deleteGalleryUrls, true) || in_array($path, $deleteGalleryUrls, true)) {
+                    Storage::disk('public')->delete($path);
+                    $galleryChanged = true;
+                } else {
+                    $remaining[] = $path;
+                }
+            }
+            $currentGallery = $remaining;
         }
 
         if (! empty($galleryImages)) {
-            if (is_array($product->official_images)) {
-                foreach ($product->official_images as $oldP) {
-                    Storage::disk('public')->delete($oldP);
-                }
-            }
-            $galleryPaths = [];
             foreach ($galleryImages as $img) {
+                if (count($currentGallery) >= 4) {
+                    break;
+                }
                 $saved = $img->store('products/gallery', 'public');
                 if ($saved) {
-                    $galleryPaths[] = $saved;
+                    $currentGallery[] = $saved;
+                    $galleryChanged = true;
                 }
             }
-            $data['official_images'] = $galleryPaths;
+        }
+
+        if ($galleryChanged) {
+            $data['official_images'] = array_values($currentGallery);
         }
 
         $product->update($data);
 
-        if ($coverImage !== null && $oldCoverPath !== null && Storage::disk('public')->exists($oldCoverPath)) {
+        if (($coverImage !== null || $removeCover) && $oldCoverPath !== null && Storage::disk('public')->exists($oldCoverPath)) {
             Storage::disk('public')->delete($oldCoverPath);
         }
 
@@ -189,7 +215,7 @@ class ProductController extends Controller
         $request->validate([
             'cover_image' => ['sometimes', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'],
             'remove_cover' => ['sometimes', 'boolean'],
-            'gallery' => ['sometimes', 'nullable', 'array', 'max:5'],
+            'gallery' => ['sometimes', 'nullable', 'array', 'max:4'],
             'gallery.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:10240'],
             'delete_gallery_urls' => ['sometimes', 'nullable', 'array'],
             'delete_gallery_urls.*' => ['string'],
@@ -224,9 +250,12 @@ class ProductController extends Controller
             $currentGallery = $remaining;
         }
 
-        // Agregar nuevas fotos a la galería
+        // Agregar nuevas fotos a la galería (máximo 4 en total)
         if ($request->hasFile('gallery')) {
             foreach ($request->file('gallery') as $file) {
+                if (count($currentGallery) >= 4) {
+                    break;
+                }
                 $saved = $file->store('products/gallery', 'public');
                 if ($saved) {
                     $currentGallery[] = $saved;
@@ -248,11 +277,6 @@ class ProductController extends Controller
      */
     public function destroy(Product $product): JsonResponse
     {
-        if ($product->cover_image_path !== null
-            && ! Storage::disk('public')->delete($product->cover_image_path)) {
-            throw new RuntimeException('No se pudo eliminar la imagen del producto.');
-        }
-
         $product->variants()->delete();
         $product->delete();
 
@@ -359,60 +383,152 @@ class ProductController extends Controller
         ]);
 
         $modelName = trim($data['model_name']);
-        $brand = ! empty($data['brand_id']) ? \App\Models\Brand::find($data['brand_id']) : null;
-        $category = ! empty($data['category_id']) ? \App\Models\Category::find($data['category_id']) : null;
+        $brand = ! empty($data['brand_id']) ? Brand::find($data['brand_id']) : null;
+        $category = ! empty($data['category_id']) ? Category::find($data['category_id']) : null;
 
         $brandName = $brand?->name ?? 'Equipo Corporativo';
         $categoryName = $category?->name ?? 'Portátil';
+        $categorySchema = is_array($category?->attributes_schema) ? $category->attributes_schema : [];
+
+        // Si existe Webhook configurado de n8n para enriquecimiento con IA en vivo
+        $n8nWebhookUrl = config('services.n8n.enrich_webhook_url');
+        if (! empty($n8nWebhookUrl)) {
+            try {
+                $http = Http::timeout((int) config('services.n8n.timeout', 35));
+                $token = config('services.n8n.enrich_webhook_token');
+                if (! empty($token)) {
+                    $http = $http->withHeaders(['X-ERP-Token' => $token]);
+                }
+
+                $response = $http->post($n8nWebhookUrl, [
+                    'brand' => $brandName,
+                    'model' => $modelName,
+                    'category' => $categoryName,
+                    'category_schema' => $categorySchema,
+                ]);
+
+                if ($response->successful()) {
+                    $json = $response->json();
+                    $payload = is_array($json) ? ($json['data'] ?? $json) : [];
+
+                    if (! empty($payload['commercial_description'])) {
+                        $rawSpecs = is_array($payload['specs'] ?? null) ? $payload['specs'] : [];
+                        $cleanSpecs = $this->filterSpecsToSchema($rawSpecs, $categorySchema);
+
+                        return response()->json([
+                            'message' => 'Ficha técnica enriquecida con éxito mediante IA (n8n).',
+                            'data' => [
+                                'canonical_model' => $payload['canonical_model'] ?? $modelName,
+                                'commercial_description' => $payload['commercial_description'],
+                                'specs' => $cleanSpecs,
+                                'official_url' => $payload['official_url'] ?? ('https://www.google.com/search?q='.urlencode("{$brandName} {$modelName}").'&ie=UTF-8'),
+                                'google_search_url' => $payload['google_search_url'] ?? ('https://www.google.com/search?q='.urlencode("{$brandName} {$modelName}").'&ie=UTF-8'),
+                                'image_search_url' => $payload['image_search_url'] ?? ('https://www.google.com/search?tbm=isch&q='.urlencode("{$brandName} {$modelName} fondo blanco png")),
+                                'suggested_sku' => strtoupper(Str::slug("{$brandName}-{$modelName}")),
+                                'source' => 'n8n_ai',
+                            ],
+                        ]);
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Fallo llamada a n8n AI webhook, usando generador de respaldo:', [
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        $isMonitor = str_contains(strtoupper($categoryName), 'MONITOR');
 
         // Detección de tamaño de pantalla por nomenclatura habitual
-        $screenSize = '14"';
-        if (preg_match('/15|55\d{2}|35\d{2}|e5/i', $modelName)) {
-            $screenSize = '15.6"';
-        } elseif (preg_match('/13|x3|73\d{2}|yoga 13/i', $modelName)) {
-            $screenSize = '13.3"';
-        } elseif (preg_match('/12|x2/i', $modelName)) {
-            $screenSize = '12.5"';
-        } elseif (preg_match('/17/i', $modelName)) {
-            $screenSize = '17.3"';
+        if ($isMonitor) {
+            $screenSize = '24.0"';
+            if (preg_match('/27\d{2}|27"/i', $modelName)) {
+                $screenSize = '27.0"';
+            } elseif (preg_match('/24\d{2}|23\.8/i', $modelName)) {
+                $screenSize = '23.8"';
+            } elseif (preg_match('/22\d{2}|21\.5/i', $modelName)) {
+                $screenSize = '21.5"';
+            } elseif (preg_match('/19\d{2}/i', $modelName)) {
+                $screenSize = '19.0"';
+            }
+        } else {
+            $screenSize = '14.0"';
+            if (preg_match('/15|55\d{2}|35\d{2}|e5/i', $modelName)) {
+                $screenSize = '15.6"';
+            } elseif (preg_match('/13|x3|73\d{2}|yoga 13/i', $modelName)) {
+                $screenSize = '13.3"';
+            } elseif (preg_match('/12|x2/i', $modelName)) {
+                $screenSize = '12.5"';
+            } elseif (preg_match('/17/i', $modelName)) {
+                $screenSize = '17.3"';
+            }
         }
 
-        $resolution = '1920x1080 FHD Antirreflejo';
+        $resolution = 'FHD (1920x1080)';
         if (preg_match('/4k|uhd/i', $modelName)) {
-            $resolution = '3840x2160 4K UHD';
+            $resolution = '4K UHD (3840x2160)';
         } elseif (preg_match('/qhd|2k/i', $modelName)) {
-            $resolution = '2560x1440 2K QHD';
+            $resolution = '2K QHD (2560x1440)';
         }
 
-        // Párrafo comercial enriquecido
-        $description = "El {$brandName} {$modelName} es un equipo de alto rendimiento diseñado para entornos corporativos y profesionales exigentes. "
-            . "Destaca por su chasis de aleación de magnesio y aluminio con certificación de durabilidad de grado militar, ofreciendo máxima resistencia y portabilidad. "
-            . "Cuenta con una pantalla nítida {$screenSize} de alta fidelidad visual, teclado ergonómico de precisión y avanzada conectividad con puertos USB-C Thunderbolt, USB 3.1 y salida HDMI de alta velocidad. "
-            . "Una solución confiable, veloz y optimizada para multitarea intensiva, análisis de datos y trabajo híbrido.";
+        // Párrafos comerciales orientados a ventas y gamas de aplicación (sin emojis, con viñetas)
+        if ($isMonitor) {
+            $description = "El {$brandName} {$modelName} es un monitor profesional diseñado para ofrecer comodidad visual, productividad y alta confiabilidad en entornos de trabajo continuo y oficina moderna.\n\n"
+                ."Gamas de aplicación y escenarios recomendados:\n"
+                ."• Puestos de trabajo corporativos, oficinas administrativas y despachos profesionales.\n"
+                ."• Estaciones de trabajo multitarea, hojas de cálculo extensas y análisis de datos.\n"
+                ."• Teletrabajo, educación virtual y configuraciones multipantalla optimizadas.\n\n"
+                ."Ventajas clave de rendimiento:\n"
+                ."• Panel de alta fidelidad con ángulos de visión amplios y tratamiento antirreflejo para reducir la fatiga ocular.\n"
+                ."• Conectividad versátil compatible con PCs de escritorio, laptops corporativas y adaptadores modernos.\n"
+                ."• Eficiencia energética certificada y diseño sobrio que optimiza el espacio de trabajo.";
 
-        // Specs dinámicas sugeridas
-        $specs = [
-            'pulgadas' => $screenSize,
-            'resolucion' => $resolution,
-            'teclado' => 'Español Latinoamericano / Retroiluminado',
-            'puertos' => '2x USB 3.1, 1x USB-C / Thunderbolt, HDMI 1.4b, RJ-45 Gigabit, Lector MicroSD, Audio Combo',
-            'camara' => '720p HD con obturador de privacidad ThinkShutter / Cámara Web integrada',
-            'conectividad' => 'Wi-Fi 6 (802.11ax) + Bluetooth 5.1',
-            'peso' => '1.5 kg aprox.',
-            'materiales' => 'Polímero reforzado con fibra de vidrio y magnesio',
-        ];
+            $candidateSpecs = [
+                'screen_size' => $screenSize,
+                'screen_resolution' => $resolution,
+                'panel_type' => 'IPS',
+                'refresh_rate' => '60 Hz',
+                'video_inputs' => ['HDMI', 'DisplayPort'],
+                'base_type' => 'Inclinable Estándar',
+                'vesa_compatible' => true,
+            ];
+        } else {
+            $description = "El {$brandName} {$modelName} es un equipo de alto rendimiento diseñado para satisfacer las demandas operativas de empresas, profesionales y usuarios que requieren confiabilidad y velocidad.\n\n"
+                ."Gamas de aplicación y escenarios recomendados:\n"
+                ."• Entornos corporativos, gestión empresarial (ERP, CRM) y trabajo híbrido/remoto.\n"
+                ."• Análisis de datos, programación, labores académicas y multitarea intensiva.\n"
+                ."• Puestos operativos que requieren estabilidad continua y durabilidad comprobada.\n\n"
+                ."Ventajas clave de rendimiento:\n"
+                ."• Chasis robusto con ingeniería de durabilidad profesional y disipación térmica eficiente.\n"
+                ."• Conectividad completa para periféricos de alta velocidad y redes corporativas seguras.\n"
+                ."• Excelente relación costo-beneficio para renovación tecnológica y escalabilidad.";
+
+            $candidateSpecs = [
+                'screen_size' => $screenSize,
+                'screen_resolution' => $resolution,
+                'is_touch' => false,
+                'keyboard_type' => 'Retroiluminado',
+                'has_webcam' => true,
+                'ports' => '2x USB 3.1, 1x USB-C, HDMI, RJ-45 Gigabit, Audio Combo',
+                'connectivity' => 'Wi-Fi Dual Band + Bluetooth',
+            ];
+        }
+
+        // Filtrar specs sugeridas contra el schema real de la categoría para evitar 422 al guardar
+        $specs = $this->filterSpecsToSchema($candidateSpecs, $categorySchema);
 
         // Enlaces oficiales de soporte / fabricante
         $cleanModel = urlencode($modelName);
         $officialUrl = match (strtoupper($brandName)) {
             'LENOVO' => "https://psref.lenovo.com/Search?q={$cleanModel}",
             'DELL' => "https://www.dell.com/support/home/es-bo/products?app=products&searchtext={$cleanModel}",
-            'HP' => "https://www.google.com/search?q=" . urlencode("hp quickspecs {$modelName}"),
-            'APPLE' => "https://support.apple.com/es-es/HT201300",
-            default => "https://www.google.com/search?q=" . urlencode("{$brandName} {$modelName} technical specifications datasheet pdf"),
+            'HP' => 'https://www.google.com/search?q='.urlencode("hp quickspecs {$modelName}"),
+            'APPLE' => 'https://support.apple.com/es-es/HT201300',
+            default => 'https://www.google.com/search?q='.urlencode("{$brandName} {$modelName} technical specifications datasheet pdf"),
         };
 
-        $imageSearchUrl = "https://www.google.com/search?tbm=isch&q=" . urlencode("{$brandName} {$modelName} white background png");
+        $googleSearchUrl = 'https://www.google.com/search?q='.urlencode("{$brandName} {$modelName}").'&ie=UTF-8';
+        $imageSearchUrl = 'https://www.google.com/search?tbm=isch&q='.urlencode("{$brandName} {$modelName} fondo blanco png");
 
         return response()->json([
             'message' => 'Ficha sugerida generada con éxito.',
@@ -420,9 +536,67 @@ class ProductController extends Controller
                 'commercial_description' => $description,
                 'specs' => $specs,
                 'official_url' => $officialUrl,
+                'google_search_url' => $googleSearchUrl,
                 'image_search_url' => $imageSearchUrl,
                 'suggested_sku' => strtoupper(Str::slug("{$brandName}-{$modelName}")),
+                'source' => 'fallback',
             ],
         ]);
+    }
+
+    /**
+     * Filtra un arreglo de especificaciones conservando únicamente las claves
+     * definidas en `attributes_schema` (si la categoría tiene plantilla).
+     */
+    private function filterSpecsToSchema(array $rawSpecs, array $schema): array
+    {
+        if (empty($schema)) {
+            return $rawSpecs;
+        }
+
+        $allowed = [];
+        foreach ($schema as $field) {
+            if (! is_array($field) || empty($field['key'])) {
+                continue;
+            }
+            $key = $field['key'];
+            if (! array_key_exists($key, $rawSpecs)) {
+                continue;
+            }
+
+            $value = $rawSpecs[$key];
+            if ($value === null || $value === '') {
+                continue;
+            }
+
+            $type = $field['type'] ?? 'text';
+            $options = array_map('strval', $field['options'] ?? []);
+
+            if ($type === 'select' && ! empty($options)) {
+                $strVal = (string) $value;
+                if (in_array($strVal, $options, true)) {
+                    $allowed[$key] = $strVal;
+                }
+            } elseif ($type === 'multiselect') {
+                if (is_array($value)) {
+                    $strValues = array_map('strval', $value);
+                    $allowed[$key] = ! empty($options)
+                        ? array_values(array_intersect($strValues, $options))
+                        : array_values($strValues);
+                }
+            } elseif ($type === 'boolean') {
+                if (is_bool($value)) {
+                    $allowed[$key] = $value;
+                } elseif (in_array(strtolower((string) $value), ['true', '1', 'si', 'sí', 'yes'], true)) {
+                    $allowed[$key] = true;
+                } elseif (in_array(strtolower((string) $value), ['false', '0', 'no'], true)) {
+                    $allowed[$key] = false;
+                }
+            } else {
+                $allowed[$key] = $value;
+            }
+        }
+
+        return $allowed;
     }
 }

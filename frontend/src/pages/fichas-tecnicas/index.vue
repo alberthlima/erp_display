@@ -29,6 +29,10 @@ const list_products = ref([]);
 const list_brands = ref([]);
 const list_categories = ref([]);
 
+const page = ref(1);
+const itemsPerPage = ref(15);
+const totalItems = ref(0);
+
 const buscar = ref("");
 const selectedBrand = ref(null);
 const selectedCategory = ref(null);
@@ -81,10 +85,14 @@ const loadDependencies = async () => {
   }
 };
 
-const list = async () => {
+const list = async (resetPage = false) => {
+  if (resetPage) {
+    page.value = 1;
+  }
   try {
     isLoading.value = true;
-    let query = "/products?per_page=100";
+    const perPage = itemsPerPage.value === -1 ? 100 : itemsPerPage.value;
+    let query = `/products?page=${page.value}&per_page=${perPage}`;
     if (buscar.value) query += "&search=" + encodeURIComponent(buscar.value);
     if (selectedBrand.value) query += "&brand_id=" + selectedBrand.value;
     if (selectedCategory.value)
@@ -97,19 +105,28 @@ const list = async () => {
       },
     });
 
-    const rawData = response.data;
+    const rawData = response?.data;
     if (rawData && Array.isArray(rawData.data)) {
       list_products.value = rawData.data;
+      totalItems.value = Number(rawData.total ?? rawData.data.length);
     } else if (Array.isArray(rawData)) {
       list_products.value = rawData;
+      totalItems.value = rawData.length;
     } else {
       list_products.value = [];
+      totalItems.value = 0;
     }
   } catch (error) {
     console.error(error);
   } finally {
     isLoading.value = false;
   }
+};
+
+const onTableOptionsUpdate = (options) => {
+  page.value = options.page;
+  itemsPerPage.value = options.itemsPerPage;
+  list();
 };
 
 const openVariants = (item) => {
@@ -134,7 +151,6 @@ const avatarText = (value) => {
 
 onMounted(() => {
   loadDependencies();
-  list();
 });
 
 definePage({
@@ -170,10 +186,10 @@ definePage({
                   density="compact"
                   prepend-inner-icon="ri-search-line"
                   clearable
-                  @keyup.enter="list()"
+                  @keyup.enter="list(true)"
                   @click:clear="
                     buscar = '';
-                    list();
+                    list(true);
                   "
                 />
               </VCol>
@@ -188,7 +204,7 @@ definePage({
                   density="compact"
                   clearable
                   placeholder="Escribe o selecciona"
-                  @update:model-value="list()"
+                  @update:model-value="list(true)"
                 />
               </VCol>
 
@@ -202,7 +218,7 @@ definePage({
                   density="compact"
                   clearable
                   placeholder="Escribe o selecciona"
-                  @update:model-value="list()"
+                  @update:model-value="list(true)"
                 />
               </VCol>
 
@@ -223,11 +239,13 @@ definePage({
               </VCol>
             </VRow>
 
-            <!-- Tabla de Modelos Master -->
-            <VDataTable
+            <!-- Tabla de Modelos Master (Paginación Server-Side) -->
+            <VDataTableServer
+              v-model:page="page"
+              v-model:items-per-page="itemsPerPage"
               :headers="headers"
               :items="list_products"
-              :items-per-page="10"
+              :items-length="totalItems"
               :loading="isLoading"
               loading-text="Cargando fichas técnicas..."
               no-data-text="No se encontraron fichas técnicas registradas"
@@ -235,12 +253,13 @@ definePage({
               :items-per-page-text="'Fichas por página:'"
               :page-text="'{0}-{1} de {2}'"
               :items-per-page-options="[
-                { value: 5, title: '5' },
                 { value: 10, title: '10' },
+                { value: 15, title: '15' },
                 { value: 25, title: '25' },
                 { value: 50, title: '50' },
-                { value: -1, title: 'Todo' },
+                { value: 100, title: '100' },
               ]"
+              @update:options="onTableOptionsUpdate"
             >
               <!-- Foto de Portada (Clic para ver/editar galería) -->
               <template #[`item.cover_image_url`]="{ item }">
@@ -309,53 +328,30 @@ definePage({
               <!-- Especificaciones Chasis -->
               <template #[`item.specs`]="{ item }">
                 <div class="d-flex flex-column text-caption py-1">
-                  <span
-                    v-if="item.specs?.processor_model"
-                    class="font-weight-medium text-high-emphasis"
-                  >
-                    <VIcon
-                      icon="ri-cpu-line"
-                      size="14"
-                      class="me-1 text-primary"
-                    />
-                    {{ item.specs.processor_model }}
+                  <span v-if="item.specs?.screen_size">
+                    Pantalla: {{ item.specs.screen_size }}
+                    {{ item.specs?.screen_resolution || "" }}
+                    <strong v-if="item.specs?.is_touch" class="text-primary">
+                      (Táctil)
+                    </strong>
                   </span>
-                  <span v-if="item.specs?.screen_size || item.screen_size">
-                    Pantalla: {{ item.specs?.screen_size || item.screen_size }}
-                    {{
-                      item.specs?.screen_resolution ||
-                      item.screen_resolution ||
-                      ""
-                    }}
-                    <strong
-                      v-if="item.specs?.is_touch ?? item.is_touch"
-                      class="text-primary"
-                      >(Táctil)</strong
-                    >
+                  <span v-if="item.specs?.panel_type || item.specs?.refresh_rate">
+                    Panel: {{ item.specs?.panel_type || "-" }}
+                    <template v-if="item.specs?.refresh_rate">
+                      • {{ item.specs.refresh_rate }}
+                    </template>
                   </span>
-                  <span v-if="item.specs?.panel_type || item.screen_type">
-                    Panel: {{ item.specs?.panel_type || item.screen_type }}
+                  <span v-if="item.specs?.form_factor || item.form_factor">
+                    Formato: {{ item.specs?.form_factor || item.form_factor }}
                   </span>
                   <span v-if="item.specs?.power_supply">
                     Fuente: {{ item.specs.power_supply }}
                   </span>
-                  <span
-                    v-if="
-                      item.keyboard_type &&
-                      item.keyboard_type !== 'No Aplica' &&
-                      !item.specs?.processor_model
-                    "
-                  >
-                    Teclado: {{ item.keyboard_type }}
+                  <span v-if="item.specs?.keyboard_type">
+                    Teclado: {{ item.specs.keyboard_type }}
                   </span>
-                  <span
-                    v-if="
-                      item.form_factor &&
-                      !item.screen_size &&
-                      !item.specs?.screen_size
-                    "
-                  >
-                    Form Factor: {{ item.form_factor }}
+                  <span v-if="item.specs?.accessory_type">
+                    Accesorio: {{ item.specs.accessory_type }}
                   </span>
                 </div>
               </template>
@@ -370,7 +366,7 @@ definePage({
                   prepend-icon="ri-price-tag-3-line"
                   @click="openVariants(item)"
                 >
-                  Tarifario ({{ item.variants_count || 1 }})
+                  Tarifario ({{ item.variants_count ?? 0 }})
                 </VBtn>
               </template>
 
@@ -430,7 +426,7 @@ definePage({
                   </VBtn>
                 </div>
               </template>
-            </VDataTable>
+            </VDataTableServer>
           </VCardText>
         </VCard>
       </VCol>
@@ -441,7 +437,7 @@ definePage({
       v-model:is-dialog-visible="isProductAddDialog"
       :brands="list_brands"
       :categories="list_categories"
-      @add-product="list"
+      @add-product="list(true)"
     />
 
     <!-- Diálogo Editar Ficha -->
@@ -451,7 +447,7 @@ definePage({
       :product-selected="product_edit"
       :brands="list_brands"
       :categories="list_categories"
-      @edit-product="list"
+      @edit-product="list(false)"
     />
 
     <!-- Diálogo Eliminar Ficha -->
@@ -459,7 +455,7 @@ definePage({
       v-if="product_delete"
       v-model:is-dialog-visible="isProductDeleteDialog"
       :product-selected="product_delete"
-      @delete-product="list"
+      @delete-product="list(false)"
     />
 
     <!-- Drawer / Modal de Variantes y Precios -->
@@ -467,7 +463,7 @@ definePage({
       v-if="product_variants"
       v-model:is-drawer-visible="isVariantsDrawerVisible"
       :product="product_variants"
-      @variants-updated="list"
+      @variants-updated="list(false)"
     />
 
     <!-- Modal de Galería de Fotos -->
@@ -475,7 +471,7 @@ definePage({
       v-if="product_gallery"
       v-model:is-dialog-visible="isProductGalleryDialog"
       :product-selected="product_gallery"
-      @updated="list"
+      @updated="list(false)"
     />
 
     <!-- Diálogo de Importación y Staging de Excel -->
@@ -483,7 +479,7 @@ definePage({
       v-model:is-dialog-visible="isImportExcelDialog"
       :brands="list_brands"
       :categories="list_categories"
-      @imported="list"
+      @imported="list(true)"
     />
   </div>
 </template>

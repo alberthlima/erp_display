@@ -55,6 +55,7 @@ declare global {
   const effectScope: typeof import('vue')['effectScope']
   const emailValidator: typeof import('./src/utils/validators.js')['emailValidator']
   const extendRef: typeof import('@vueuse/core')['extendRef']
+  const filterSpecsToSchema: typeof import('./src/utils/aiSpecsNormalizer.js')['filterSpecsToSchema']
   const formatBs: typeof import('./src/utils/schema.js')['formatBs']
   const formatDate: typeof import('./src/@core/utils/formatters.js')['formatDate']
   const formatDateToMonthShort: typeof import('./src/@core/utils/formatters.js')['formatDateToMonthShort']
@@ -92,6 +93,7 @@ declare global {
   const markRaw: typeof import('vue')['markRaw']
   const newSchemaField: typeof import('./src/utils/schema.js')['newSchemaField']
   const nextTick: typeof import('vue')['nextTick']
+  const normalizeAiSpecsToSchema: typeof import('./src/utils/aiSpecsNormalizer.js')['normalizeAiSpecsToSchema']
   const normalizeGradeRules: typeof import('./src/utils/schema.js')['normalizeGradeRules']
   const normalizeSchema: typeof import('./src/utils/schema.js')['normalizeSchema']
   const onActivated: typeof import('vue')['onActivated']
@@ -430,6 +432,7 @@ declare module 'vue' {
     readonly effectScope: UnwrapRef<typeof import('vue')['effectScope']>
     readonly emailValidator: UnwrapRef<typeof import('./src/utils/validators.js')['emailValidator']>
     readonly extendRef: UnwrapRef<typeof import('@vueuse/core')['extendRef']>
+    readonly filterSpecsToSchema: UnwrapRef<typeof import('./src/utils/aiSpecsNormalizer.js')['filterSpecsToSchema']>
     readonly formatBs: UnwrapRef<typeof import('./src/utils/schema.js')['formatBs']>
     readonly formatDate: UnwrapRef<typeof import('./src/@core/utils/formatters.js')['formatDate']>
     readonly formatDateToMonthShort: UnwrapRef<typeof import('./src/@core/utils/formatters.js')['formatDateToMonthShort']>
@@ -467,6 +470,7 @@ declare module 'vue' {
     readonly markRaw: UnwrapRef<typeof import('vue')['markRaw']>
     readonly newSchemaField: UnwrapRef<typeof import('./src/utils/schema.js')['newSchemaField']>
     readonly nextTick: UnwrapRef<typeof import('vue')['nextTick']>
+    readonly normalizeAiSpecsToSchema: UnwrapRef<typeof import('./src/utils/aiSpecsNormalizer.js')['normalizeAiSpecsToSchema']>
     readonly normalizeGradeRules: UnwrapRef<typeof import('./src/utils/schema.js')['normalizeGradeRules']>
     readonly normalizeSchema: UnwrapRef<typeof import('./src/utils/schema.js')['normalizeSchema']>
     readonly onActivated: UnwrapRef<typeof import('vue')['onActivated']>
@@ -798,6 +802,7 @@ declare module '@vue/runtime-core' {
     readonly effectScope: UnwrapRef<typeof import('vue')['effectScope']>
     readonly emailValidator: UnwrapRef<typeof import('./src/utils/validators.js')['emailValidator']>
     readonly extendRef: UnwrapRef<typeof import('@vueuse/core')['extendRef']>
+    readonly filterSpecsToSchema: UnwrapRef<typeof import('./src/utils/aiSpecsNormalizer.js')['filterSpecsToSchema']>
     readonly formatBs: UnwrapRef<typeof import('./src/utils/schema.js')['formatBs']>
     readonly formatDate: UnwrapRef<typeof import('./src/@core/utils/formatters.js')['formatDate']>
     readonly formatDateToMonthShort: UnwrapRef<typeof import('./src/@core/utils/formatters.js')['formatDateToMonthShort']>
@@ -835,6 +840,7 @@ declare module '@vue/runtime-core' {
     readonly markRaw: UnwrapRef<typeof import('vue')['markRaw']>
     readonly newSchemaField: UnwrapRef<typeof import('./src/utils/schema.js')['newSchemaField']>
     readonly nextTick: UnwrapRef<typeof import('vue')['nextTick']>
+    readonly normalizeAiSpecsToSchema: UnwrapRef<typeof import('./src/utils/aiSpecsNormalizer.js')['normalizeAiSpecsToSchema']>
     readonly normalizeGradeRules: UnwrapRef<typeof import('./src/utils/schema.js')['normalizeGradeRules']>
     readonly normalizeSchema: UnwrapRef<typeof import('./src/utils/schema.js')['normalizeSchema']>
     readonly onActivated: UnwrapRef<typeof import('vue')['onActivated']>

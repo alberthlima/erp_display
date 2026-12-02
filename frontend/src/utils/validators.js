@@ -33,84 +33,84 @@ export const selectValidator = value => {
   return true
 }
 
+const extractFirstFile = input => {
+  if (!input) return null
+  if (typeof File !== 'undefined' && input instanceof File) return input
+  if (Array.isArray(input)) return input[0] || null
+  if (typeof FileList !== 'undefined' && input instanceof FileList) return input.item(0) || null
+  return null
+}
+
 // Validadores para archivos
 export const imageValidator = files => {
-  if (!files || files.length === 0)
+  const file = extractFirstFile(files)
+  if (!file)
     return 'Este campo es obligatorio'
-  
-  // Tomar el primer archivo del array
-  const file = files[0]
-  
-  // Tipos de imagen permitidos
+
   const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']
-  
+
   if (!allowedTypes.includes(file.type)) {
     return 'Solo se permiten archivos de imagen (JPG, PNG, GIF, WebP)'
   }
-  
-  // Validar tamaño (máximo 5MB)
-  const maxSize = 5 * 1024 * 1024 // 5MB en bytes
+
+  const maxSize = 10 * 1024 * 1024 // 10MB en bytes
   if (file.size > maxSize) {
-    return 'La imagen no debe superar los 5MB'
+    return 'La imagen no debe superar los 10MB'
   }
-  
+
   return true
 }
 
-export const pdfValidator = file => {
-  if (!file || file.length === 0)
+export const pdfValidator = files => {
+  const file = extractFirstFile(files)
+  if (!file)
     return 'Este campo es obligatorio'
-  
-  // Validar que sea PDF
+
   if (file.type !== 'application/pdf') {
     return 'Solo se permiten archivos PDF'
   }
-  
-  // Validar tamaño (máximo 10MB)
+
   const maxSize = 10 * 1024 * 1024 // 10MB en bytes
   if (file.size > maxSize) {
     return 'El PDF no debe superar los 10MB'
   }
-  
+
   return true
 }
 
 export const optionalImageValidator = files => {
-  if (!files || files.length === 0)
+  const file = extractFirstFile(files)
+  if (!file)
     return true // No es obligatorio
-  
-  // Tomar el primer archivo del array
-  const file = files[0]
-  
-  // Si hay archivo, validar que sea imagen
+
   const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']
-  
+
   if (!allowedTypes.includes(file.type)) {
     return 'Solo se permiten archivos de imagen (JPG, PNG, GIF, WebP)'
   }
-  
-  const maxSize = 5 * 1024 * 1024 // 5MB
+
+  const maxSize = 10 * 1024 * 1024 // 10MB en bytes
   if (file.size > maxSize) {
-    return 'La imagen no debe superar los 5MB'
+    return 'La imagen no debe superar los 10MB'
   }
-  
+
   return true
 }
 
 // Validador opcional para PDF (no requerido)
-export const optionalPdfValidator = file => {
-  if (!file || file.length === 0)
+export const optionalPdfValidator = files => {
+  const file = extractFirstFile(files)
+  if (!file)
     return true // No es obligatorio
-  
-  // Si hay archivo, validar que sea PDF
+
   if (file.type !== 'application/pdf') {
     return 'Solo se permiten archivos PDF'
   }
-  
-  const maxSize = 10 * 1024 * 1024 // 10MB
+
+  const maxSize = 10 * 1024 * 1024 // 10MB en bytes
   if (file.size > maxSize) {
     return 'El PDF no debe superar los 10MB'
   }
-  
+
   return true
 }

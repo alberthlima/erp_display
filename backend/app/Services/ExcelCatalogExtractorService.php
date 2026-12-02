@@ -278,6 +278,17 @@ class ExcelCatalogExtractorService
                     $skuBase = $originalSku . '-' . $skuSuffix++;
                 }
 
+                // Filtrar specs permitidas por la plantilla de la categoría (evita 422 al editar luego)
+                $category = Category::find($categoryId);
+                $allowedSpecKeys = array_column(
+                    array_filter($category?->attributes_schema ?? [], fn ($f) => is_array($f) && isset($f['key'])),
+                    'key'
+                );
+                $rawSpecs = is_array($item['specs'] ?? null) ? $item['specs'] : [];
+                $sanitizedSpecs = $allowedSpecKeys
+                    ? array_intersect_key($rawSpecs, array_flip($allowedSpecKeys))
+                    : [];
+
                 // Crear Ficha Técnica
                 $product = Product::create([
                     'brand_id' => $brandId,
@@ -286,9 +297,7 @@ class ExcelCatalogExtractorService
                     'sku_base' => $skuBase,
                     'slug' => $slug,
                     'commercial_tier' => $item['commercial_tier'] ?? 'Media / Corporativa',
-                    'specs' => !empty($item['specs']) ? $item['specs'] : (
-                        !empty($item['common_processors']) ? ['processor_model' => implode(', ', $item['common_processors'])] : []
-                    ),
+                    'specs' => $sanitizedSpecs,
                     'is_active' => true,
                 ]);
 

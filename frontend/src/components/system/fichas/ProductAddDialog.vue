@@ -4,6 +4,7 @@ import {
   optionalImageValidator 
 } from '@/utils/validators'
 import DynamicFieldsForm from '@/components/system/shared/DynamicFieldsForm.vue'
+import { filterSpecsToSchema, normalizeAiSpecsToSchema } from '@/utils/aiSpecsNormalizer'
 
 const props = defineProps({
   isDialogVisible: {
@@ -25,6 +26,7 @@ const emit = defineEmits([
   'addProduct',
 ])
 
+const formRef = ref(null)
 const brand_id = ref(null)
 const category_id = ref(null)
 const model_name = ref(null)
@@ -40,7 +42,13 @@ const isLoading = ref(false)
 const previewUrl = ref(null)
 const toast = useMaterializeToast()
 
-// Galería de fotos adicionales del chasis (hasta 3 fotos)
+const onModelNameInput = (val) => {
+  const upper = val ? val.toUpperCase() : "";
+  model_name.value = upper;
+};
+
+// Galería de fotos adicionales del chasis (hasta 4 fotos)
+const MAX_GALLERY_PHOTOS = 4
 const galleryFiles = ref([])
 const galleryPreviews = ref([])
 
@@ -123,15 +131,22 @@ const generateWithAI = async () => {
     const data = res?.data
     if (data) {
       aiResult.value = data
+      if (data.canonical_model && (!model_name.value || model_name.value.length < data.canonical_model.length)) {
+        model_name.value = data.canonical_model
+      }
       if (data.commercial_description) {
         commercial_description.value = data.commercial_description
       }
       if (data.suggested_sku && !sku_base.value) {
         sku_base.value = data.suggested_sku
       }
-      if (data.specs && typeof data.specs === 'object') {
-        specs.value = { ...specs.value, ...data.specs }
-      }
+      // Normalizar especificaciones contra el schema de la categoría para que los selects se marquen solos
+      const normalized = normalizeAiSpecsToSchema(
+        data.specs || {}, 
+        dynamicSchema.value, 
+        data.commercial_description || ''
+      )
+      specs.value = { ...specs.value, ...normalized }
       toast.showSuccess('Descripción y especificaciones autocompletadas', '✨ IA Asistente')
     }
   } catch (error) {
@@ -145,6 +160,10 @@ const generateWithAI = async () => {
 // Detectar categoría seleccionada y su attributes_schema
 const selectedCategory = computed(() => {
   return availableCategories.value.find(c => c.id === category_id.value) || null
+})
+
+const selectedBrandName = computed(() => {
+  return availableBrands.value.find(b => b.id === brand_id.value)?.name || ''
 })
 
 const dynamicSchema = computed(() => {
@@ -207,9 +226,11 @@ const onGallerySelect = files => {
   const newPreviews = []
 
   for (const f of fileList) {
-    if (galleryFiles.value.length + newFiles.length >= 3) break
-    newFiles.push(f)
-    newPreviews.push(URL.createObjectURL(f))
+    if (galleryFiles.value.length + newFiles.length >= MAX_GALLERY_PHOTOS) break
+    if (f instanceof File) {
+      newFiles.push(f)
+      newPreviews.push(URL.createObjectURL(f))
+    }
   }
 
   galleryFiles.value = [...galleryFiles.value, ...newFiles]
@@ -231,12 +252,18 @@ const clearGallery = () => {
 }
 
 const store = async () => {
+  const validation = await formRef.value?.validate()
+  if (validation && !validation.valid) {
+    toast.showWarning('Revisa los campos obligatorios marcados en el formulario', 'Validación')
+    return
+  }
+
   if (!brand_id.value || !category_id.value || !model_name.value) {
     toast.showError('Marca, tipo de producto y modelo son obligatorios', 'Validación')
     return
   }
 
-  let formData = new FormData()
+  const formData = new FormData()
   formData.append('brand_id', brand_id.value)
   formData.append('category_id', category_id.value)
   formData.append('model_name', model_name.value.trim())
@@ -244,8 +271,9 @@ const store = async () => {
   if (sku_base.value) formData.append('sku_base', sku_base.value.trim())
   if (commercial_tier.value) formData.append('commercial_tier', commercial_tier.value)
 
-  // Enviar especificaciones dinámicas (JSON)
-  formData.append('specs', JSON.stringify(specs.value))
+  // Enviar únicamente especificaciones válidas para la plantilla de la categoría
+  const cleanSpecs = filterSpecsToSchema(specs.value, dynamicSchema.value)
+  formData.append('specs', JSON.stringify(cleanSpecs))
 
   if (commercial_description.value) formData.append('commercial_description', commercial_description.value)
   if (warranty_override_months.value !== null && warranty_override_months.value !== '') {
@@ -264,23 +292,19 @@ const store = async () => {
 
   try {
     isLoading.value = true
-    await $api('/products', {
+    const response = await $api('/products', {
       method: 'POST',
       body: formData,
-      onResponse({ response }) {
-        if (response.status === 201 || response.status === 200) {
-          toast.showSuccess(response._data.message || 'Ficha técnica creada correctamente', 'Éxito')
-          resetForm()
-          emit('update:isDialogVisible', false)
-          emit('addProduct', response._data.data)
-        } else {
-          toast.showError(response._data.message || 'Error al guardar la ficha técnica', 'Error')
-        }
-      },
     })
+
+    toast.showSuccess(response?.message || 'Ficha técnica creada correctamente', 'Éxito')
+    resetForm()
+    emit('update:isDialogVisible', false)
+    emit('addProduct', response?.data)
   } catch (error) {
     console.error(error)
-    toast.showError('Error de conexión con el servidor', 'Error')
+    const msg = error?._data?.message || 'Error al guardar la ficha técnica'
+    toast.showError(msg, 'Error')
   } finally {
     isLoading.value = false
   }
@@ -334,7 +358,7 @@ const dialogVisibleUpdate = val => {
           </p>
         </div>
 
-        <VForm @submit.prevent="store">
+        <VForm ref="formRef" @submit.prevent="store">
           <VRow>
             <!-- 1. Clasificación Principal -->
             <VCol cols="12" sm="6">
@@ -374,6 +398,7 @@ const dialogVisibleUpdate = val => {
                 density="compact"
                 :rules="[requiredValidator]"
                 prepend-inner-icon="ri-computer-line"
+                @update:model-value="onModelNameInput"
               >
                 <template #append-inner>
                   <VBtn
@@ -417,17 +442,16 @@ const dialogVisibleUpdate = val => {
                   <span class="text-caption font-weight-medium">
                     ✨ Especificaciones y descripción autocompletadas para <strong>{{ model_name }}</strong>.
                   </span>
-                  <div class="d-flex gap-2">
+                  <div class="d-flex flex-wrap gap-2">
                     <VBtn
-                      v-if="aiResult.official_url"
                       size="x-small"
                       color="info"
                       variant="flat"
-                      :href="aiResult.official_url"
+                      :href="aiResult.google_search_url || ('https://www.google.com/search?q=' + encodeURIComponent((selectedBrandName + ' ' + (model_name || '')).trim()) + '&ie=UTF-8')"
                       target="_blank"
                     >
-                      <VIcon start icon="ri-external-link-line" size="14" />
-                      Ficha Oficial Fabricante
+                      <VIcon start icon="ri-search-line" size="14" />
+                      Buscar Ficha en Google
                     </VBtn>
                     <VBtn
                       v-if="aiResult.image_search_url"
@@ -439,6 +463,17 @@ const dialogVisibleUpdate = val => {
                     >
                       <VIcon start icon="ri-image-search-line" size="14" />
                       Buscar Fotos HD
+                    </VBtn>
+                    <VBtn
+                      v-if="aiResult.official_url && !aiResult.official_url.includes('google.com')"
+                      size="x-small"
+                      color="primary"
+                      variant="tonal"
+                      :href="aiResult.official_url"
+                      target="_blank"
+                    >
+                      <VIcon start icon="ri-external-link-line" size="14" />
+                      Web Fabricante
                     </VBtn>
                   </div>
                 </div>
@@ -506,21 +541,21 @@ const dialogVisibleUpdate = val => {
                       @update:model-value="onImageSelect"
                       @click:clear="clearImage"
                     />
-                    <span class="text-caption text-medium-emphasis">Foto principal de catálogo (Fondo blanco recomendado, máx. 2MB)</span>
+                    <span class="text-caption text-medium-emphasis">Foto principal de catálogo (Fondo blanco recomendado, máx. 10MB)</span>
                   </div>
                 </div>
 
-                <!-- Galería adicional (hasta 3 fotos) -->
+                <!-- Galería adicional (hasta 4 fotos) -->
                 <div>
                   <div class="d-flex align-center justify-space-between mb-2">
                     <span class="text-caption font-weight-bold">
-                      Fotos adicionales del chasis (Teclado, laterales/puertos, tapa): {{ galleryFiles.length }}/3
+                      Fotos adicionales del chasis (Teclado, laterales/puertos, tapa): {{ galleryFiles.length }}/{{ MAX_GALLERY_PHOTOS }}
                     </span>
                   </div>
 
                   <VFileInput
-                    v-if="galleryFiles.length < 3"
-                    label="Agregar fotos a la galería (Máx. 3 fotos adicionales)"
+                    v-if="galleryFiles.length < MAX_GALLERY_PHOTOS"
+                    label="Agregar fotos a la galería (Máx. 4 fotos adicionales)"
                     accept="image/*"
                     density="compact"
                     prepend-icon=""

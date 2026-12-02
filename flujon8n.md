@@ -134,13 +134,15 @@ return [{
 ## 4. Conexión del ERP con n8n
 
 En el backend del ERP (Laravel):
-1. Se define la variable en `.env`:
+1. Se definen las variables en `.env` (cargadas vía `config/services.php` para compatibilidad con `php artisan config:cache`):
    ```env
    N8N_ENRICH_WEBHOOK_URL="https://tu-instancia-n8n.com/webhook/enrich-hardware"
+   N8N_ENRICH_WEBHOOK_TOKEN="tu_clave_secreta_compartida"
+   N8N_ENRICH_TIMEOUT=35
    ```
-2. En `ProductController.php`, la función `generateWithAI` simplemente hace un `Http::timeout(15)->post(env('N8N_ENRICH_WEBHOOK_URL'), $request->all())`.
-3. El frontend de Vue recibe el JSON resultante y autocompleta:
+2. En `ProductController.php`, la función `aiSuggest` lee `config('services.n8n.enrich_webhook_url')`, adjunta el header `X-ERP-Token` si está configurado, envía `brand`, `model`, `category` y `category_schema`, y filtra las `specs` devueltas contra el `attributes_schema` de la categoría para evitar errores `422`.
+3. Si n8n no está configurado o falla, `aiSuggest` utiliza automáticamente un generador de respaldo compatible con las claves reales del schema.
+4. El frontend de Vue normaliza el JSON resultante con `aiSpecsNormalizer.js` y autocompleta:
    - El nombre oficial del modelo.
-   - El párrafo comercial enriquecido con el enlace al fabricante.
-   - Los campos de pantalla, resolución, puertos y procesador en el formulario.
-   - Un botón de acceso directo que abre la página oficial del fabricante en una pestaña nueva para que Vania descargue las fotos oficiales en alta resolución.
+   - El párrafo comercial enriquecido con accesos directos a Google, Google Imágenes HD y web del fabricante.
+   - Los atributos dinámicos del chasis mapeados a las opciones exactas del `attributes_schema`.

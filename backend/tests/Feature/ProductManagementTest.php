@@ -8,6 +8,9 @@ use App\Models\Product;
 use App\Models\User;
 use Database\Seeders\PermissionsDemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
@@ -197,6 +200,94 @@ class ProductManagementTest extends TestCase
         $this->assertStringContainsString('Lenovo ThinkPad T490', $response->json('data.commercial_description'));
         $this->assertStringContainsString('psref.lenovo.com', $response->json('data.official_url'));
         $this->assertSame('LENOVO-THINKPAD-T490', $response->json('data.suggested_sku'));
+        // Las specs del generador de respaldo deben pasar la validación DynamicSchema sin 422
+        $this->assertSame('14.0"', $response->json('data.specs.screen_size'));
+        $this->assertArrayNotHasKey('pulgadas', $response->json('data.specs'));
+
+        $this->actingAs($admin, 'api')->postJson('/api/products', [
+            'brand_id' => $brand->id,
+            'category_id' => $category->id,
+            'model_name' => 'ThinkPad T490',
+            'specs' => $response->json('data.specs'),
+        ])->assertCreated();
+    }
+
+    public function test_ai_suggest_uses_n8n_webhook_with_token_and_sanitizes_unknown_specs(): void
+    {
+        $admin = $this->createAdminUser();
+        $category = $this->laptopCategory();
+        $brand = Brand::create(['name' => 'Dell', 'slug' => 'dell']);
+
+        config()->set('services.n8n.enrich_webhook_url', 'https://n8n.test/webhook/enrich-hardware');
+        config()->set('services.n8n.enrich_webhook_token', 'secret-token-123');
+
+        Http::fake([
+            'https://n8n.test/webhook/enrich-hardware' => Http::response([
+                'success' => true,
+                'data' => [
+                    'canonical_model' => 'Latitude 5420',
+                    'commercial_description' => 'Descripción oficial corporativa Dell Latitude 5420.',
+                    'official_url' => 'https://www.dell.com/latitude-5420',
+                    'specs' => [
+                        'screen_size' => '14.0"',
+                        'is_touch' => true,
+                        'ports' => ['HDMI', 'VGA_NO_VALIDO'],
+                        'invented_key' => 'basura',
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $response = $this->actingAs($admin, 'api')->postJson('/api/products/ai-suggest', [
+            'model_name' => '5420',
+            'brand_id' => $brand->id,
+            'category_id' => $category->id,
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.source', 'n8n_ai')
+            ->assertJsonPath('data.canonical_model', 'Latitude 5420')
+            ->assertJsonPath('data.specs.screen_size', '14.0"')
+            ->assertJsonPath('data.specs.is_touch', true)
+            ->assertJsonPath('data.specs.ports', ['HDMI']);
+
+        $this->assertArrayNotHasKey('invented_key', $response->json('data.specs'));
+
+        Http::assertSent(fn ($req) => $req->hasHeader('X-ERP-Token', 'secret-token-123'));
+    }
+
+    public function test_update_appends_and_removes_gallery_images_incrementally_and_clears_warranty(): void
+    {
+        Storage::fake('public');
+
+        $admin = $this->createAdminUser();
+        $category = $this->laptopCategory();
+        $product = $this->product($category, 'ThinkPad X1 Carbon');
+        $product->update([
+            'warranty_override_months' => 36,
+            'official_images' => ['products/gallery/existing1.jpg', 'products/gallery/existing2.jpg'],
+        ]);
+        Storage::disk('public')->put('products/gallery/existing1.jpg', 'img1');
+        Storage::disk('public')->put('products/gallery/existing2.jpg', 'img2');
+
+        $tinyPng = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+        $newImg = UploadedFile::fake()->createWithContent('extra.png', $tinyPng);
+
+        $response = $this->actingAs($admin, 'api')->post("/api/products/{$product->id}", [
+            'warranty_override_months' => '',
+            'delete_gallery_urls' => [Storage::disk('public')->url('products/gallery/existing1.jpg')],
+            'gallery' => [$newImg],
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.warranty_override_months', null);
+
+        $fresh = $product->fresh();
+        $this->assertNull($fresh->warranty_override_months);
+        $this->assertCount(2, $fresh->official_images);
+        $this->assertContains('products/gallery/existing2.jpg', $fresh->official_images);
+        Storage::disk('public')->assertMissing('products/gallery/existing1.jpg');
+        Storage::disk('public')->assertExists('products/gallery/existing2.jpg');
     }
 
     private function createAdminUser(): User

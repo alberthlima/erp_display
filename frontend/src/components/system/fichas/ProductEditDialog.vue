@@ -4,6 +4,7 @@ import {
   optionalImageValidator 
 } from '@/utils/validators'
 import DynamicFieldsForm from '@/components/system/shared/DynamicFieldsForm.vue'
+import { filterSpecsToSchema, normalizeAiSpecsToSchema } from '@/utils/aiSpecsNormalizer'
 
 const props = defineProps({
   isDialogVisible: {
@@ -29,6 +30,7 @@ const emit = defineEmits([
   'editProduct',
 ])
 
+const formRef = ref(null)
 const id = ref(null)
 const brand_id = ref(null)
 const category_id = ref(null)
@@ -38,20 +40,46 @@ const sku_base = ref(null)
 const commercial_tier = ref('Media / Corporativa')
 const specs = ref({})
 const cover_image = ref(null)
+const removeCover = ref(false)
 const commercial_description = ref(null)
 const warranty_override_months = ref(null)
 const is_active = ref(true)
 const isLoading = ref(false)
 const previewUrl = ref(null)
 const toast = useMaterializeToast()
+const isHydrating = ref(false)
 
-// Galería de fotos
-const galleryFiles = ref([])
-const galleryPreviews = ref([])
+const onModelNameInput = (val) => {
+  const upper = val ? val.toUpperCase() : "";
+  model_name.value = upper;
+};
+
+// Galería de fotos (separada: existentes en servidor vs nuevas locales)
+const MAX_GALLERY_PHOTOS = 4
+const existingGalleryUrls = ref([])
+const deletedGalleryUrls = ref([])
+const newGalleryFiles = ref([])
+const newGalleryPreviews = ref([])
+
+const totalGalleryCount = computed(() => existingGalleryUrls.value.length + newGalleryFiles.value.length)
 
 // Asistente IA
 const isGeneratingAI = ref(false)
 const aiResult = ref(null)
+const suggestedSpecs = ref(null)
+
+const formatSchemaLabel = key => {
+  const found = dynamicSchema.value.find(s => s.name === key || s.key === key)
+  return found?.label || found?.name || key
+}
+
+const applySuggestedSpecs = () => {
+  if (suggestedSpecs.value) {
+    specs.value = { ...specs.value, ...suggestedSpecs.value }
+    toast.showSuccess('Atributos sugeridos aplicados a los campos', 'Ficha Actualizada')
+    suggestedSpecs.value = null
+  }
+}
 
 const tiers = ['Entrada / Económica', 'Media / Corporativa', 'Alta / Workstation', 'Gamer']
 
@@ -94,6 +122,10 @@ const selectedCategory = computed(() => {
   return availableCategories.value.find(c => c.id === category_id.value) || null
 })
 
+const selectedBrandName = computed(() => {
+  return availableBrands.value.find(b => b.id === brand_id.value)?.name || ''
+})
+
 const dynamicSchema = computed(() => {
   return Array.isArray(selectedCategory.value?.attributes_schema) 
     ? selectedCategory.value.attributes_schema 
@@ -102,10 +134,17 @@ const dynamicSchema = computed(() => {
 
 const hasDynamicSchema = computed(() => dynamicSchema.value.length > 0)
 
+const revokeNewGalleryPreviews = () => {
+  newGalleryPreviews.value.forEach(url => URL.revokeObjectURL(url))
+  newGalleryPreviews.value = []
+  newGalleryFiles.value = []
+}
+
 watch(
   () => props.productSelected,
   newVal => {
     if (newVal) {
+      isHydrating.value = true
       id.value = newVal.id
       brand_id.value = newVal.brand_id
       category_id.value = newVal.category_id
@@ -118,17 +157,47 @@ watch(
       is_active.value = Boolean(newVal.is_active)
       previewUrl.value = newVal.cover_image_url || null
       cover_image.value = null
+      removeCover.value = false
 
-      // Galería existente
-      galleryFiles.value = []
-      galleryPreviews.value = Array.isArray(newVal.official_images_urls) ? [...newVal.official_images_urls] : []
+      // Galería existente separada de nuevas fotos
+      revokeNewGalleryPreviews()
+      existingGalleryUrls.value = Array.isArray(newVal.official_images_urls) ? [...newVal.official_images_urls] : []
+      deletedGalleryUrls.value = []
 
-      // Cargar especificaciones dinámicas
-      specs.value = newVal.specs ? { ...newVal.specs } : {}
+      // Cargar especificaciones dinámicas (sanitizadas si ya hay schema disponible)
+      const initialSchema = Array.isArray(newVal.category?.attributes_schema)
+        ? newVal.category.attributes_schema
+        : dynamicSchema.value
+      specs.value = newVal.specs
+        ? (initialSchema.length ? filterSpecsToSchema(newVal.specs, initialSchema) : { ...newVal.specs })
+        : {}
+      suggestedSpecs.value = null
+      aiResult.value = null
+      nextTick(() => {
+        isHydrating.value = false
+      })
     }
   },
   { immediate: true },
 )
+
+watch(category_id, (newCatId, oldCatId) => {
+  if (isHydrating.value || newCatId === oldCatId) return
+  const cat = availableCategories.value.find(c => c.id === newCatId)
+  if (!cat) return
+
+  const nextSchema = Array.isArray(cat.attributes_schema) ? cat.attributes_schema : []
+  const preserved = filterSpecsToSchema(specs.value, nextSchema)
+  nextSchema.forEach(field => {
+    if (!(field.key in preserved)) {
+      if (field.default !== undefined) preserved[field.key] = field.default
+      else if (field.type === 'boolean') preserved[field.key] = false
+      else if (field.type === 'multiselect') preserved[field.key] = []
+    }
+  })
+  specs.value = preserved
+  suggestedSpecs.value = null
+})
 
 // Asistente IA para sugerir especificaciones, descripción y enlace oficial
 const generateWithAI = async () => {
@@ -151,13 +220,20 @@ const generateWithAI = async () => {
     const data = res?.data
     if (data) {
       aiResult.value = data
+      if (data.canonical_model && (!model_name.value || model_name.value.length < data.canonical_model.length)) {
+        model_name.value = data.canonical_model
+      }
       if (data.commercial_description) {
         commercial_description.value = data.commercial_description
       }
-      if (data.specs && typeof data.specs === 'object') {
-        specs.value = { ...specs.value, ...data.specs }
-      }
-      toast.showSuccess('Descripción y atributos sugeridos con IA', '✨ IA Asistente')
+      // Normalizar especificaciones contra el schema de la categoría para sugerencias comparativas
+      const normalized = normalizeAiSpecsToSchema(
+        data.specs || {}, 
+        dynamicSchema.value, 
+        data.commercial_description || ''
+      )
+      suggestedSpecs.value = normalized
+      toast.showSuccess('Descripción comercial generada. Revisa los atributos en el banner comparativo.', '✨ IA Asistente')
     }
   } catch (error) {
     console.error('Error al generar con IA:', error)
@@ -182,8 +258,9 @@ const onImageSelect = files => {
   const file = extractFile(files)
   if (file) {
     previewUrl.value = URL.createObjectURL(file)
+    removeCover.value = false
   } else {
-    previewUrl.value = props.productSelected?.cover_image_url || null
+    previewUrl.value = removeCover.value ? null : (props.productSelected?.cover_image_url || null)
   }
 }
 
@@ -193,41 +270,50 @@ const clearImage = () => {
   }
   previewUrl.value = null
   cover_image.value = null
+  removeCover.value = true
 }
 
 const onGallerySelect = files => {
   const fileList = Array.isArray(files) ? files : (files instanceof FileList ? Array.from(files) : (files ? [files] : []))
-  const newFiles = []
-  const newPreviews = []
+  const remainingSlots = Math.max(0, MAX_GALLERY_PHOTOS - totalGalleryCount.value)
+  const toAdd = fileList.slice(0, remainingSlots)
 
-  for (const f of fileList) {
-    if (galleryPreviews.value.length >= 3) break
-    newFiles.push(f)
-    newPreviews.push(URL.createObjectURL(f))
+  for (const f of toAdd) {
+    if (f instanceof File) {
+      newGalleryFiles.value.push(f)
+      newGalleryPreviews.value.push(URL.createObjectURL(f))
+    }
   }
-
-  galleryFiles.value = [...galleryFiles.value, ...newFiles]
-  galleryPreviews.value = [...galleryPreviews.value, ...newPreviews]
 }
 
-const removeGalleryItem = index => {
-  const url = galleryPreviews.value[index]
-  if (url && !url.startsWith('http')) {
-    URL.revokeObjectURL(url)
+const removeExistingGalleryItem = url => {
+  existingGalleryUrls.value = existingGalleryUrls.value.filter(u => u !== url)
+  if (!deletedGalleryUrls.value.includes(url)) {
+    deletedGalleryUrls.value.push(url)
   }
-  galleryPreviews.value.splice(index, 1)
-  if (galleryFiles.value[index]) {
-    galleryFiles.value.splice(index, 1)
+}
+
+const removeNewGalleryItem = index => {
+  if (newGalleryPreviews.value[index]) {
+    URL.revokeObjectURL(newGalleryPreviews.value[index])
   }
+  newGalleryFiles.value.splice(index, 1)
+  newGalleryPreviews.value.splice(index, 1)
 }
 
 const update = async () => {
+  const validation = await formRef.value?.validate()
+  if (validation && !validation.valid) {
+    toast.showWarning('Revisa los campos obligatorios marcados en el formulario', 'Validación')
+    return
+  }
+
   if (!brand_id.value || !category_id.value || !model_name.value) {
     toast.showError('Marca, tipo de producto y modelo son obligatorios', 'Validación')
     return
   }
 
-  let formData = new FormData()
+  const formData = new FormData()
   formData.append('brand_id', brand_id.value)
   formData.append('category_id', category_id.value)
   formData.append('model_name', model_name.value.trim())
@@ -235,43 +321,53 @@ const update = async () => {
   if (sku_base.value) formData.append('sku_base', sku_base.value.trim())
   if (commercial_tier.value) formData.append('commercial_tier', commercial_tier.value)
 
-  formData.append('specs', JSON.stringify(specs.value))
+  // Enviar únicamente especificaciones válidas para la categoría seleccionada
+  const cleanSpecs = filterSpecsToSchema(specs.value, dynamicSchema.value)
+  formData.append('specs', JSON.stringify(cleanSpecs))
 
   if (commercial_description.value !== null) {
     formData.append('commercial_description', commercial_description.value || '')
   }
-  if (warranty_override_months.value !== null && warranty_override_months.value !== '') {
-    formData.append('warranty_override_months', warranty_override_months.value)
-  }
+
+  // Enviar cadena vacía cuando se borra la excepción para que Laravel la convierta a null
+  formData.append(
+    'warranty_override_months',
+    warranty_override_months.value !== null && warranty_override_months.value !== ''
+      ? String(warranty_override_months.value)
+      : '',
+  )
   formData.append('is_active', is_active.value ? '1' : '0')
 
   const file = extractFile(cover_image.value)
   if (file) {
     formData.append('cover_image', file)
+  } else if (removeCover.value) {
+    formData.append('remove_cover', '1')
   }
 
-  galleryFiles.value.forEach(f => {
+  deletedGalleryUrls.value.forEach(url => {
+    formData.append('delete_gallery_urls[]', url)
+  })
+
+  newGalleryFiles.value.forEach(f => {
     formData.append('gallery[]', f)
   })
 
   try {
     isLoading.value = true
-    await $api('/products/' + id.value, {
+    const response = await $api('/products/' + id.value, {
       method: 'POST',
       body: formData,
-      onResponse({ response }) {
-        if (response.status === 200) {
-          toast.showSuccess(response._data.message || 'Ficha técnica actualizada correctamente', 'Éxito')
-          emit('update:isDialogVisible', false)
-          emit('editProduct', response._data.data)
-        } else {
-          toast.showError(response._data.message || 'Error al actualizar la ficha técnica', 'Error')
-        }
-      },
     })
+
+    toast.showSuccess(response?.message || 'Ficha técnica actualizada correctamente', 'Éxito')
+    revokeNewGalleryPreviews()
+    emit('update:isDialogVisible', false)
+    emit('editProduct', response?.data)
   } catch (error) {
     console.error(error)
-    toast.showError('Error de conexión con el servidor', 'Error')
+    const msg = error?._data?.message || 'Error al actualizar la ficha técnica'
+    toast.showError(msg, 'Error')
   } finally {
     isLoading.value = false
   }
@@ -281,12 +377,16 @@ const onFormReset = () => {
   if (previewUrl.value && !previewUrl.value.startsWith('http')) {
     URL.revokeObjectURL(previewUrl.value)
   }
+  revokeNewGalleryPreviews()
   emit('update:isDialogVisible', false)
 }
 
 const dialogVisibleUpdate = val => {
-  if (!val && previewUrl.value && !previewUrl.value.startsWith('http')) {
-    URL.revokeObjectURL(previewUrl.value)
+  if (!val) {
+    if (previewUrl.value && !previewUrl.value.startsWith('http')) {
+      URL.revokeObjectURL(previewUrl.value)
+    }
+    revokeNewGalleryPreviews()
   }
   emit('update:isDialogVisible', val)
 }
@@ -309,7 +409,7 @@ const dialogVisibleUpdate = val => {
           </p>
         </div>
 
-        <VForm @submit.prevent="update">
+        <VForm ref="formRef" @submit.prevent="update">
           <VRow>
             <!-- 1. Clasificación Principal -->
             <VCol cols="12" sm="6">
@@ -348,6 +448,7 @@ const dialogVisibleUpdate = val => {
                 density="compact"
                 :rules="[requiredValidator]"
                 prepend-inner-icon="ri-computer-line"
+                @update:model-value="onModelNameInput"
               >
                 <template #append-inner>
                   <VBtn
@@ -378,30 +479,29 @@ const dialogVisibleUpdate = val => {
               />
             </VCol>
 
-            <!-- Banner con enlaces oficiales generados por IA (si existen) -->
+            <!-- Banner con enlaces oficiales generados por IA y comparador de atributos -->
             <VCol v-if="aiResult" cols="12">
               <VAlert
                 color="info"
                 variant="tonal"
                 density="compact"
                 icon="ri-sparkling-fill"
-                class="py-2"
+                class="py-3"
               >
                 <div class="d-flex flex-wrap align-center justify-space-between gap-2">
                   <span class="text-caption font-weight-medium">
-                    ✨ Especificaciones y descripción autocompletadas para <strong>{{ model_name }}</strong>.
+                    ✨ Información enriquecida para <strong>{{ model_name }}</strong>.
                   </span>
-                  <div class="d-flex gap-2">
+                  <div class="d-flex flex-wrap gap-2">
                     <VBtn
-                      v-if="aiResult.official_url"
                       size="x-small"
                       color="info"
                       variant="flat"
-                      :href="aiResult.official_url"
+                      :href="aiResult.google_search_url || ('https://www.google.com/search?q=' + encodeURIComponent((selectedBrandName + ' ' + (model_name || '')).trim()) + '&ie=UTF-8')"
                       target="_blank"
                     >
-                      <VIcon start icon="ri-external-link-line" size="14" />
-                      Ficha Oficial Fabricante
+                      <VIcon start icon="ri-search-line" size="14" />
+                      Buscar Ficha en Google
                     </VBtn>
                     <VBtn
                       v-if="aiResult.image_search_url"
@@ -414,6 +514,46 @@ const dialogVisibleUpdate = val => {
                       <VIcon start icon="ri-image-search-line" size="14" />
                       Buscar Fotos HD
                     </VBtn>
+                    <VBtn
+                      v-if="aiResult.official_url && !aiResult.official_url.includes('google.com')"
+                      size="x-small"
+                      color="primary"
+                      variant="tonal"
+                      :href="aiResult.official_url"
+                      target="_blank"
+                    >
+                      <VIcon start icon="ri-external-link-line" size="14" />
+                      Web Fabricante
+                    </VBtn>
+                  </div>
+                </div>
+
+                <!-- Comparador de Atributos Detectados por IA -->
+                <div v-if="suggestedSpecs && Object.keys(suggestedSpecs).length > 0" class="mt-3 pt-2 border-t">
+                  <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-2">
+                    <span class="text-caption font-weight-bold text-primary">
+                      Atributos detectados por IA (compara con tu ficha antes de reemplazar):
+                    </span>
+                    <VBtn
+                      size="x-small"
+                      color="primary"
+                      variant="elevated"
+                      prepend-icon="ri-check-double-line"
+                      @click="applySuggestedSpecs"
+                    >
+                      Copiar / Aplicar a los campos
+                    </VBtn>
+                  </div>
+                  <div class="d-flex flex-wrap gap-1">
+                    <VChip
+                      v-for="(val, key) in suggestedSpecs"
+                      :key="key"
+                      size="x-small"
+                      variant="outlined"
+                      color="primary"
+                    >
+                      <strong>{{ formatSchemaLabel(key) }}:</strong>&nbsp;{{ Array.isArray(val) ? val.join(', ') : val }}
+                    </VChip>
                   </div>
                 </div>
               </VAlert>
@@ -480,21 +620,21 @@ const dialogVisibleUpdate = val => {
                       @update:model-value="onImageSelect"
                       @click:clear="clearImage"
                     />
-                    <span class="text-caption text-medium-emphasis">Foto principal de catálogo (Fondo blanco recomendado, máx. 2MB)</span>
+                    <span class="text-caption text-medium-emphasis">Foto principal de catálogo (Fondo blanco recomendado, máx. 10MB)</span>
                   </div>
                 </div>
 
-                <!-- Galería adicional (hasta 3 fotos) -->
+                <!-- Galería adicional (hasta 4 fotos) -->
                 <div>
                   <div class="d-flex align-center justify-space-between mb-2">
                     <span class="text-caption font-weight-bold">
-                      Fotos adicionales del chasis (Teclado, laterales/puertos, tapa): {{ galleryPreviews.length }}/3
+                      Fotos adicionales del chasis (Teclado, laterales/puertos, tapa): {{ totalGalleryCount }}/{{ MAX_GALLERY_PHOTOS }}
                     </span>
                   </div>
 
                   <VFileInput
-                    v-if="galleryPreviews.length < 3"
-                    label="Agregar fotos a la galería (Máx. 3 fotos adicionales)"
+                    v-if="totalGalleryCount < MAX_GALLERY_PHOTOS"
+                    label="Agregar fotos a la galería (Máx. 4 fotos adicionales)"
                     accept="image/*"
                     density="compact"
                     prepend-icon=""
@@ -504,11 +644,11 @@ const dialogVisibleUpdate = val => {
                     @update:model-value="onGallerySelect"
                   />
 
-                  <!-- Miniaturas de Galería -->
-                  <div v-if="galleryPreviews.length" class="d-flex flex-wrap gap-3">
+                  <!-- Miniaturas de Galería (existentes + nuevas) -->
+                  <div v-if="existingGalleryUrls.length || newGalleryPreviews.length" class="d-flex flex-wrap gap-3">
                     <div
-                      v-for="(imgSrc, idx) in galleryPreviews"
-                      :key="idx"
+                      v-for="(imgSrc, idx) in existingGalleryUrls"
+                      :key="'existing-' + idx"
                       class="position-relative border rounded pa-1"
                       style="width: 72px; height: 72px;"
                     >
@@ -519,7 +659,26 @@ const dialogVisibleUpdate = val => {
                         color="error"
                         class="position-absolute"
                         style="top: -6px; right: -6px; width: 20px; height: 20px;"
-                        @click="removeGalleryItem(idx)"
+                        @click="removeExistingGalleryItem(imgSrc)"
+                      >
+                        <VIcon icon="ri-close-line" size="14" />
+                      </VBtn>
+                    </div>
+
+                    <div
+                      v-for="(imgSrc, idx) in newGalleryPreviews"
+                      :key="'new-' + idx"
+                      class="position-relative border border-primary rounded pa-1"
+                      style="width: 72px; height: 72px;"
+                    >
+                      <VImg :src="imgSrc" cover width="100%" height="100%" class="rounded" />
+                      <VBtn
+                        icon
+                        size="x-small"
+                        color="error"
+                        class="position-absolute"
+                        style="top: -6px; right: -6px; width: 20px; height: 20px;"
+                        @click="removeNewGalleryItem(idx)"
                       >
                         <VIcon icon="ri-close-line" size="14" />
                       </VBtn>

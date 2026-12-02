@@ -108,12 +108,23 @@ const commitImport = async () => {
     return
   }
 
+  const incomplete = itemsToCreate.find(
+    item => !item.canonical_model?.trim() || !item.brand_id || !item.category_id,
+  )
+  if (incomplete) {
+    toast.showWarning(
+      `Completa Marca, Categoría y Modelo para "${incomplete.canonical_model || 'Sin nombre'}" o cámbialo a "Omitir"`,
+      'Validación',
+    )
+    return
+  }
+
   isCommitting.value = true
   try {
     const res = await $api('/products/import-commit', {
       method: 'POST',
       body: {
-        items: stagedItems.value,
+        items: itemsToCreate,
       },
       onResponseError({ response }) {
         toast.showError(response._data?.message || 'Error al guardar fichas en el catálogo', 'Error')
@@ -148,7 +159,7 @@ const closeDialog = () => {
 <template>
   <VDialog
     :model-value="props.isDialogVisible"
-    :width="currentStep === 1 ? 600 : 1240"
+    :width="$vuetify.display.smAndDown ? '95vw' : (currentStep === 1 ? 600 : '80vw')"
     persistent
     @update:model-value="val => { if (!val) closeDialog() }"
   >
@@ -260,29 +271,38 @@ const closeDialog = () => {
 
           <!-- Filtros de la tabla -->
           <VRow class="mb-3" align="center">
-            <VCol cols="12" sm="6">
+            <VCol cols="12" md="5" lg="4">
               <VTextField
                 v-model="searchFilter"
                 placeholder="Buscar modelo canónico o variante del Excel..."
                 density="compact"
                 prepend-inner-icon="ri-search-line"
                 clearable
+                hide-details
               />
             </VCol>
-            <VCol cols="12" sm="6" class="d-flex justify-sm-end gap-2">
+            <VCol cols="12" md="7" lg="8" class="d-flex justify-md-end align-center flex-wrap gap-2">
               <VBtnToggle
                 v-model="statusFilter"
                 mandatory
                 density="compact"
                 color="success"
                 variant="outlined"
+                divided
+                class="staging-filters-toggle"
               >
-                <VBtn value="ALL" size="small">Todos ({{ stagedItems.length }})</VBtn>
-                <VBtn value="GROUPED" size="small" color="warning">
-                  Agrupados ({{ summary?.total_grouped_variations || 0 }})
+                <VBtn value="ALL" size="small" class="px-3 text-no-wrap">
+                  Todos ({{ stagedItems.length }})
                 </VBtn>
-                <VBtn value="NEW" size="small" color="success">Nuevos</VBtn>
-                <VBtn value="EXISTING" size="small" color="secondary">Existentes</VBtn>
+                <VBtn value="GROUPED" size="small" color="warning" class="px-3 text-no-wrap">
+                  ⚡ Agrupados ({{ summary?.total_grouped_variations || 0 }})
+                </VBtn>
+                <VBtn value="NEW" size="small" color="success" class="px-3 text-no-wrap">
+                  Nuevos
+                </VBtn>
+                <VBtn value="EXISTING" size="small" color="secondary" class="px-3 text-no-wrap">
+                  Existentes
+                </VBtn>
               </VBtnToggle>
             </VCol>
           </VRow>
@@ -430,3 +450,17 @@ const closeDialog = () => {
     </VCard>
   </VDialog>
 </template>
+
+<style scoped>
+:deep(.staging-filters-toggle) {
+  flex-wrap: wrap;
+  height: auto !important;
+}
+
+:deep(.staging-filters-toggle .v-btn) {
+  min-width: max-content !important;
+  white-space: nowrap !important;
+  flex: none !important;
+  letter-spacing: normal;
+}
+</style>

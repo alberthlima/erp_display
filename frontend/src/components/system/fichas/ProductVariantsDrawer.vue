@@ -55,9 +55,9 @@ const loadPriceMatrix = async () => {
 }
 
 watch(
-  () => props.product,
-  () => {
-    if (props.isDrawerVisible) {
+  [() => props.product, () => props.isDrawerVisible],
+  ([, visible]) => {
+    if (visible) {
       loadPriceMatrix()
     }
   },
@@ -86,41 +86,19 @@ const savePriceMatrix = async () => {
       return
     }
 
-    await $api(`/products/${props.product.id}/price-matrix`, {
+    const response = await $api(`/products/${props.product.id}/price-matrix`, {
       method: 'PUT',
       body: { prices: priceRows },
-      onResponse({ response }) {
-        if (response.status === 200) {
-          toast.showSuccess(response._data.message || 'Precios actualizados en bloque', 'Éxito')
-          loadPriceMatrix()
-          emit('variantsUpdated')
-        } else {
-          toast.showError(response._data.message || 'Error al actualizar precios', 'Error')
-        }
-      },
     })
+
+    toast.showSuccess(response?.message || 'Precios actualizados en bloque', 'Éxito')
+    await loadPriceMatrix()
+    emit('variantsUpdated')
   } catch (error) {
     console.error(error)
-    toast.showError('Error al guardar la matriz de precios', 'Error')
+    toast.showError(error?._data?.message || 'Error al guardar la matriz de precios', 'Error')
   } finally {
     isSavingMatrix.value = false
-  }
-}
-
-const deleteVariant = async variantId => {
-  try {
-    await $api(`/variants/${variantId}`, {
-      method: 'DELETE',
-      onResponse({ response }) {
-        if (response.status === 200) {
-          toast.showSuccess('Variante técnica eliminada', 'Éxito')
-          loadPriceMatrix()
-          emit('variantsUpdated')
-        }
-      },
-    })
-  } catch (error) {
-    console.error(error)
   }
 }
 

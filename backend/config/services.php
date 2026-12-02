@@ -35,4 +35,10 @@ return [
         ],
     ],
 
+    'n8n' => [
+        'enrich_webhook_url' => env('N8N_ENRICH_WEBHOOK_URL'),
+        'enrich_webhook_token' => env('N8N_ENRICH_WEBHOOK_TOKEN'),
+        'timeout' => (int) env('N8N_ENRICH_TIMEOUT', 35),
+    ],
+
 ];

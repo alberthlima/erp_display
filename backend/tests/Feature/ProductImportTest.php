@@ -142,4 +142,40 @@ class ProductImportTest extends TestCase
             'sku_base' => 'DELL-LATITUDE-5420',
         ]);
     }
+
+    public function test_import_commit_allows_ignored_items_with_null_brand_and_sanitizes_specs(): void
+    {
+        $this->catLaptop->update([
+            'attributes_schema' => [
+                ['key' => 'screen_size', 'label' => 'Pulgadas', 'type' => 'select', 'options' => ['14.0"'], 'required' => true],
+            ],
+        ]);
+
+        $payload = [
+            'items' => [
+                [
+                    'canonical_model' => 'Sin Marca Ignorado',
+                    'brand_id' => null,
+                    'category_id' => null,
+                    'action' => 'IGNORE',
+                ],
+                [
+                    'canonical_model' => 'Latitude 5430',
+                    'brand_id' => $this->brandDell->id,
+                    'category_id' => $this->catLaptop->id,
+                    'action' => 'CREATE',
+                    'common_processors' => ['I5 12VA'],
+                ],
+            ],
+        ];
+
+        $this->actingAs($this->user, 'api')
+            ->postJson('/api/products/import-commit', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.created_count', 1)
+            ->assertJsonPath('data.skipped_count', 1);
+
+        $created = Product::where('model_name', 'Latitude 5430')->firstOrFail();
+        $this->assertSame([], $created->specs);
+    }
 }

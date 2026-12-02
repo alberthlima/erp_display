@@ -56,9 +56,9 @@ class ProductImportController extends Controller
     {
         $request->validate([
             'items' => ['required', 'array', 'min:1'],
-            'items.*.canonical_model' => ['required', 'string', 'max:180'],
-            'items.*.brand_id' => ['required', 'integer', 'exists:brands,id'],
-            'items.*.category_id' => ['required', 'integer', 'exists:categories,id'],
+            'items.*.canonical_model' => ['required_if:items.*.action,CREATE', 'nullable', 'string', 'max:180'],
+            'items.*.brand_id' => ['required_if:items.*.action,CREATE', 'nullable', 'integer', 'exists:brands,id'],
+            'items.*.category_id' => ['required_if:items.*.action,CREATE', 'nullable', 'integer', 'exists:categories,id'],
             'items.*.action' => ['required', 'string', 'in:CREATE,IGNORE'],
             'items.*.commercial_tier' => ['nullable', 'string', 'max:80'],
             'items.*.common_processors' => ['nullable', 'array'],
