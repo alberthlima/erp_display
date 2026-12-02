@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\CatalogAuditExcelService;
 use App\Services\ExcelCatalogExtractorService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ProductImportController extends Controller
 {
@@ -84,5 +87,20 @@ class ProductImportController extends Controller
                 'message' => 'Error al guardar las fichas técnicas: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Descarga el Excel de auditoría de Fichas Técnicas actuales con filas resaltadas y observaciones.
+     */
+    public function exportAudit(CatalogAuditExcelService $auditService): StreamedResponse
+    {
+        $spreadsheet = $auditService->generateProductsAuditSpreadsheet();
+        $fileName = 'auditoria_fichas_tecnicas_'.now()->format('Y-m-d').'.xlsx';
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            (new Xlsx($spreadsheet))->save('php://output');
+        }, $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
     }
 }

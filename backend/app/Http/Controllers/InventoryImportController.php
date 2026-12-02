@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\CatalogAuditExcelService;
 use App\Services\InitialInventoryImportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InventoryImportController extends Controller
 {
@@ -62,5 +65,33 @@ class InventoryImportController extends Controller
             'message' => "Inventario inicial cargado: {$result['created_units']} equipos registrados ({$result['created_variants']} variantes, {$result['updated_prices']} precios).",
             'data' => $result,
         ], 201);
+    }
+
+    /**
+     * Audita el Excel General sin escribir en BD y descarga un Excel con 3 pestañas:
+     * AUDITORIA_FILAS, AUDITORIA_VARIANTES y plantilla limpia (I.G.) con PRODUCT_ID.
+     */
+    public function exportAudit(Request $request, CatalogAuditExcelService $auditService): StreamedResponse
+    {
+        $request->validate([
+            'excel_file' => ['required', 'file', 'mimes:xlsx,xls,csv,bin', 'max:51200'],
+        ], [
+            'excel_file.required' => 'Debe seleccionar el archivo Excel General (.xlsx).',
+            'excel_file.mimes' => 'El archivo debe ser de formato .xlsx o .xls.',
+            'excel_file.max' => 'El archivo no puede exceder los 50MB.',
+        ]);
+
+        $file = $request->file('excel_file');
+        $spreadsheet = $auditService->generateInitialStockAuditSpreadsheet(
+            $file->getRealPath(),
+            $file->getClientOriginalName()
+        );
+        $fileName = 'auditoria_stock_inicial_'.now()->format('Y-m-d').'.xlsx';
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            (new Xlsx($spreadsheet))->save('php://output');
+        }, $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
     }
 }

@@ -79,6 +79,7 @@ Route::middleware('auth:api')->group(function () {
     Route::delete('categories/{category}', [CategoryController::class, 'destroy'])->middleware('permission:eliminar_categoria,api');
 
     // Fichas tecnicas (modelos master)
+    Route::get('products/export-audit', [ProductImportController::class, 'exportAudit'])->middleware('permission:listar_ficha_tecnica,api');
     Route::post('products/import-preview', [ProductImportController::class, 'preview'])->middleware('permission:registrar_ficha_tecnica,api');
     Route::post('products/import-commit', [ProductImportController::class, 'commit'])->middleware('permission:registrar_ficha_tecnica,api');
     Route::get('products', [ProductController::class, 'index'])->middleware('permission:listar_ficha_tecnica,api');
@@ -118,6 +119,7 @@ Route::middleware('auth:api')->group(function () {
 
     // Inventario fisico serializado
     Route::get('inventory-units/stats', [InventoryUnitController::class, 'stats'])->middleware('permission:listar_inventario,api');
+    Route::post('inventory-units/audit-initial-excel', [InventoryImportController::class, 'exportAudit'])->middleware('permission:registrar_lotes,api');
     Route::post('inventory-units/import-initial-preview', [InventoryImportController::class, 'preview'])->middleware('permission:registrar_lotes,api');
     Route::post('inventory-units/import-initial-commit', [InventoryImportController::class, 'commit'])->middleware('permission:registrar_lotes,api');
     Route::get('inventory-units', [InventoryUnitController::class, 'index'])->middleware('permission:listar_inventario,api');

@@ -230,4 +230,25 @@ class ProductImportTest extends TestCase
 
         @unlink($tempPath);
     }
+
+    public function test_can_export_products_audit_excel(): void
+    {
+        Product::create([
+            'brand_id' => $this->brandDell->id,
+            'category_id' => $this->catLaptop->id,
+            'model_name' => 'Latitude 5420',
+            'slug' => 'latitude-5420',
+            'sku_base' => 'DELL-LATITUDE-5420',
+            'is_active' => true,
+        ]);
+
+        $response = $this->actingAs($this->user, 'api')
+            ->get('/api/products/export-audit');
+
+        $response->assertOk();
+        $this->assertStringContainsString(
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            (string) $response->headers->get('content-type')
+        );
+    }
 }

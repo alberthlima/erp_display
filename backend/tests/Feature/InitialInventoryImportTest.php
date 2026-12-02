@@ -256,4 +256,72 @@ class InitialInventoryImportTest extends TestCase
 
         @unlink($tempPath);
     }
+
+    public function test_supports_explicit_product_id_and_status_and_exports_stock_audit_excel(): void
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('I.G.');
+        $sheet->fromArray([
+            ['PRODUCT_ID', 'UBICACIÓN', 'MARCA', 'MODELO', 'PROCESADOR', 'RAM', 'DISCO', 'VIDEO', 'SERIAL', 'CAT.', 'DETALLES', 'PRECIO', 'ESTADO_ERP'],
+            [$this->thinkpad->id, 'Deposito C', 'LENOVO', 'NOMBRE DISTINTO EN EXCEL', 'I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'PID-SN-001', 'A', 'OK', 3800, 'DISPONIBLE_CON_DETALLE'],
+        ]);
+
+        $tempPath = tempnam(sys_get_temp_dir(), 'excel_pid_').'.xlsx';
+        (new Xlsx($spreadsheet))->save($tempPath);
+
+        $uploadedFile = new UploadedFile(
+            $tempPath,
+            'plantilla_limpia.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+
+        // 1. Exportar auditoria Excel sin escribir en BD
+        $auditRes = $this->post('/api/inventory-units/audit-initial-excel', [
+            'excel_file' => $uploadedFile,
+        ]);
+        $auditRes->assertOk();
+        $this->assertStringContainsString(
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            (string) $auditRes->headers->get('content-type')
+        );
+        $this->assertSame(0, InventoryUnit::count());
+
+        // 2. Preview y Commit usando PRODUCT_ID explícito y ESTADO_ERP
+        $uploadedFile2 = new UploadedFile(
+            $tempPath,
+            'plantilla_limpia.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+        $preview = $this->postJson('/api/inventory-units/import-initial-preview', [
+            'excel_file' => $uploadedFile2,
+        ])->assertOk()
+            ->assertJsonPath('data.summary.unmatched_groups', 0)
+            ->assertJsonPath('data.model_groups.0.product_id', $this->thinkpad->id);
+
+        $this->postJson('/api/inventory-units/import-initial-commit', [
+            'staging_token' => $preview->json('data.staging_token'),
+            'groups' => array_map(fn ($g) => [
+                'group_key' => $g['group_key'],
+                'product_id' => $g['product_id'],
+                'action' => 'IMPORT',
+            ], $preview->json('data.model_groups')),
+        ])->assertCreated();
+
+        $this->assertDatabaseHas('inventory_units', [
+            'serial' => 'PID-SN-001',
+            'product_id' => $this->thinkpad->id,
+            'status' => 'DISPONIBLE_CON_DETALLE',
+        ]);
+
+        // storage_type unificado como 'SSD SATA'
+        $variant = ProductVariant::where('product_id', $this->thinkpad->id)->firstOrFail();
+        $this->assertSame('SSD SATA', $variant->storage_type);
+
+        @unlink($tempPath);
+    }
 }

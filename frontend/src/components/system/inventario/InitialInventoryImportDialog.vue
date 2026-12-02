@@ -19,6 +19,7 @@ const currentStep = ref(1) // 1: Subir Excel General, 2: Staging
 const activeTab = ref('models') // models, locations, warnings
 const selectedFile = ref(null)
 const isAnalyzing = ref(false)
+const isAuditingExcel = ref(false)
 const isCommitting = ref(false)
 
 // Datos staging
@@ -91,6 +92,39 @@ const onFileSelected = val => {
     selectedFile.value = val.target.files[0]
   } else {
     selectedFile.value = null
+  }
+}
+
+const downloadAuditExcel = async () => {
+  if (!selectedFile.value) {
+    toast.showWarning('Selecciona primero el archivo Excel General (.xlsx)', 'Validación')
+    return
+  }
+
+  isAuditingExcel.value = true
+  const formData = new FormData()
+  formData.append('excel_file', selectedFile.value)
+
+  try {
+    const blob = await $api('/inventory-units/audit-initial-excel', {
+      method: 'POST',
+      body: formData,
+      responseType: 'blob',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `auditoria_stock_inicial_${new Date().toISOString().slice(0, 10)}.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    toast.showSuccess('Excel de auditoría (Filas + Variantes + Plantilla limpia) descargado', 'Auditoría Lista')
+  } catch (error) {
+    console.error('Error generando auditoría de stock:', error)
+    toast.showError(error?._data?.message || 'No se pudo generar el Excel de auditoría', 'Error')
+  } finally {
+    isAuditingExcel.value = false
   }
 }
 
@@ -297,9 +331,19 @@ const closeDialog = () => {
           </div>
         </VCard>
 
-        <div class="d-flex justify-end gap-3">
+        <div class="d-flex flex-wrap justify-end gap-3">
           <VBtn variant="outlined" color="secondary" @click="closeDialog">
             Cancelar
+          </VBtn>
+          <VBtn
+            color="warning"
+            variant="tonal"
+            :disabled="!selectedFile"
+            :loading="isAuditingExcel"
+            @click="downloadAuditExcel"
+          >
+            <VIcon start icon="ri-file-search-line" />
+            Descargar Auditoría Excel
           </VBtn>
           <VBtn
             color="success"
