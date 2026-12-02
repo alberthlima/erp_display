@@ -190,7 +190,7 @@ class InventoryUnitController extends Controller
                 'form_factor' => $product->form_factor,
                 'brand_name' => $product->brand?->name,
                 'category_name' => $product->category?->name,
-                'cover_image_url' => $product->cover_image_path ? Storage::disk('public')->url($product->cover_image_path) : null,
+                'cover_image_url' => $product->cover_image_path ? $this->publicDisk()->url($product->cover_image_path) : null,
                 'specs' => $product->specs ?? (object) [],
             ] : null,
 

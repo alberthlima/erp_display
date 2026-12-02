@@ -165,7 +165,7 @@ class ProductController extends Controller
         if (! empty($deleteGalleryUrls) && is_array($deleteGalleryUrls)) {
             $remaining = [];
             foreach ($currentGallery as $path) {
-                $url = Storage::disk('public')->url($path);
+                $url = $this->publicDisk()->url($path);
                 if (in_array($url, $deleteGalleryUrls, true) || in_array($path, $deleteGalleryUrls, true)) {
                     Storage::disk('public')->delete($path);
                     $galleryChanged = true;
@@ -240,7 +240,7 @@ class ProductController extends Controller
             $deleteUrls = $request->input('delete_gallery_urls', []);
             $remaining = [];
             foreach ($currentGallery as $path) {
-                $url = Storage::disk('public')->url($path);
+                $url = $this->publicDisk()->url($path);
                 if (in_array($url, $deleteUrls, true) || in_array($path, $deleteUrls, true)) {
                     Storage::disk('public')->delete($path);
                 } else {
@@ -322,10 +322,10 @@ class ProductController extends Controller
             'form_factor' => $product->form_factor,
             'specs' => $product->specs ?? (object) [],
             'cover_image_url' => $product->cover_image_path !== null
-                ? Storage::disk('public')->url($product->cover_image_path)
+                ? $this->publicDisk()->url($product->cover_image_path)
                 : null,
             'official_images_urls' => is_array($product->official_images)
-                ? array_values(array_map(fn ($p) => Storage::disk('public')->url($p), $product->official_images))
+                ? array_values(array_map(fn ($p) => $this->publicDisk()->url($p), $product->official_images))
                 : [],
             'commercial_description' => $product->commercial_description,
             'warranty_override_months' => $product->warranty_override_months,

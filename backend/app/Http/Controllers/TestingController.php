@@ -299,7 +299,7 @@ class TestingController extends Controller
                 'brand_name' => $unit->product->brand?->name,
                 'category_name' => $unit->product->category?->name,
                 'cover_image_url' => $unit->product->cover_image_path
-                    ? Storage::disk('public')->url($unit->product->cover_image_path)
+                    ? $this->publicDisk()->url($unit->product->cover_image_path)
                     : null,
             ] : null,
             'variant' => $unit->variant ? [

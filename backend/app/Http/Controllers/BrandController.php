@@ -138,7 +138,7 @@ class BrandController extends Controller
             'name' => $brand->name,
             'slug' => $brand->slug,
             'logo_url' => $brand->logo_path !== null
-                ? Storage::disk('public')->url($brand->logo_path)
+                ? $this->publicDisk()->url($brand->logo_path)
                 : null,
             'is_active' => $brand->is_active,
             'created_at' => $brand->created_at,

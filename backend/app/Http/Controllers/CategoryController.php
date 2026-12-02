@@ -154,7 +154,7 @@ class CategoryController extends Controller
             'slug' => $category->slug,
             'description' => $category->description,
             'image_url' => $category->image_path !== null
-                ? Storage::disk('public')->url($category->image_path)
+                ? $this->publicDisk()->url($category->image_path)
                 : null,
             'requires_specs' => (bool) $category->requires_specs,
             'attributes_schema' => $category->attributes_schema ?? [],
