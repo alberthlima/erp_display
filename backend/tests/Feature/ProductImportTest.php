@@ -178,4 +178,56 @@ class ProductImportTest extends TestCase
         $created = Product::where('model_name', 'Latitude 5430')->firstOrFail();
         $this->assertSame([], $created->specs);
     }
+
+    public function test_import_preview_reads_headers_on_row_2_and_avoids_substring_false_positive(): void
+    {
+        // Ya existe Latitude 7390 2-in-1 en BD; Latitude 7390 NO debe marcarse como existente
+        Product::create([
+            'brand_id' => $this->brandDell->id,
+            'category_id' => $this->catLaptop->id,
+            'model_name' => 'Latitude 7390 2-in-1',
+            'slug' => 'latitude-7390-2-in-1',
+            'sku_base' => 'DELL-LATITUDE-7390-2-IN-1',
+            'is_active' => true,
+        ]);
+
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('LP T1');
+        $sheet->fromArray([
+            ['INVENTARIO GENERAL DISPLAY IMPORTADOR'],
+            ['EQUIPO', 'MARCA', 'MODELO', 'PROCESADOR'],
+            ['LAPTOP', 'DELL', 'LATITUDE 7390', 'I5 8VA'],
+            ['LAPTOP', 'DELL', 'LATITUDE 7390 2-IN-1', 'I7 8VA'],
+        ]);
+
+        $tempPath = sys_get_temp_dir().'/test_row2_'.uniqid().'.xlsx';
+        (new Xlsx($spreadsheet))->save($tempPath);
+
+        $file = new UploadedFile(
+            $tempPath,
+            'inventario_row2.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+
+        $response = $this->actingAs($this->user, 'api')
+            ->post('/api/products/import-preview', ['excel_file' => $file]);
+
+        $response->assertOk();
+        $items = collect($response->json('data.items'));
+        $plain7390 = $items->firstWhere('canonical_model', 'Latitude 7390');
+        $twoInOne = $items->firstWhere('canonical_model', 'Latitude 7390 2-in-1');
+
+        $this->assertNotNull($plain7390);
+        $this->assertFalse($plain7390['already_exists']);
+        $this->assertEquals('CREATE', $plain7390['action']);
+
+        $this->assertNotNull($twoInOne);
+        $this->assertTrue($twoInOne['already_exists']);
+        $this->assertEquals('IGNORE', $twoInOne['action']);
+
+        @unlink($tempPath);
+    }
 }

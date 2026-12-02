@@ -351,6 +351,54 @@ class InitialInventoryImportService
         $variantCache = []; // "productId::signature" => ProductVariant
         $priceRegistry = []; // "variantId::grade" => price (evita múltiples writes iguales)
 
+        // Pre-calcular la moda (precio más frecuente) por (producto + firma de variante + CAT)
+        // para que un equipo con precio excepcional en la primera fila no distorsione el tarifario oficial.
+        $modalPrices = []; // "productId::signature::grade" => float
+        if ($syncVariantPrices) {
+            $priceCounts = []; // key => [priceStr => ['count' => int, 'price' => float]]
+            foreach ($rows as $row) {
+                $decision = $groupDecisions[$row['group_key']] ?? null;
+                if (! $decision || $decision['action'] !== 'IMPORT' || empty($decision['product_id'])) {
+                    continue;
+                }
+                $price = $row['price'] ?? null;
+                if ($price === null || $price <= 0) {
+                    continue;
+                }
+                if (($row['serial_state'] ?? '') === 'MISSING' && ! $generateInternalSerials) {
+                    continue;
+                }
+
+                $productId = (int) $decision['product_id'];
+                if (! isset($productCache[$productId])) {
+                    $productCache[$productId] = Product::with('category')->findOrFail($productId);
+                }
+                $variantData = $this->buildVariantPayload($productCache[$productId], $row);
+                $signature = ProductVariant::makeSignature($this->variantService->normalize($variantData));
+                $mKey = "{$productId}::{$signature}::{$row['grade']}";
+                $priceKey = number_format((float) $price, 2, '.', '');
+
+                if (! isset($priceCounts[$mKey][$priceKey])) {
+                    $priceCounts[$mKey][$priceKey] = ['count' => 0, 'price' => (float) $price];
+                }
+                $priceCounts[$mKey][$priceKey]['count']++;
+            }
+
+            foreach ($priceCounts as $mKey => $entries) {
+                uasort($entries, function (array $a, array $b) {
+                    if ($a['count'] !== $b['count']) {
+                        return $b['count'] <=> $a['count'];
+                    }
+
+                    return $b['price'] <=> $a['price'];
+                });
+                $best = reset($entries);
+                if ($best !== false) {
+                    $modalPrices[$mKey] = $best['price'];
+                }
+            }
+        }
+
         $batch = DB::transaction(function () use (
             $rows,
             $groupDecisions,
@@ -362,6 +410,7 @@ class InitialInventoryImportService
             $userId,
             $batchCode,
             $staging,
+            $modalPrices,
             &$productCache,
             &$variantCache,
             &$priceRegistry,
@@ -447,18 +496,23 @@ class InitialInventoryImportService
                 $price = $row['price'];
                 $priceOverride = null;
 
-                // Sincronizar matriz de precios (variante × CAT)
+                // Sincronizar matriz de precios (variante × CAT) usando el precio modal del grupo
                 if ($syncVariantPrices && $price !== null && $price > 0) {
                     $pKey = "{$variant->id}::{$grade}";
+                    $mKey = "{$product->id}::{$signature}::{$grade}";
+                    $matrixPrice = $modalPrices[$mKey] ?? (float) $price;
+
                     if (! isset($priceRegistry[$pKey])) {
                         $this->variantService->syncPrices($variant, [
-                            ['grade' => $grade, 'price' => $price],
+                            ['grade' => $grade, 'price' => $matrixPrice],
                         ]);
-                        $priceRegistry[$pKey] = $price;
+                        $priceRegistry[$pKey] = $matrixPrice;
                         $updatedPrices++;
-                    } elseif (abs($priceRegistry[$pKey] - $price) > 0.01) {
+                    }
+
+                    if (abs($priceRegistry[$pKey] - (float) $price) > 0.01) {
                         // Si esta unidad particular tenía un precio distinto al de la matriz, conservarlo en price_override
-                        $priceOverride = $price;
+                        $priceOverride = (float) $price;
                     }
                 }
 

@@ -48,7 +48,9 @@ class ExcelCatalogExtractorService
         // Cargar marcas y categorías existentes de la base de datos
         $dbBrands = Brand::all();
         $dbCategories = Category::all();
-        $dbProducts = Product::select('id', 'model_name', 'sku_base', 'slug', 'brand_id', 'category_id')->get();
+        $dbProducts = Product::with('brand:id,name')
+            ->select('id', 'model_name', 'sku_base', 'slug', 'brand_id', 'category_id')
+            ->get();
 
         $clusters = []; // Key -> Cluster Data
 
@@ -61,33 +63,55 @@ class ExcelCatalogExtractorService
 
             if ($highestRow < 2) continue;
 
-            // Leer encabezados (fila 1 o buscar fila con 'MODELO')
-            $headerRow = 1;
-            $headers = [];
-            for ($col = 'A'; $col <= $highestColumn; $col++) {
-                $val = trim((string)$worksheet->getCell($col . $headerRow)->getValue());
-                if ($val !== '') {
-                    $headers[$col] = strtoupper($val);
-                }
-            }
-
-            // Detectar columnas
+            // Buscar encabezados en las primeras 5 filas (alineado con InitialInventoryImportService)
+            $headerRow = null;
             $modelCol = null;
             $brandCol = null;
             $typeCol = null;
             $procCol = null;
             $serialCol = null;
 
-            foreach ($headers as $col => $title) {
-                if ($modelCol === null && str_contains($title, 'MODELO')) $modelCol = $col;
-                if ($brandCol === null && str_contains($title, 'MARCA')) $brandCol = $col;
-                if ($typeCol === null && (str_contains($title, 'EQUIPO') || str_contains($title, 'TIPO') || str_contains($title, 'CATEGOR'))) $typeCol = $col;
-                if ($procCol === null && (str_contains($title, 'PROCESADOR') || str_contains($title, 'CPU'))) $procCol = $col;
-                if ($serialCol === null && (str_contains($title, 'SERIAL') || str_contains($title, 'SERIE'))) $serialCol = $col;
+            for ($r = 1; $r <= min(5, $highestRow); $r++) {
+                $candidateModel = null;
+                $candidateBrand = null;
+                $candidateType = null;
+                $candidateProc = null;
+                $candidateSerial = null;
+
+                for ($col = 'A'; $col <= $highestColumn; $col++) {
+                    $title = strtoupper(trim((string) $worksheet->getCell($col.$r)->getValue()));
+                    if ($title === '') {
+                        continue;
+                    }
+                    if ($candidateModel === null && (str_contains($title, 'MODELO') || $title === 'MODEL')) {
+                        $candidateModel = $col;
+                    }
+                    if ($candidateBrand === null && (str_contains($title, 'MARCA') || $title === 'MFG' || $title === 'BRAND')) {
+                        $candidateBrand = $col;
+                    }
+                    if ($candidateType === null && (str_contains($title, 'EQUIPO') || str_contains($title, 'TIPO') || str_contains($title, 'CATEGOR'))) {
+                        $candidateType = $col;
+                    }
+                    if ($candidateProc === null && (str_contains($title, 'PROCESADOR') || $title === 'CPU')) {
+                        $candidateProc = $col;
+                    }
+                    if ($candidateSerial === null && (str_contains($title, 'SERIAL') || str_contains($title, 'SERIE'))) {
+                        $candidateSerial = $col;
+                    }
+                }
+
+                if ($candidateModel !== null) {
+                    $headerRow = $r;
+                    $modelCol = $candidateModel;
+                    $brandCol = $candidateBrand;
+                    $typeCol = $candidateType;
+                    $procCol = $candidateProc;
+                    $serialCol = $candidateSerial;
+                    break;
+                }
             }
 
-            if (!$modelCol) {
-                // Si la fila 1 no tenía encabezados claros, buscar en las primeras 3 filas
+            if ($headerRow === null || ! $modelCol) {
                 continue;
             }
 
@@ -154,7 +178,12 @@ class ExcelCatalogExtractorService
             $matchedCategory = $this->matchCategory($cluster['detected_type_raw'], $dbCategories);
 
             // Comprobar si ya existe en la Base de Datos
-            $existingProduct = $this->findExistingProduct($suggestedCanonical, $matchedBrand?->id, $dbProducts);
+            $existingProduct = $this->findExistingProduct(
+                $suggestedCanonical,
+                $matchedBrand?->id,
+                $matchedBrand?->name ?? $cluster['detected_brand_raw'],
+                $dbProducts
+            );
 
             $hasMultipleVariations = count($cluster['raw_models']) > 1;
             if ($hasMultipleVariations) {
@@ -444,16 +473,27 @@ class ExcelCatalogExtractorService
     }
 
     /**
-     * Comprueba si un modelo ya existe en la base de datos de productos.
+     * Comprueba si un modelo ya existe en la base de datos de productos sin falsos positivos por substring.
      */
-    protected function findExistingProduct(string $canonicalModel, ?int $brandId, $dbProducts): ?Product
+    protected function findExistingProduct(string $canonicalModel, ?int $brandId, string $brandName, $dbProducts): ?Product
     {
         $targetSlug = Str::slug($canonicalModel);
+        $targetUpper = strtoupper(trim($canonicalModel));
+        $targetCluster = $this->generateClusterKey($brandName, $this->cleanModelString($canonicalModel, $brandName));
 
         foreach ($dbProducts as $p) {
-            if ($p->slug === $targetSlug) return $p;
-            if (strtoupper(trim($p->model_name)) === strtoupper(trim($canonicalModel))) return $p;
-            if ($brandId && $p->brand_id === $brandId && str_contains(strtoupper($p->model_name), strtoupper($canonicalModel))) {
+            $sameBrand = $brandId === null || $p->brand_id === $brandId;
+            if (! $sameBrand) {
+                continue;
+            }
+
+            if ($p->slug === $targetSlug || strtoupper(trim($p->model_name)) === $targetUpper) {
+                return $p;
+            }
+
+            $pBrand = (string) ($p->brand?->name ?? '');
+            $pCluster = $this->generateClusterKey($pBrand, $this->cleanModelString($p->model_name, $pBrand));
+            if ($pCluster === $targetCluster) {
                 return $p;
             }
         }

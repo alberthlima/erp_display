@@ -203,4 +203,57 @@ class InitialInventoryImportTest extends TestCase
         ])->assertStatus(422)
             ->assertJsonValidationErrors(['staging_token']);
     }
+
+    public function test_commit_uses_modal_price_for_variant_matrix_and_preserves_outlier_override(): void
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('I.G.');
+        $sheet->fromArray([
+            ['FECHA', 'UBICACIÓN', 'EQUIPO', 'MARCA', 'DIM', 'MODELO', 'PROCESADOR', 'RAM', 'DISCO', 'VIDEO', 'SERIAL', 'CAT.', 'DETALLES', 'PRECIO'],
+            ['2026-05-06', 'Deposito C', 'LAPTOP', 'LENOVO', '14"', 'THINKPAD T490', 'I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'MODA-01', 'B', 'PRECIO ESPECIAL', 3100],
+            ['2026-05-06', 'Deposito C', 'LAPTOP', 'LENOVO', '14"', 'THINKPAD T490', 'I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'MODA-02', 'B', 'NORMAL', 3500],
+            ['2026-05-06', 'Deposito C', 'LAPTOP', 'LENOVO', '14"', 'THINKPAD T490', 'I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'MODA-03', 'B', 'NORMAL', 3500],
+        ]);
+
+        $tempPath = tempnam(sys_get_temp_dir(), 'excel_moda_').'.xlsx';
+        (new Xlsx($spreadsheet))->save($tempPath);
+
+        $uploadedFile = new UploadedFile(
+            $tempPath,
+            'moda_prices.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+
+        $preview = $this->postJson('/api/inventory-units/import-initial-preview', [
+            'excel_file' => $uploadedFile,
+        ])->assertOk();
+
+        $this->postJson('/api/inventory-units/import-initial-commit', [
+            'staging_token' => $preview->json('data.staging_token'),
+            'sync_variant_prices' => true,
+            'groups' => array_map(fn ($g) => [
+                'group_key' => $g['group_key'],
+                'product_id' => $g['product_id'],
+                'action' => 'IMPORT',
+            ], $preview->json('data.model_groups')),
+        ])->assertCreated();
+
+        $variant = ProductVariant::where('product_id', $this->thinkpad->id)->firstOrFail();
+        // La moda (3500, 2 repeticiones) debe ganar sobre la primera fila (3100, 1 repetición)
+        $this->assertEquals(3500.0, $variant->priceForGrade('B'));
+
+        $this->assertDatabaseHas('inventory_units', [
+            'serial' => 'MODA-01',
+            'price_override' => 3100.0,
+        ]);
+        $this->assertDatabaseHas('inventory_units', [
+            'serial' => 'MODA-02',
+            'price_override' => null,
+        ]);
+
+        @unlink($tempPath);
+    }
 }
