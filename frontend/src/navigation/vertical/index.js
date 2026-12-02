@@ -37,7 +37,7 @@ export default [
   // ==========================================
   {
     heading: 'Inventarios',
-    permissions: ['listar_almacen', 'all'],
+    permissions: ['listar_almacen', 'listar_lotes', 'all'],
   },
   {
     title: 'Almacenes',
@@ -54,7 +54,7 @@ export default [
   {
     title: 'Ingresos',
     to: { name: 'ingresos' },
-    permission: 'all',
+    permission: 'listar_lotes',
     icon: { icon: 'ri-inbox-archive-line' },
   },
   {

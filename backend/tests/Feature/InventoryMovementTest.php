@@ -13,6 +13,9 @@ use App\Models\Transfer;
 use App\Models\User;
 use Database\Seeders\PermissionsDemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
@@ -96,6 +99,147 @@ class InventoryMovementTest extends TestCase
             'branch_id' => $this->warehouseA->id,
             'status' => 'EN_TESTEO',
         ]);
+
+        // El lote pasa automaticamente a EN_TESTEO al recibir seriales
+        $this->assertDatabaseHas('inventory_batches', [
+            'id' => $batchId,
+            'status' => 'EN_TESTEO',
+            'received_quantity' => 2,
+        ]);
+
+        // Busqueda por codigo y proveedor funciona en SQLite y PostgreSQL
+        $this->getJson('/api/inventory-batches?search=alison')
+            ->assertOk()
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.data.0.code', 'LOT-2026-001');
+
+        // Detalle devuelve las unidades del lote
+        $this->getJson("/api/inventory-batches/{$batchId}")
+            ->assertOk()
+            ->assertJsonCount(2, 'data.units');
+
+        // No se puede cambiar almacen ni eliminar un lote que ya tiene unidades
+        $this->putJson("/api/inventory-batches/{$batchId}", [
+            'branch_id' => $this->storeB->id,
+        ])->assertUnprocessable()->assertJsonValidationErrors('branch_id');
+
+        $this->deleteJson("/api/inventory-batches/{$batchId}")
+            ->assertUnprocessable();
+
+        // Finalizar lote bloquea nuevas cargas de seriales
+        $this->putJson("/api/inventory-batches/{$batchId}", [
+            'status' => 'FINALIZADO',
+        ])->assertOk()->assertJsonPath('data.status', 'FINALIZADO');
+
+        $this->postJson("/api/inventory-batches/{$batchId}/serials", [
+            'product_id' => $this->product->id,
+            'serials' => ['SN-T480-03'],
+        ])->assertUnprocessable()->assertJsonValidationErrors('status');
+
+        // Lote vacio si puede eliminarse
+        $emptyBatchId = $this->postJson('/api/inventory-batches', [
+            'code' => 'LOT-2026-EMPTY',
+            'branch_id' => $this->warehouseA->id,
+        ])->assertCreated()->json('data.id');
+
+        $this->deleteJson("/api/inventory-batches/{$emptyBatchId}")->assertOk();
+    }
+
+    public function test_can_preview_and_commit_batch_import_from_alison_excel(): void
+    {
+        // Crear ficha HP EliteBook 650 G9 para probar match automático
+        $hp = Brand::create(['name' => 'HP', 'slug' => 'hp', 'is_active' => true]);
+        $cat = Category::first();
+        $hp650 = Product::create([
+            'brand_id' => $hp->id,
+            'category_id' => $cat->id,
+            'model_name' => 'EliteBook 650 G9',
+            'slug' => 'elitebook-650-g9',
+            'sku_base' => 'HP-ELITEBOOK-650-G9',
+            'is_active' => true,
+        ]);
+
+        // Crear un serial previo para validar detección de duplicados
+        InventoryUnit::create([
+            'product_id' => $hp650->id,
+            'branch_id' => $this->warehouseA->id,
+            'serial' => '5CD2473Y9G',
+            'condition_grade' => 'B',
+            'status' => 'DISPONIBLE',
+        ]);
+
+        // Generar Excel con la estructura real de Alison (incluyendo fila de totales al final)
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('IMPIDS- INVOICE');
+        $sheet->fromArray([
+            ['QTY', 'MFG', 'PART #', 'MODEL', 'CPU', 'CPUModel', 'RAM', 'HDD', 'SERIAL#', 'GRADE', 'DEFECTS'],
+            [1, 'HP', '6C0Z6UT', 'ELITEBOOK 650 G9', 'CORE I5', '1245U', '16384', '256', '5CD2473Y9G', 'B', ''], // duplicado
+            [1, 'HP', '6C0Z6UT', 'ELITEBOOK 650 G9', 'CORE I5', '1245U', '16384', '256', '5CD2473YBS', 'B', 'LIGHT SCRATCH/'],
+            [1, 'HP', '6C0Z6UT', 'ELITEBOOK 650 G9', 'CORE I5', '1245U', '16384', '512', '5CD302G4TN', 'A', ''],
+            [1, 'HP', '577W7UP', 'ZBOOK FIREFLY 14 G9', 'CORE I7', '1265U', '32768', '512', '5CG2236736', 'B', 'BASE CORNERS DENT/'],
+            [4, null, null, null, null, null, null, null, null, null, null], // fila total a ignorar
+        ]);
+
+        $tempPath = tempnam(sys_get_temp_dir(), 'batch_excel_').'.xlsx';
+        (new Xlsx($spreadsheet))->save($tempPath);
+
+        $uploadedFile = new UploadedFile(
+            $tempPath,
+            '01 - HP 650 G9 - HP FIREFLY 14 G9 (16 Mayo LP).xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+
+        // 1. Preview calcula cantidad (4 equipos, 3 nuevos, 1 duplicado) e ignora fila de total
+        $preview = $this->postJson('/api/inventory-batches/import-preview', [
+            'excel_file' => $uploadedFile,
+        ])->assertOk()
+            ->assertJsonPath('data.summary.total_units', 4)
+            ->assertJsonPath('data.summary.total_new_serials', 3)
+            ->assertJsonPath('data.summary.total_duplicate_serials', 1)
+            ->assertJsonPath('data.summary.total_groups', 2)
+            ->assertJsonPath('data.summary.suggested_reference', '01 - HP 650 G9 - HP FIREFLY 14 G9 (16 Mayo LP)');
+
+        $groups = $preview->json('data.groups');
+        $hpGroup = collect($groups)->firstWhere('model_raw', 'ELITEBOOK 650 G9');
+        $zbookGroup = collect($groups)->firstWhere('model_raw', 'ZBOOK FIREFLY 14 G9');
+
+        $this->assertSame($hp650->id, $hpGroup['product_id']);
+        $this->assertNull($zbookGroup['product_id']);
+
+        // 2. Commit crea lote con cantidad calculada automáticamente (2 nuevos en HP, omitiendo ZBook)
+        $commit = $this->postJson('/api/inventory-batches/import-commit', [
+            'code' => 'LOT-2026-EXCEL',
+            'branch_id' => $this->warehouseA->id,
+            'reference' => '01 - HP 650 G9 (16 Mayo LP)',
+            'groups' => [
+                [
+                    'action' => 'IMPORT',
+                    'product_id' => $hp650->id,
+                    'rows' => $hpGroup['rows'],
+                ],
+                [
+                    'action' => 'SKIP',
+                    'product_id' => null,
+                    'rows' => $zbookGroup['rows'],
+                ],
+            ],
+        ])->assertCreated()
+            ->assertJsonPath('data.created', 2)
+            ->assertJsonPath('data.batch.expected_quantity', 2)
+            ->assertJsonPath('data.batch.received_quantity', 2)
+            ->assertJsonPath('data.batch.status', 'EN_TESTEO');
+
+        $this->assertDatabaseHas('inventory_units', [
+            'serial' => '5CD2473YBS',
+            'product_id' => $hp650->id,
+            'condition_grade' => 'B',
+            'status' => 'EN_TESTEO',
+        ]);
+
+        @unlink($tempPath);
     }
 
     public function test_can_create_transfer_ship_and_receive(): void

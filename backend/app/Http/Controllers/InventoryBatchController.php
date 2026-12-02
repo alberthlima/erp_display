@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\InventoryBatch;
 use App\Models\InventoryUnit;
 use App\Models\Product;
+use App\Services\BatchExcelImportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,10 @@ use Illuminate\Validation\ValidationException;
 
 class InventoryBatchController extends Controller
 {
+    public function __construct(
+        private readonly BatchExcelImportService $excelImporter
+    ) {
+    }
     /**
      * Listado paginado de lotes de ingreso / manifiestos.
      */
@@ -24,15 +29,17 @@ class InventoryBatchController extends Controller
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
+        $likeOperator = DB::connection()->getDriverName() === 'pgsql' ? 'ilike' : 'like';
+
         $batches = InventoryBatch::query()
             ->with(['branch', 'receiver'])
             ->withCount('units')
-            ->when(! empty($filters['search']), function ($query) use ($filters) {
+            ->when(! empty($filters['search']), function ($query) use ($filters, $likeOperator) {
                 $search = trim($filters['search']);
-                $query->where(function ($q) use ($search) {
-                    $q->where('code', 'ilike', "%{$search}%")
-                      ->orWhere('supplier', 'ilike', "%{$search}%")
-                      ->orWhere('notes', 'ilike', "%{$search}%");
+                $query->where(function ($q) use ($search, $likeOperator) {
+                    $q->where('code', $likeOperator, "%{$search}%")
+                        ->orWhere('supplier', $likeOperator, "%{$search}%")
+                        ->orWhere('notes', $likeOperator, "%{$search}%");
                 });
             })
             ->when(! empty($filters['branch_id']), fn ($q) => $q->where('branch_id', $filters['branch_id']))
@@ -84,9 +91,11 @@ class InventoryBatchController extends Controller
         $inventory_batch->load([
             'branch',
             'receiver',
+            'units' => fn ($q) => $q->latest('id'),
             'units.product.brand',
             'units.variant',
-        ]);
+            'units.branch',
+        ])->loadCount('units');
 
         return response()->json([
             'data' => $inventory_batch,
@@ -99,22 +108,33 @@ class InventoryBatchController extends Controller
     public function update(Request $request, InventoryBatch $inventory_batch): JsonResponse
     {
         $data = $request->validate([
-            'code' => ['sometimes', 'string', 'max:50', 'unique:inventory_batches,code,' . $inventory_batch->id],
+            'code' => ['sometimes', 'string', 'max:50', 'unique:inventory_batches,code,'.$inventory_batch->id],
             'supplier' => ['sometimes', 'nullable', 'string', 'max:150'],
             'branch_id' => ['sometimes', 'integer', 'exists:branches,id'],
             'expected_quantity' => ['sometimes', 'integer', 'min:0'],
             'received_quantity' => ['sometimes', 'integer', 'min:0'],
             'total_cost' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'status' => ['sometimes', 'string', 'in:BORRADOR,RECIBIDO,EN_TESTEO,FINALIZADO'],
+            'received_at' => ['sometimes', 'nullable', 'date'],
             'notes' => ['sometimes', 'nullable', 'string'],
         ]);
+
+        if (
+            isset($data['branch_id'])
+            && (int) $data['branch_id'] !== (int) $inventory_batch->branch_id
+            && $inventory_batch->units()->exists()
+        ) {
+            throw ValidationException::withMessages([
+                'branch_id' => 'No se puede cambiar el almacén de un lote que ya tiene seriales registrados.',
+            ]);
+        }
 
         if (! empty($data['code'])) {
             $data['code'] = strtoupper(trim($data['code']));
         }
 
         $inventory_batch->update($data);
-        $inventory_batch->load(['branch', 'receiver']);
+        $inventory_batch->load(['branch', 'receiver'])->loadCount('units');
 
         return response()->json([
             'message' => 'Lote actualizado correctamente',
@@ -215,13 +235,18 @@ class InventoryBatchController extends Controller
                 $created++;
             }
 
-            // Actualizar cantidad contada del lote
+            // Actualizar cantidad contada del lote y pasarlo a EN_TESTEO
             if ($created > 0) {
                 $inventory_batch->increment('received_quantity', $created);
-            }
+                $inventory_batch->refresh();
 
-            if ($inventory_batch->status === 'BORRADOR') {
-                $inventory_batch->update(['status' => 'RECIBIDO']);
+                if ($inventory_batch->expected_quantity < $inventory_batch->received_quantity) {
+                    $inventory_batch->update(['expected_quantity' => $inventory_batch->received_quantity]);
+                }
+
+                if (in_array($inventory_batch->status, ['BORRADOR', 'RECIBIDO'], true)) {
+                    $inventory_batch->update(['status' => 'EN_TESTEO']);
+                }
             }
         });
 
@@ -230,6 +255,62 @@ class InventoryBatchController extends Controller
             'created' => $created,
             'skipped' => $skipped,
         ]);
+    }
+
+    /**
+     * Analiza un archivo Excel de manifiesto/ingreso y devuelve la previsualización
+     * con cantidad calculada automáticamente y modelos agrupados.
+     */
+    public function importPreview(Request $request): JsonResponse
+    {
+        $request->validate([
+            'excel_file' => ['required', 'file', 'mimes:xlsx,xls,csv,bin', 'max:51200'],
+        ], [
+            'excel_file.required' => 'Debe seleccionar un archivo Excel para importar.',
+            'excel_file.mimes' => 'El archivo debe ser de formato .xlsx, .xls o .csv.',
+            'excel_file.max' => 'El archivo no puede exceder los 50MB.',
+        ]);
+
+        $file = $request->file('excel_file');
+        $result = $this->excelImporter->extractPreview(
+            $file->getRealPath(),
+            $file->getClientOriginalName()
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => $result,
+        ]);
+    }
+
+    /**
+     * Crea (o actualiza) el lote con la cantidad calculada del Excel y precarga sus seriales.
+     */
+    public function importCommit(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'batch_id' => ['sometimes', 'nullable', 'integer', 'exists:inventory_batches,id'],
+            'code' => ['required_without:batch_id', 'nullable', 'string', 'max:50', 'unique:inventory_batches,code'],
+            'branch_id' => ['required_without:batch_id', 'nullable', 'integer', 'exists:branches,id'],
+            'reference' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'notes' => ['sometimes', 'nullable', 'string'],
+            'received_at' => ['sometimes', 'nullable', 'date'],
+            'groups' => ['required', 'array', 'min:1'],
+            'groups.*.action' => ['required', 'string', 'in:IMPORT,SKIP'],
+            'groups.*.product_id' => ['required_if:groups.*.action,IMPORT', 'nullable', 'integer', 'exists:products,id'],
+            'groups.*.rows' => ['sometimes', 'array'],
+            'groups.*.rows.*.serial' => ['required', 'string', 'max:100'],
+            'groups.*.rows.*.grade' => ['sometimes', 'nullable', 'string', 'max:10'],
+            'groups.*.rows.*.details' => ['sometimes', 'nullable', 'string', 'max:1000'],
+        ]);
+
+        $result = $this->excelImporter->commitImport($data, auth()->id());
+
+        return response()->json([
+            'success' => true,
+            'message' => "Lote {$result['batch']->code} listo: se importaron {$result['created']} equipos.",
+            'data' => $result,
+        ], ! empty($data['batch_id']) ? 200 : 201);
     }
 
     /**
