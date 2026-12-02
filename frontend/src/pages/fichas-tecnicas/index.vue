@@ -24,32 +24,6 @@ const isVariantsDrawerVisible = ref(false);
 const isProductGalleryDialog = ref(false);
 const isImportExcelDialog = ref(false);
 const isLoading = ref(false);
-const isExportingAudit = ref(false);
-const toast = useMaterializeToast();
-
-const downloadAuditExcel = async () => {
-  try {
-    isExportingAudit.value = true;
-    const blob = await $api("/products/export-audit", {
-      method: "GET",
-      responseType: "blob",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `auditoria_fichas_tecnicas_${new Date().toISOString().slice(0, 10)}.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    toast.showSuccess("Excel de auditoría descargado", "Auditoría");
-  } catch (error) {
-    console.error("Error exportando auditoría de fichas:", error);
-    toast.showError("No se pudo generar el Excel de auditoría", "Error");
-  } finally {
-    isExportingAudit.value = false;
-  }
-};
 
 const list_products = ref([]);
 const list_brands = ref([]);
@@ -248,17 +222,11 @@ definePage({
                 />
               </VCol>
 
-              <VCol cols="12" sm="5" class="text-sm-end d-flex flex-wrap justify-sm-end gap-2">
-                <VBtn
-                  color="warning"
-                  variant="tonal"
-                  :loading="isExportingAudit"
-                  @click="downloadAuditExcel"
-                >
-                  <VIcon start icon="ri-file-search-line" />
-                  Auditoría Excel
-                </VBtn>
-
+              <VCol
+                cols="12"
+                sm="5"
+                class="text-sm-end d-flex justify-sm-end gap-2"
+              >
                 <VBtn
                   color="primary"
                   variant="tonal"
@@ -371,7 +339,9 @@ definePage({
                       (Táctil)
                     </strong>
                   </span>
-                  <span v-if="item.specs?.panel_type || item.specs?.refresh_rate">
+                  <span
+                    v-if="item.specs?.panel_type || item.specs?.refresh_rate"
+                  >
                     Panel: {{ item.specs?.panel_type || "-" }}
                     <template v-if="item.specs?.refresh_rate">
                       • {{ item.specs.refresh_rate }}
