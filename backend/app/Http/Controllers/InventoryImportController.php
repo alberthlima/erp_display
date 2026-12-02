@@ -44,7 +44,7 @@ class InventoryImportController extends Controller
     public function commit(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'staging_token' => ['required', 'string', 'max:100'],
+            'staging_token' => ['required', 'uuid'],
             'generate_internal_serials' => ['sometimes', 'boolean'],
             'sync_variant_prices' => ['sometimes', 'boolean'],
             'branch_overrides' => ['sometimes', 'nullable', 'array'],

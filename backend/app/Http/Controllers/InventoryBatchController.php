@@ -9,6 +9,7 @@ use App\Services\BatchExcelImportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class InventoryBatchController extends Controller
@@ -297,7 +298,18 @@ class InventoryBatchController extends Controller
             'received_at' => ['sometimes', 'nullable', 'date'],
             'groups' => ['required', 'array', 'min:1'],
             'groups.*.action' => ['required', 'string', 'in:IMPORT,SKIP'],
-            'groups.*.product_id' => ['required_if:groups.*.action,IMPORT', 'nullable', 'integer', 'exists:products,id'],
+            'groups.*.product_id' => Rule::forEach(function ($value, $attribute) use ($request) {
+                $index = explode('.', $attribute)[1] ?? null;
+                $action = $request->input("groups.{$index}.action");
+                $rows = $request->input("groups.{$index}.rows", []);
+                $needsProduct = $action === 'IMPORT' && is_array($rows) && count($rows) > 0;
+
+                return [
+                    $needsProduct ? 'required' : 'nullable',
+                    'integer',
+                    'exists:products,id',
+                ];
+            }),
             'groups.*.rows' => ['sometimes', 'array'],
             'groups.*.rows.*.serial' => ['required', 'string', 'max:100'],
             'groups.*.rows.*.grade' => ['sometimes', 'nullable', 'string', 'max:10'],

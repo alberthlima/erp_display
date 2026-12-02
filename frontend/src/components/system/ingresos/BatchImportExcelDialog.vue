@@ -213,7 +213,7 @@ const commitImport = async () => {
       reference: reference.value ? reference.value.trim() : null,
       notes: notes.value ? notes.value.trim() : null,
       groups: stagedGroups.value.map(g => ({
-        action: g.action,
+        action: (g.rows?.length || 0) > 0 ? g.action : 'SKIP',
         product_id: g.product_id,
         rows: g.rows || [],
       })),

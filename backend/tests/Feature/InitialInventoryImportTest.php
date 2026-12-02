@@ -188,4 +188,19 @@ class InitialInventoryImportTest extends TestCase
 
         @unlink($tempPath);
     }
+
+    public function test_commit_rejects_non_uuid_staging_token(): void
+    {
+        $this->postJson('/api/inventory-units/import-initial-commit', [
+            'staging_token' => '../../.env',
+            'groups' => [
+                [
+                    'group_key' => 'LENOVO::T490',
+                    'action' => 'IMPORT',
+                    'product_id' => $this->thinkpad->id,
+                ],
+            ],
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['staging_token']);
+    }
 }

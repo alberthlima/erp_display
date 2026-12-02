@@ -225,6 +225,12 @@ class InventoryMovementTest extends TestCase
                     'product_id' => null,
                     'rows' => $zbookGroup['rows'],
                 ],
+                [
+                    // Grupo sin seriales nuevos (todos duplicados/faltantes) sin product_id no debe fallar con 422
+                    'action' => 'IMPORT',
+                    'product_id' => null,
+                    'rows' => [],
+                ],
             ],
         ])->assertCreated()
             ->assertJsonPath('data.created', 2)
