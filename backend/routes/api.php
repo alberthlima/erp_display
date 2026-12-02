@@ -80,6 +80,7 @@ Route::middleware('auth:api')->group(function () {
 
     // Fichas tecnicas (modelos master)
     Route::get('products/export-audit', [ProductImportController::class, 'exportAudit'])->middleware('permission:listar_ficha_tecnica,api');
+    Route::post('products/import-audit-excel', [ProductImportController::class, 'exportObservedExcel'])->middleware('permission:registrar_ficha_tecnica,api');
     Route::post('products/import-preview', [ProductImportController::class, 'preview'])->middleware('permission:registrar_ficha_tecnica,api');
     Route::post('products/import-commit', [ProductImportController::class, 'commit'])->middleware('permission:registrar_ficha_tecnica,api');
     Route::get('products', [ProductController::class, 'index'])->middleware('permission:listar_ficha_tecnica,api');

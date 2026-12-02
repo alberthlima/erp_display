@@ -3,13 +3,18 @@
 namespace App\Services;
 
 use App\Models\Branch;
+use App\Models\Brand;
 use App\Models\InventoryUnit;
 use App\Models\Product;
+use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\RichText\RichText;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 class CatalogAuditExcelService
 {
@@ -17,6 +22,7 @@ class CatalogAuditExcelService
     private const COLOR_HEADER_FG = 'FFFFFF';
     private const COLOR_CRITICO = 'FFC7CE';
     private const COLOR_REVISAR = 'FFEB9C';
+    private const COLOR_NUEVO = 'D9E1F2';
     private const COLOR_OK = 'C6EFCE';
 
     public function __construct(
@@ -565,5 +571,375 @@ class CatalogAuditExcelService
         foreach ($widths as $col => $w) {
             $sheet->getColumnDimension($col)->setWidth($w);
         }
+    }
+
+    /**
+     * Toma el MISMO Excel General subido (conservando todas sus hojas, columnas y los colores
+     * de estado de Vania en DETALLES) y agrega 3 columnas de auditoría de Fichas Técnicas
+     * resaltando las filas observadas para que Vania pueda corregirlas directo en su archivo.
+     */
+    public function annotateExcelGeneralForCatalogAudit(string $filePath): Spreadsheet
+    {
+        $reader = IOFactory::createReaderForFile($filePath);
+        $reader->setReadDataOnly(false);
+        $spreadsheet = $reader->load($filePath);
+
+        $dbBrands = Brand::all();
+        $dbProducts = Product::with(['brand', 'category'])->get();
+
+        // Pre-detectar fichas ambiguas (nombre contenido en otro modelo de la misma marca)
+        $ambiguousProductIds = [];
+        foreach ($dbProducts->groupBy('brand_id') as $items) {
+            $arr = $items->values()->all();
+            $n = count($arr);
+            for ($i = 0; $i < $n; $i++) {
+                $a = strtoupper(trim($arr[$i]->model_name));
+                if (strlen($a) < 4) {
+                    continue;
+                }
+                for ($j = $i + 1; $j < $n; $j++) {
+                    $b = strtoupper(trim($arr[$j]->model_name));
+                    if (strlen($b) < 4 || $a === $b) {
+                        continue;
+                    }
+                    if (str_contains($b, $a)) {
+                        $ambiguousProductIds[$arr[$i]->id][] = $arr[$j]->model_name;
+                    } elseif (str_contains($a, $b)) {
+                        $ambiguousProductIds[$arr[$j]->id][] = $arr[$i]->model_name;
+                    }
+                }
+            }
+        }
+
+        $summaryBySheet = [];
+        $totals = ['CORREGIR' => 0, 'REVISAR' => 0, 'NUEVO' => 0, 'OK' => 0];
+
+        foreach ($spreadsheet->getSheetNames() as $sheetName) {
+            $worksheet = $spreadsheet->getSheetByName($sheetName);
+            if (! $worksheet) {
+                continue;
+            }
+
+            $highestRow = $worksheet->getHighestDataRow();
+            $highestColStr = $worksheet->getHighestDataColumn();
+            if ($highestRow < 2) {
+                continue;
+            }
+
+            $maxColIndex = Coordinate::columnIndexFromString($highestColStr);
+            $headerRow = null;
+            $modelCol = null;
+            $brandCol = null;
+            $detailsCol = null;
+            $serialCol = null;
+
+            for ($r = 1; $r <= min(5, $highestRow); $r++) {
+                $cModel = null;
+                $cBrand = null;
+                $cDetails = null;
+                $cSerial = null;
+
+                for ($c = 1; $c <= $maxColIndex; $c++) {
+                    $title = strtoupper($this->readCellPlain($worksheet, $c, $r));
+                    if ($title === '') {
+                        continue;
+                    }
+                    if ($cModel === null && (str_contains($title, 'MODELO') || $title === 'MODEL')) {
+                        $cModel = $c;
+                    }
+                    if ($cBrand === null && (str_contains($title, 'MARCA') || $title === 'MFG' || $title === 'BRAND')) {
+                        $cBrand = $c;
+                    }
+                    if ($cDetails === null && (str_contains($title, 'DETALLE') || str_contains($title, 'OBSERV'))) {
+                        $cDetails = $c;
+                    }
+                    if ($cSerial === null && (str_contains($title, 'SERIAL') || str_contains($title, 'SERIE'))) {
+                        $cSerial = $c;
+                    }
+                }
+
+                if ($cModel !== null) {
+                    $headerRow = $r;
+                    $modelCol = $cModel;
+                    $brandCol = $cBrand;
+                    $detailsCol = $cDetails;
+                    $serialCol = $cSerial;
+                    break;
+                }
+            }
+
+            if ($headerRow === null || $modelCol === null) {
+                continue;
+            }
+
+            // Agregar 3 columnas de auditoría al final de la hoja original
+            $colFicha = $maxColIndex + 1;
+            $colEstado = $maxColIndex + 2;
+            $colObs = $maxColIndex + 3;
+
+            $fichaLetter = Coordinate::stringFromColumnIndex($colFicha);
+            $estadoLetter = Coordinate::stringFromColumnIndex($colEstado);
+            $obsLetter = Coordinate::stringFromColumnIndex($colObs);
+
+            $worksheet->setCellValue("{$fichaLetter}{$headerRow}", 'FICHA_ERP_DETECTADA');
+            $worksheet->setCellValue("{$estadoLetter}{$headerRow}", 'ESTADO_AUDITORIA_FICHA');
+            $worksheet->setCellValue("{$obsLetter}{$headerRow}", 'OBSERVACION_PARA_VANIA');
+
+            $worksheet->getStyle("{$fichaLetter}{$headerRow}:{$obsLetter}{$headerRow}")->applyFromArray([
+                'font' => ['bold' => true, 'color' => ['rgb' => self::COLOR_HEADER_FG], 'size' => 10],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::COLOR_HEADER_BG]],
+                'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
+            ]);
+
+            $worksheet->getColumnDimension($fichaLetter)->setWidth(28);
+            $worksheet->getColumnDimension($estadoLetter)->setWidth(22);
+            $worksheet->getColumnDimension($obsLetter)->setWidth(52);
+
+            $sheetCounts = ['CORREGIR' => 0, 'REVISAR' => 0, 'NUEVO' => 0, 'OK' => 0];
+
+            for ($row = $headerRow + 1; $row <= $highestRow; $row++) {
+                $rawModel = $this->readCellPlain($worksheet, $modelCol, $row);
+                $rawBrand = $brandCol !== null ? $this->readCellPlain($worksheet, $brandCol, $row) : '';
+                $rawSerial = $serialCol !== null ? $this->readCellPlain($worksheet, $serialCol, $row) : '';
+
+                // Saltar filas completamente vacías o de totales
+                if ($rawModel === '' && $rawSerial === '' && $rawBrand === '') {
+                    continue;
+                }
+                if (in_array(strtoupper($rawModel), ['TOTAL', 'SUBTOTAL'], true)) {
+                    continue;
+                }
+
+                $corregirReasons = [];
+                $revisarReasons = [];
+
+                if ($rawModel === '' || $rawModel === '-' || strtolower($rawModel) === 'null') {
+                    $corregirReasons[] = 'Falta el nombre del modelo';
+                } else {
+                    if (strlen($rawModel) < 4) {
+                        $corregirReasons[] = "Modelo demasiado corto ('{$rawModel}') — indicar modelo completo";
+                    }
+                    if (preg_match('/(revisar|sin modelo|generico|\bplg\b|pulgada|\/)/i', $rawModel)) {
+                        $corregirReasons[] = "Modelo genérico o por revisar ('{$rawModel}') — confirmar modelo exacto";
+                    }
+                    if (preg_match('/^(monitor|laptop|pc |cpu |tablet)\b/i', $rawModel)) {
+                        $corregirReasons[] = "Incluye tipo de equipo en el modelo ('{$rawModel}') — dejar solo el modelo";
+                    }
+                }
+
+                $matchedBrand = $this->findBrandMatch($rawBrand, $dbBrands);
+                if ($rawBrand === '') {
+                    $corregirReasons[] = 'Falta la marca del equipo';
+                } elseif (! $matchedBrand) {
+                    $corregirReasons[] = "Marca '{$rawBrand}' no existe en catálogo — verificar ortografía";
+                }
+
+                $cleanedModel = $this->cleanModelText($rawModel, $rawBrand);
+                $matchedProduct = $cleanedModel !== ''
+                    ? $this->findProductMatch($cleanedModel, $rawBrand, $dbProducts)
+                    : null;
+
+                if ($matchedProduct) {
+                    $fichaLabel = "#{$matchedProduct->id} ".trim(($matchedProduct->brand?->name ? $matchedProduct->brand->name.' ' : '').$matchedProduct->model_name);
+
+                    if (! empty($ambiguousProductIds[$matchedProduct->id])) {
+                        $variants = implode(', ', array_slice($ambiguousProductIds[$matchedProduct->id], 0, 3));
+                        $revisarReasons[] = "Modelo ambiguo/sin generación (existen: {$variants}) — confirmar versión exacta";
+                    } elseif (strtoupper(trim($cleanedModel)) !== strtoupper(trim($matchedProduct->model_name))) {
+                        $revisarReasons[] = "Texto distinto a la ficha oficial ('{$rawModel}' -> '{$matchedProduct->model_name}')";
+                    }
+                } else {
+                    $fichaLabel = 'SIN FICHA';
+                }
+
+                if (! empty($corregirReasons)) {
+                    $estado = 'CORREGIR';
+                    $obs = implode(' | ', array_merge($corregirReasons, $revisarReasons));
+                    $rowFill = self::COLOR_CRITICO;
+                } elseif (! empty($revisarReasons)) {
+                    $estado = 'REVISAR';
+                    $obs = implode(' | ', $revisarReasons);
+                    $rowFill = self::COLOR_REVISAR;
+                } elseif (! $matchedProduct) {
+                    $estado = 'NUEVO';
+                    $obs = 'Modelo limpio no registrado aún en Fichas Técnicas (crear ficha en ERP)';
+                    $rowFill = self::COLOR_NUEVO;
+                } else {
+                    $estado = 'OK';
+                    $obs = 'OK';
+                    $rowFill = self::COLOR_OK;
+                }
+
+                $worksheet->setCellValue("{$fichaLetter}{$row}", $fichaLabel);
+                $worksheet->setCellValue("{$estadoLetter}{$row}", $estado);
+                $worksheet->setCellValue("{$obsLetter}{$row}", $obs);
+
+                // Pintar las 3 columnas de auditoría siempre
+                $worksheet->getStyle("{$fichaLetter}{$row}:{$obsLetter}{$row}")->applyFromArray([
+                    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $rowFill]],
+                ]);
+
+                // Si es CORREGIR o REVISAR, resaltar toda la fila original EXCEPTO la columna DETALLES
+                // para preservar el código de colores de estado de Vania.
+                if (in_array($estado, ['CORREGIR', 'REVISAR'], true)) {
+                    for ($c = 1; $c <= $maxColIndex; $c++) {
+                        if ($detailsCol !== null && $c === $detailsCol) {
+                            continue;
+                        }
+                        $colLetter = Coordinate::stringFromColumnIndex($c);
+                        $worksheet->getStyle("{$colLetter}{$row}")->applyFromArray([
+                            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $rowFill]],
+                        ]);
+                    }
+                }
+
+                $sheetCounts[$estado]++;
+                $totals[$estado]++;
+            }
+
+            $summaryBySheet[$sheetName] = $sheetCounts;
+        }
+
+        // Insertar hoja de resumen al inicio del libro (posición 0)
+        $summarySheet = new Worksheet($spreadsheet, 'RESUMEN_OBSERVACIONES');
+        $spreadsheet->addSheet($summarySheet, 0);
+
+        $summarySheet->fromArray([
+            ['RESUMEN DE OBSERVACIONES DE FICHAS TÉCNICAS (EXCEL GENERAL)', '', '', '', '', ''],
+            ['Fecha de auditoría', now()->format('Y-m-d H:i'), '', '', '', ''],
+            ['', '', '', '', '', ''],
+            ['HOJA / TIENDA', 'CORREGIR (Rojo)', 'REVISAR (Amarillo)', 'NUEVO (Celeste)', 'OK (Verde)', 'TOTAL FILAS'],
+        ], null, 'A1');
+
+        $this->styleHeaderRow($summarySheet, 1, 6);
+        $this->styleHeaderRow($summarySheet, 4, 6);
+
+        $sRow = 5;
+        foreach ($summaryBySheet as $sName => $cnt) {
+            $total = $cnt['CORREGIR'] + $cnt['REVISAR'] + $cnt['NUEVO'] + $cnt['OK'];
+            $summarySheet->fromArray([
+                $sName,
+                $cnt['CORREGIR'],
+                $cnt['REVISAR'],
+                $cnt['NUEVO'],
+                $cnt['OK'],
+                $total,
+            ], null, "A{$sRow}");
+            $sRow++;
+        }
+
+        $grandTotal = $totals['CORREGIR'] + $totals['REVISAR'] + $totals['NUEVO'] + $totals['OK'];
+        $summarySheet->fromArray([
+            'TOTAL GENERAL',
+            $totals['CORREGIR'],
+            $totals['REVISAR'],
+            $totals['NUEVO'],
+            $totals['OK'],
+            $grandTotal,
+        ], null, "A{$sRow}");
+        $summarySheet->getStyle("A{$sRow}:F{$sRow}")->getFont()->setBold(true);
+
+        $legendStart = $sRow + 2;
+        $summarySheet->fromArray([
+            ['LEYENDA DE COLORES (los colores de estado en columna DETALLES se mantienen intactos)', ''],
+            ['CORREGIR (Rojo)', 'Vania debe revisar el equipo físico con su serial y corregir el MODELO o MARCA en la fila.'],
+            ['REVISAR (Amarillo)', 'Confirmar generación/versión exacta del modelo o validar la unificación sugerida.'],
+            ['NUEVO (Celeste)', 'Modelo limpio que aún no existe en el ERP; se creará al importar Fichas Técnicas.'],
+            ['OK (Verde)', 'Coincide exactamente con una Ficha Técnica existente en el ERP.'],
+        ], null, "A{$legendStart}");
+
+        $this->styleHeaderRow($summarySheet, $legendStart, 6);
+        $this->styleDataRow($summarySheet, $legendStart + 1, 2, self::COLOR_CRITICO);
+        $this->styleDataRow($summarySheet, $legendStart + 2, 2, self::COLOR_REVISAR);
+        $this->styleDataRow($summarySheet, $legendStart + 3, 2, self::COLOR_NUEVO);
+        $this->styleDataRow($summarySheet, $legendStart + 4, 2, self::COLOR_OK);
+
+        $this->setColumnWidths($summarySheet, [
+            'A' => 24, 'B' => 22, 'C' => 22, 'D' => 20, 'E' => 16, 'F' => 16,
+        ]);
+
+        $spreadsheet->setActiveSheetIndex(0);
+
+        return $spreadsheet;
+    }
+
+    private function readCellPlain($worksheet, int $colIndex, int $row): string
+    {
+        $colLetter = Coordinate::stringFromColumnIndex($colIndex);
+        $val = $worksheet->getCell($colLetter.$row)->getValue();
+        if ($val instanceof RichText) {
+            $val = $val->getPlainText();
+        }
+
+        return trim((string) $val);
+    }
+
+    private function findBrandMatch(string $brandRaw, $dbBrands): ?Brand
+    {
+        $clean = strtoupper(trim($brandRaw));
+        if ($clean === '') {
+            return null;
+        }
+        foreach ($dbBrands as $b) {
+            if (strtoupper($b->name) === $clean) {
+                return $b;
+            }
+        }
+        foreach ($dbBrands as $b) {
+            if (str_contains($clean, strtoupper($b->name)) || str_contains(strtoupper($b->name), $clean)) {
+                return $b;
+            }
+        }
+
+        return null;
+    }
+
+    private function cleanModelText(string $modelRaw, string $brandRaw): string
+    {
+        $m = trim(preg_replace('/\s+/', ' ', $modelRaw));
+        $b = trim($brandRaw);
+        if ($b !== '') {
+            $m = preg_replace('/^'.preg_quote($b, '/').'[\s\-_]+/i', '', $m);
+        }
+        $m = preg_replace('/\b(GEN|GENERACION|LATE|MID|EARLY|A)(\d+)/i', '$1 $2', $m);
+
+        return trim($m);
+    }
+
+    private function makeClusterKey(string $brandRaw, string $cleanedModel): string
+    {
+        $normalized = preg_replace('/\b(GEN|GENERACION)\s*(\d+)/i', 'GEN$2', $cleanedModel);
+        $cleanTokens = preg_replace('/[^A-Za-z0-9]+/', ' ', strtoupper($normalized));
+        $tokens = array_filter(explode(' ', trim($cleanTokens)));
+        sort($tokens);
+        $brandKey = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '', $brandRaw)));
+
+        return ($brandKey ?: 'GENERIC').'::'.implode(' ', $tokens);
+    }
+
+    private function findProductMatch(string $cleanedModel, string $rawBrand, $dbProducts): ?Product
+    {
+        $targetCluster = $this->makeClusterKey($rawBrand, $cleanedModel);
+        $targetUpper = strtoupper($cleanedModel);
+        $targetSlug = Str::slug($cleanedModel);
+        $brandUpper = strtoupper(trim($rawBrand));
+
+        foreach ($dbProducts as $p) {
+            $pBrand = (string) ($p->brand?->name ?? '');
+            $pClean = $this->cleanModelText($p->model_name, $pBrand);
+            if ($this->makeClusterKey($pBrand, $pClean) === $targetCluster) {
+                return $p;
+            }
+        }
+
+        foreach ($dbProducts as $p) {
+            $pBrand = strtoupper(trim((string) ($p->brand?->name ?? '')));
+            $sameBrand = $brandUpper === '' || $pBrand === '' || $pBrand === $brandUpper || str_contains($pBrand, $brandUpper);
+            if ($sameBrand && ($p->slug === $targetSlug || strtoupper(trim($p->model_name)) === $targetUpper)) {
+                return $p;
+            }
+        }
+
+        return null;
     }
 }

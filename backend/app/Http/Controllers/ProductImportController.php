@@ -103,4 +103,30 @@ class ProductImportController extends Controller
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
     }
+
+    /**
+     * Recibe el Excel General y devuelve ese MISMO Excel con todas sus hojas intactas
+     * (preservando los colores de DETALLES) + filas observadas resaltadas para Vania.
+     */
+    public function exportObservedExcel(Request $request, CatalogAuditExcelService $auditService): StreamedResponse
+    {
+        $request->validate([
+            'excel_file' => ['required', 'file', 'mimes:xlsx,xls,csv,bin', 'max:51200'],
+        ], [
+            'excel_file.required' => 'Debe seleccionar el archivo Excel General (.xlsx).',
+            'excel_file.mimes' => 'El archivo debe ser de formato .xlsx o .xls.',
+            'excel_file.max' => 'El archivo no puede exceder los 50MB.',
+        ]);
+
+        $file = $request->file('excel_file');
+        $spreadsheet = $auditService->annotateExcelGeneralForCatalogAudit($file->getRealPath());
+        $baseName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME) ?: 'excel_general';
+        $fileName = "{$baseName}_OBSERVADO_".now()->format('Y-m-d').'.xlsx';
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            (new Xlsx($spreadsheet))->save('php://output');
+        }, $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
 }

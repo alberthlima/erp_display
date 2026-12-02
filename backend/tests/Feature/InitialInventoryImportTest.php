@@ -324,4 +324,65 @@ class InitialInventoryImportTest extends TestCase
 
         @unlink($tempPath);
     }
+
+    public function test_preview_returns_variant_groups_and_commit_fuses_overridden_variants(): void
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('I.G.');
+        $sheet->fromArray([
+            ['PRODUCT_ID', 'UBICACIÓN', 'MARCA', 'MODELO', 'PROCESADOR', 'RAM', 'DISCO', 'VIDEO', 'SERIAL', 'CAT.', 'DETALLES', 'PRECIO'],
+            [$this->thinkpad->id, 'Deposito C', 'LENOVO', 'THINKPAD T490', 'I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'FUSE-01', 'B', 'OK', 3500],
+            [$this->thinkpad->id, 'Deposito C', 'LENOVO', 'THINKPAD T490', 'CORE I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'FUSE-02', 'B', 'OK', 3500],
+        ]);
+
+        $tempPath = tempnam(sys_get_temp_dir(), 'excel_fuse_').'.xlsx';
+        (new Xlsx($spreadsheet))->save($tempPath);
+
+        $uploadedFile = new UploadedFile(
+            $tempPath,
+            'fuse_variants.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+
+        $preview = $this->postJson('/api/inventory-units/import-initial-preview', [
+            'excel_file' => $uploadedFile,
+        ])->assertOk()
+            ->assertJsonPath('data.summary.total_variant_groups', 2)
+            ->assertJsonPath('data.summary.possible_duplicate_variants', 2);
+
+        $variants = collect($preview->json('data.variant_groups'));
+        $coreVariant = $variants->firstWhere('cpu', 'CORE I5 8VA');
+        $this->assertNotNull($coreVariant);
+        $this->assertTrue($coreVariant['possible_duplicate']);
+
+        // En el commit, unificamos CORE I5 8VA -> I5 8VA mediante variant_overrides
+        $this->postJson('/api/inventory-units/import-initial-commit', [
+            'staging_token' => $preview->json('data.staging_token'),
+            'variant_overrides' => [
+                $coreVariant['variant_key'] => [
+                    'cpu' => 'I5 8VA',
+                    'ram_gb' => 16,
+                    'storage_capacity' => '256GB',
+                    'storage_type' => 'SSD SATA',
+                    'gpu' => 'Integrada',
+                ],
+            ],
+            'groups' => array_map(fn ($g) => [
+                'group_key' => $g['group_key'],
+                'product_id' => $g['product_id'],
+                'action' => 'IMPORT',
+            ], $preview->json('data.model_groups')),
+        ])->assertCreated()
+            ->assertJsonPath('data.created_units', 2)
+            ->assertJsonPath('data.created_variants', 1);
+
+        // Debe existir 1 sola variante fusionada con las 2 unidades
+        $this->assertSame(1, ProductVariant::where('product_id', $this->thinkpad->id)->count());
+        $this->assertSame(2, InventoryUnit::where('product_id', $this->thinkpad->id)->count());
+
+        @unlink($tempPath);
+    }
 }

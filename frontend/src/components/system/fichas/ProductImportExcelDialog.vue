@@ -25,6 +25,7 @@ const toast = useMaterializeToast()
 const currentStep = ref(1) // 1: Carga, 2: Revisión Staging
 const selectedFile = ref(null)
 const isAnalyzing = ref(false)
+const isExportingObserved = ref(false)
 const isCommitting = ref(false)
 
 // Datos del análisis
@@ -41,6 +42,40 @@ const onFileSelected = event => {
   const files = event?.target?.files || event
   if (files && files.length > 0) {
     selectedFile.value = files[0]
+  }
+}
+
+const downloadObservedExcel = async () => {
+  if (!selectedFile.value) {
+    toast.showWarning('Selecciona primero el archivo Excel General (.xlsx)', 'Validación')
+    return
+  }
+
+  isExportingObserved.value = true
+  const formData = new FormData()
+  formData.append('excel_file', selectedFile.value)
+
+  try {
+    const blob = await $api('/products/import-audit-excel', {
+      method: 'POST',
+      body: formData,
+      responseType: 'blob',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    const baseName = (selectedFile.value.name || 'excel_general').replace(/\.[^.]+$/, '')
+    link.href = url
+    link.download = `${baseName}_OBSERVADO_${new Date().toISOString().slice(0, 10)}.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    toast.showSuccess('Excel General con filas observadas descargado (colores de DETALLES preservados)', 'Listo para Vania')
+  } catch (error) {
+    console.error('Error generando Excel observado:', error)
+    toast.showError(error?._data?.message || 'No se pudo generar el Excel observado', 'Error')
+  } finally {
+    isExportingObserved.value = false
   }
 }
 
@@ -195,9 +230,19 @@ const closeDialog = () => {
             </div>
           </VCard>
 
-          <div class="d-flex justify-end gap-3">
+          <div class="d-flex flex-wrap justify-end gap-3">
             <VBtn variant="outlined" color="secondary" @click="closeDialog">
               Cancelar
+            </VBtn>
+            <VBtn
+              color="warning"
+              variant="tonal"
+              :disabled="!selectedFile"
+              :loading="isExportingObserved"
+              @click="downloadObservedExcel"
+            >
+              <VIcon start icon="ri-file-warning-line" />
+              Descargar Excel Observado (Vania)
             </VBtn>
             <VBtn
               color="success"
@@ -225,7 +270,18 @@ const closeDialog = () => {
                 Verifica, edita los nombres finales y aprueba qué fichas maestras se crearán en el catálogo
               </VCardSubtitle>
             </div>
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap gap-2">
+              <VBtn
+                v-if="selectedFile"
+                variant="tonal"
+                color="warning"
+                size="small"
+                :loading="isExportingObserved"
+                @click="downloadObservedExcel"
+              >
+                <VIcon start icon="ri-download-2-line" />
+                Descargar Excel Observado (Vania)
+              </VBtn>
               <VBtn variant="outlined" color="secondary" size="small" @click="resetAll">
                 <VIcon start icon="ri-arrow-left-line" />
                 Subir otro archivo

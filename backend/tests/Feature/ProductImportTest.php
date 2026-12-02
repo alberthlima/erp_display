@@ -251,4 +251,61 @@ class ProductImportTest extends TestCase
             (string) $response->headers->get('content-type')
         );
     }
+
+    public function test_can_export_observed_excel_general_preserving_details_colors(): void
+    {
+        Product::create([
+            'brand_id' => $this->brandDell->id,
+            'category_id' => $this->catLaptop->id,
+            'model_name' => 'Latitude 5420',
+            'slug' => 'latitude-5420',
+            'sku_base' => 'DELL-LATITUDE-5420',
+            'is_active' => true,
+        ]);
+
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('I.G.');
+        $sheet->fromArray([
+            ['EQUIPO', 'MARCA', 'MODELO', 'SERIAL', 'DETALLES'],
+            ['LAPTOP', 'DELL', 'LATITUDE 5420', 'SN-OK-1', 'BUEN ESTADO'],
+            ['MONITOR', 'DELL', '24 PLG', 'SN-BAD-1', 'LEVE RAYON'],
+        ]);
+        // Pintar DETALLES (E3) de amarillo (color de Vania) y verificar que NO se destruye al resaltar la fila roja
+        $sheet->getStyle('E3')->getFill()
+            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+            ->getStartColor()->setRGB('FFFF00');
+
+        $tempPath = sys_get_temp_dir().'/test_observed_'.uniqid().'.xlsx';
+        (new Xlsx($spreadsheet))->save($tempPath);
+
+        $file = new UploadedFile(
+            $tempPath,
+            '02 EXCEL GENERAL.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+
+        $response = $this->actingAs($this->user, 'api')
+            ->post('/api/products/import-audit-excel', ['excel_file' => $file]);
+
+        $response->assertOk();
+
+        // Leer el Excel resultante y verificar hojas, observaciones y preservación del color en DETALLES
+        $outPath = sys_get_temp_dir().'/out_observed_'.uniqid().'.xlsx';
+        file_put_contents($outPath, $response->streamedContent());
+        $resultBook = \PhpOffice\PhpSpreadsheet\IOFactory::load($outPath);
+
+        $this->assertNotNull($resultBook->getSheetByName('RESUMEN_OBSERVACIONES'));
+        $ig = $resultBook->getSheetByName('I.G.');
+        $this->assertNotNull($ig);
+        $this->assertSame('OK', $ig->getCell('G2')->getValue());
+        $this->assertSame('CORREGIR', $ig->getCell('G3')->getValue());
+        // Color amarillo original de DETALLES (E3) preservado intacto
+        $this->assertSame('FFFF00', strtoupper($ig->getStyle('E3')->getFill()->getStartColor()->getRGB()));
+
+        @unlink($tempPath);
+        @unlink($outPath);
+    }
 }

@@ -47,6 +47,7 @@ class InitialInventoryImportService
 
         $rows = [];
         $modelGroups = [];
+        $variantGroups = []; // "group_key::signature" => preview variant bucket
         $locationMap = []; // raw_location_key => { label, branch_id, count }
         $bySheet = [];
         $byStatus = [];
@@ -231,10 +232,55 @@ class InitialInventoryImportService
                 // Guardar fila normalizada para el commit (sin duplicados ya descartados)
                 if ($serialState !== 'DUPLICATE') {
                     [$storageCap, $storageType] = $this->parseStorage($rawDisk);
+                    $cpu = $this->normalizeHardwareText($rawCpu);
+                    $ramGb = $this->parseRamGb($rawRam);
+                    $gpu = $this->normalizeGpu($rawVideo);
+
+                    $matchedForVar = $modelGroups[$groupKey]['product_id']
+                        ? $dbProductsById->get($modelGroups[$groupKey]['product_id'])
+                        : null;
+                    $requiresSpecs = $matchedForVar?->category ? (bool) $matchedForVar->category->requires_specs : true;
+
+                    $varAttrs = $requiresSpecs
+                        ? [
+                            'cpu' => $cpu,
+                            'ram_gb' => $ramGb,
+                            'storage_capacity' => $storageCap,
+                            'storage_type' => $storageType,
+                            'gpu' => $gpu,
+                        ]
+                        : [];
+                    $varSignature = ProductVariant::makeSignature($this->variantService->normalize($varAttrs));
+                    $variantKey = "{$groupKey}::{$varSignature}";
+
+                    if (! isset($variantGroups[$variantKey])) {
+                        $variantGroups[$variantKey] = [
+                            'variant_key' => $variantKey,
+                            'group_key' => $groupKey,
+                            'product_id' => $modelGroups[$groupKey]['product_id'],
+                            'matched_product_name' => $modelGroups[$groupKey]['matched_product_name'],
+                            'brand_raw' => $modelGroups[$groupKey]['brand_raw'],
+                            'model_raw' => $modelGroups[$groupKey]['model_raw'],
+                            'requires_specs' => $requiresSpecs,
+                            'cpu' => $requiresSpecs ? $cpu : null,
+                            'ram_gb' => $requiresSpecs ? $ramGb : null,
+                            'storage_capacity' => $requiresSpecs ? $storageCap : null,
+                            'storage_type' => $requiresSpecs ? $storageType : null,
+                            'gpu' => $requiresSpecs ? $gpu : null,
+                            'units_count' => 0,
+                            'raw_prices' => ['A' => [], 'B' => [], 'C' => [], 'D' => []],
+                        ];
+                    }
+                    $variantGroups[$variantKey]['units_count']++;
+                    if ($rawPrice !== null && $rawPrice > 0) {
+                        $variantGroups[$variantKey]['raw_prices'][$grade][] = (float) $rawPrice;
+                    }
+
                     $rows[] = [
                         'sheet' => $sheetName,
                         'row' => $row,
                         'group_key' => $groupKey,
+                        'variant_key' => $variantKey,
                         'location_key' => $locationKey,
                         'serial' => $cleanSerial,
                         'serial_alias' => $serialAlias,
@@ -243,11 +289,11 @@ class InitialInventoryImportService
                         'status' => $status,
                         'details' => $rawDetails !== '' ? mb_substr($rawDetails, 0, 1000) : null,
                         'price' => $rawPrice,
-                        'cpu' => $this->normalizeHardwareText($rawCpu),
-                        'ram_gb' => $this->parseRamGb($rawRam),
+                        'cpu' => $cpu,
+                        'ram_gb' => $ramGb,
                         'storage_capacity' => $storageCap,
                         'storage_type' => $storageType,
-                        'gpu' => $this->normalizeGpu($rawVideo),
+                        'gpu' => $gpu,
                     ];
                 }
             }
@@ -277,6 +323,75 @@ class InitialInventoryImportService
 
         $locationsList = array_values($locationMap);
 
+        // Detectar posibles variantes duplicadas (mismo modelo + misma RAM + mismo disco) y calcular precios modales por CAT
+        $coreBuckets = [];
+        foreach ($variantGroups as $vKey => $vg) {
+            if (! $vg['requires_specs']) {
+                continue;
+            }
+            $core = $vg['group_key'].'::'.($vg['ram_gb'] ?? '0').'::'.strtoupper(trim(($vg['storage_capacity'] ?? '').' '.($vg['storage_type'] ?? '')));
+            $coreBuckets[$core][] = $vKey;
+        }
+        $possibleDupKeys = [];
+        foreach ($coreBuckets as $keys) {
+            if (count($keys) > 1) {
+                foreach ($keys as $k) {
+                    $possibleDupKeys[$k] = true;
+                }
+            }
+        }
+
+        $variantList = [];
+        foreach ($variantGroups as $vKey => $vg) {
+            $pricesByGrade = [];
+            $hasDispersion = false;
+            foreach (['A', 'B', 'C', 'D'] as $g) {
+                $pList = $vg['raw_prices'][$g] ?? [];
+                if (empty($pList)) {
+                    $pricesByGrade[$g] = null;
+                    continue;
+                }
+                $freq = [];
+                foreach ($pList as $pv) {
+                    $pk = number_format($pv, 2, '.', '');
+                    $freq[$pk] = ($freq[$pk] ?? 0) + 1;
+                }
+                uksort($freq, function ($ka, $kb) use ($freq) {
+                    if ($freq[$ka] !== $freq[$kb]) {
+                        return $freq[$kb] <=> $freq[$ka];
+                    }
+
+                    return (float) $kb <=> (float) $ka;
+                });
+                $modalPrice = (float) array_key_first($freq);
+                $uniqueCount = count($freq);
+                if ($uniqueCount > 1) {
+                    $hasDispersion = true;
+                }
+                $pricesByGrade[$g] = [
+                    'modal' => $modalPrice,
+                    'unique_count' => $uniqueCount,
+                ];
+            }
+
+            unset($vg['raw_prices']);
+            $vg['prices_by_grade'] = $pricesByGrade;
+            $vg['has_price_dispersion'] = $hasDispersion;
+            $vg['possible_duplicate'] = isset($possibleDupKeys[$vKey]);
+            $variantList[] = $vg;
+        }
+
+        usort($variantList, function ($a, $b) {
+            $dupA = $a['possible_duplicate'] ? 0 : 1;
+            $dupB = $b['possible_duplicate'] ? 0 : 1;
+            if ($dupA !== $dupB) {
+                return $dupA <=> $dupB;
+            }
+            $mCmp = strcmp((string) ($a['matched_product_name'] ?? $a['model_raw']), (string) ($b['matched_product_name'] ?? $b['model_raw']));
+
+            return $mCmp !== 0 ? $mCmp : ($b['units_count'] <=> $a['units_count']);
+        });
+
         // Guardar archivo temporal de staging para commit rápido
         $stagingToken = (string) Str::uuid();
         $stagingPayload = [
@@ -301,12 +416,15 @@ class InitialInventoryImportService
                 'total_missing_serials' => $totalMissingSerials,
                 'total_slash_aliases' => $totalSlashAliases,
                 'total_model_groups' => count($groupList),
+                'total_variant_groups' => count($variantList),
+                'possible_duplicate_variants' => count(array_filter($variantList, fn ($v) => $v['possible_duplicate'])),
                 'unmatched_groups' => count(array_filter($groupList, fn ($g) => $g['product_id'] === null)),
                 'by_sheet' => $bySheet,
                 'by_status' => $byStatus,
             ],
             'branch_mappings' => $locationsList,
             'model_groups' => $groupList,
+            'variant_groups' => $variantList,
             'sample_warnings' => $sampleWarnings,
         ];
     }
@@ -330,6 +448,33 @@ class InitialInventoryImportService
         $staging = json_decode((string) Storage::disk('local')->get($stagingPath), true);
         $rows = $staging['rows'] ?? [];
         $defaultLocations = $staging['default_locations'] ?? [];
+
+        // Aplicar overrides manuales de variantes editados en la Tab 2 del Staging (permite fusionar textos distintos antes del commit)
+        $variantOverrides = is_array($data['variant_overrides'] ?? null) ? $data['variant_overrides'] : [];
+        if (! empty($variantOverrides)) {
+            foreach ($rows as &$r) {
+                $vKey = $r['variant_key'] ?? null;
+                if ($vKey !== null && isset($variantOverrides[$vKey]) && is_array($variantOverrides[$vKey])) {
+                    $ov = $variantOverrides[$vKey];
+                    if (array_key_exists('cpu', $ov)) {
+                        $r['cpu'] = $ov['cpu'] !== null && trim((string) $ov['cpu']) !== '' ? mb_substr(trim((string) $ov['cpu']), 0, 120) : null;
+                    }
+                    if (array_key_exists('ram_gb', $ov)) {
+                        $r['ram_gb'] = is_numeric($ov['ram_gb']) && (int) $ov['ram_gb'] > 0 ? (int) $ov['ram_gb'] : null;
+                    }
+                    if (array_key_exists('storage_capacity', $ov)) {
+                        $r['storage_capacity'] = $ov['storage_capacity'] !== null && trim((string) $ov['storage_capacity']) !== '' ? strtoupper(trim((string) $ov['storage_capacity'])) : null;
+                    }
+                    if (array_key_exists('storage_type', $ov)) {
+                        $r['storage_type'] = $ov['storage_type'] !== null && trim((string) $ov['storage_type']) !== '' ? trim((string) $ov['storage_type']) : null;
+                    }
+                    if (array_key_exists('gpu', $ov)) {
+                        $r['gpu'] = $ov['gpu'] !== null && trim((string) $ov['gpu']) !== '' ? mb_substr(trim((string) $ov['gpu']), 0, 120) : null;
+                    }
+                }
+            }
+            unset($r);
+        }
 
         // Mapa de decisiones del usuario por group_key
         $groupDecisions = [];

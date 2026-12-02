@@ -27,6 +27,7 @@ const stagingToken = ref(null)
 const summary = ref(null)
 const branchMappings = ref([])
 const modelGroups = ref([])
+const variantGroups = ref([])
 const sampleWarnings = ref([])
 
 // Opciones de migración
@@ -36,6 +37,11 @@ const syncVariantPrices = ref(true)
 // Filtros pestaña modelos
 const modelSearch = ref('')
 const modelFilter = ref('ALL') // ALL, UNMATCHED, MATCHED
+
+// Filtros pestaña variantes
+const variantSearch = ref('')
+const variantFilter = ref('ALL') // ALL, DUPLICATES, DISPERSION
+const storageTypeOptions = ['SSD NVMe', 'SSD SATA', 'HDD', 'eMMC']
 
 // Catálogo remoto de fichas técnicas
 const remoteProducts = ref([])
@@ -149,6 +155,14 @@ const analyzeExcel = async () => {
       summary.value = res.data.summary
       branchMappings.value = res.data.branch_mappings || []
       modelGroups.value = res.data.model_groups || []
+      variantGroups.value = (res.data.variant_groups || []).map(v => ({
+        ...v,
+        _orig_cpu: v.cpu,
+        _orig_ram_gb: v.ram_gb,
+        _orig_storage_capacity: v.storage_capacity,
+        _orig_storage_type: v.storage_type,
+        _orig_gpu: v.gpu,
+      }))
       sampleWarnings.value = res.data.sample_warnings || []
       await fetchProducts('')
       currentStep.value = 2
@@ -183,6 +197,37 @@ const filteredGroups = computed(() => {
   }
   return list
 })
+
+const filteredVariants = computed(() => {
+  let list = variantGroups.value
+  if (variantFilter.value === 'DUPLICATES') {
+    list = list.filter(v => v.possible_duplicate)
+  } else if (variantFilter.value === 'DISPERSION') {
+    list = list.filter(v => v.has_price_dispersion)
+  }
+  if (variantSearch.value.trim()) {
+    const q = variantSearch.value.trim().toLowerCase()
+    list = list.filter(v =>
+      v.model_raw?.toLowerCase().includes(q)
+      || v.matched_product_name?.toLowerCase().includes(q)
+      || v.cpu?.toLowerCase().includes(q)
+      || v.gpu?.toLowerCase().includes(q),
+    )
+  }
+  return list
+})
+
+const possibleDupVariantsCount = computed(() => {
+  return variantGroups.value.filter(v => v.possible_duplicate).length
+})
+
+const isVariantEdited = v => {
+  return v.cpu !== v._orig_cpu
+    || Number(v.ram_gb || 0) !== Number(v._orig_ram_gb || 0)
+    || v.storage_capacity !== v._orig_storage_capacity
+    || v.storage_type !== v._orig_storage_type
+    || v.gpu !== v._orig_gpu
+}
 
 const unmatchedToImport = computed(() => {
   return modelGroups.value.filter(g => g.action === 'IMPORT' && !g.product_id)
@@ -241,11 +286,25 @@ const commitImport = async () => {
       if (m.branch_id) branchOverrides[m.location_key] = m.branch_id
     })
 
+    const variantOverrides = {}
+    variantGroups.value.forEach(v => {
+      if (v.requires_specs && isVariantEdited(v)) {
+        variantOverrides[v.variant_key] = {
+          cpu: v.cpu || null,
+          ram_gb: v.ram_gb ? Number(v.ram_gb) : null,
+          storage_capacity: v.storage_capacity || null,
+          storage_type: v.storage_type || null,
+          gpu: v.gpu || null,
+        }
+      }
+    })
+
     const payload = {
       staging_token: stagingToken.value,
       generate_internal_serials: generateInternalSerials.value,
       sync_variant_prices: syncVariantPrices.value,
       branch_overrides: branchOverrides,
+      variant_overrides: variantOverrides,
       groups: modelGroups.value.map(g => ({
         group_key: g.group_key,
         action: g.action,
@@ -277,9 +336,12 @@ const resetAll = () => {
   summary.value = null
   branchMappings.value = []
   modelGroups.value = []
+  variantGroups.value = []
   sampleWarnings.value = []
   modelSearch.value = ''
   modelFilter.value = 'ALL'
+  variantSearch.value = ''
+  variantFilter.value = 'ALL'
 }
 
 const closeDialog = () => {
@@ -441,6 +503,18 @@ const closeDialog = () => {
             <VIcon start icon="ri-computer-line" />
             Modelos y Fichas ({{ modelGroups.length }})
           </VTab>
+          <VTab value="variants">
+            <VIcon start icon="ri-cpu-line" />
+            Variantes por Modelo ({{ variantGroups.length }})
+            <VChip
+              v-if="possibleDupVariantsCount > 0"
+              size="x-small"
+              color="warning"
+              class="ms-1"
+            >
+              {{ possibleDupVariantsCount }}
+            </VChip>
+          </VTab>
           <VTab value="locations">
             <VIcon start icon="ri-map-pin-line" />
             Sucursales y Estados ({{ branchMappings.length }})
@@ -556,7 +630,154 @@ const closeDialog = () => {
             </VCard>
           </VWindowItem>
 
-          <!-- TAB 2: UBICACIONES Y ESTADOS POR COLOR -->
+          <!-- TAB 2: VARIANTES POR MODELO Y TARIFARIO (NIVEL 2) -->
+          <VWindowItem value="variants">
+            <VRow class="mb-2" align="center">
+              <VCol cols="12" md="5">
+                <VTextField
+                  v-model="variantSearch"
+                  placeholder="Filtrar por modelo, CPU o GPU..."
+                  density="compact"
+                  prepend-inner-icon="ri-search-line"
+                  clearable
+                  hide-details
+                />
+              </VCol>
+              <VCol cols="12" md="7" class="d-flex justify-md-end align-center flex-wrap gap-2">
+                <VBtnToggle v-model="variantFilter" mandatory density="compact" variant="outlined" color="primary">
+                  <VBtn value="ALL" size="small">Todas ({{ variantGroups.length }})</VBtn>
+                  <VBtn value="DUPLICATES" size="small" color="warning">
+                    Posibles Duplicadas ({{ possibleDupVariantsCount }})
+                  </VBtn>
+                  <VBtn value="DISPERSION" size="small" color="info">
+                    Precios Dispersos
+                  </VBtn>
+                </VBtnToggle>
+              </VCol>
+            </VRow>
+
+            <VAlert type="info" variant="tonal" density="compact" class="mb-2 text-caption">
+              Estas son las <strong>Variantes Técnicas (Nivel 2)</strong> que se crearán automáticamente por modelo. Si dos filas tienen el mismo hardware escrito diferente (ej. <code>I5 8VA</code> vs <code>CORE I5 8VA</code>), edítalas para que coincidan y el sistema las <strong>fusionará en 1 sola variante</strong> al confirmar.
+            </VAlert>
+
+            <VCard variant="outlined">
+              <VTable density="compact" height="310px" fixed-header class="text-no-wrap">
+                <thead>
+                  <tr>
+                    <th style="min-width: 210px;">MODELO / FICHA</th>
+                    <th style="min-width: 150px;">CPU</th>
+                    <th style="width: 85px;">RAM (GB)</th>
+                    <th style="width: 105px;">CAPACIDAD</th>
+                    <th style="width: 130px;">TIPO DISCO</th>
+                    <th style="min-width: 125px;">GPU</th>
+                    <th class="text-center" style="width: 70px;">UDS.</th>
+                    <th style="min-width: 170px;">TARIFARIO MODA (CAT)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="v in filteredVariants" :key="v.variant_key">
+                    <td class="py-1">
+                      <div class="font-weight-bold text-body-2">
+                        {{ v.matched_product_name || v.model_raw }}
+                      </div>
+                      <div class="d-flex gap-1 mt-1">
+                        <VChip v-if="v.possible_duplicate" size="x-small" color="warning" variant="flat">
+                          Posible duplicada
+                        </VChip>
+                        <VChip v-if="isVariantEdited(v)" size="x-small" color="primary" variant="tonal">
+                          Editada
+                        </VChip>
+                        <VChip v-if="!v.requires_specs" size="x-small" color="secondary" variant="tonal">
+                          Configuración única
+                        </VChip>
+                      </div>
+                    </td>
+
+                    <template v-if="v.requires_specs">
+                      <td class="py-1">
+                        <VTextField
+                          v-model="v.cpu"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          placeholder="Sin CPU"
+                        />
+                      </td>
+                      <td class="py-1">
+                        <VTextField
+                          v-model.number="v.ram_gb"
+                          type="number"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          placeholder="-"
+                        />
+                      </td>
+                      <td class="py-1">
+                        <VTextField
+                          v-model="v.storage_capacity"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          placeholder="256GB"
+                        />
+                      </td>
+                      <td class="py-1">
+                        <VSelect
+                          v-model="v.storage_type"
+                          :items="storageTypeOptions"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          clearable
+                          placeholder="-"
+                        />
+                      </td>
+                      <td class="py-1">
+                        <VTextField
+                          v-model="v.gpu"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          placeholder="Integrada"
+                        />
+                      </td>
+                    </template>
+                    <td v-else colspan="5" class="text-caption text-medium-emphasis">
+                      Categoría sin especificaciones de hardware (ej. Monitor) — se crea 1 variante estándar.
+                    </td>
+
+                    <td class="text-center font-weight-bold">
+                      {{ v.units_count }}
+                    </td>
+                    <td class="text-caption">
+                      <div class="d-flex flex-wrap gap-1">
+                        <template v-for="g in ['A', 'B', 'C', 'D']" :key="g">
+                          <VChip
+                            v-if="v.prices_by_grade?.[g]"
+                            size="x-small"
+                            :color="v.prices_by_grade[g].unique_count > 1 ? 'warning' : 'success'"
+                            variant="tonal"
+                            :title="v.prices_by_grade[g].unique_count > 1 ? 'Hay precios distintos en el Excel; se usará la moda en el tarifario y las excepciones en price_override' : 'Precio uniforme en el Excel'"
+                          >
+                            {{ g }}: {{ v.prices_by_grade[g].modal }}
+                            <span v-if="v.prices_by_grade[g].unique_count > 1">*</span>
+                          </VChip>
+                        </template>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr v-if="filteredVariants.length === 0">
+                    <td colspan="8" class="text-center py-6 text-medium-emphasis">
+                      No se encontraron variantes con los filtros aplicados.
+                    </td>
+                  </tr>
+                </tbody>
+              </VTable>
+            </VCard>
+          </VWindowItem>
+
+          <!-- TAB 3: UBICACIONES Y ESTADOS POR COLOR -->
           <VWindowItem value="locations">
             <VRow>
               <VCol cols="12" md="7">
