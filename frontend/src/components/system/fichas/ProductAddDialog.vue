@@ -44,7 +44,7 @@ const toast = useMaterializeToast()
 
 const onModelNameInput = (val) => {
   const upper = val ? val.toUpperCase() : "";
-  model_name.value = upper;
+  model_siname.value = upper;
 };
 
 // Galería de fotos adicionales del chasis (hasta 4 fotos)
@@ -133,6 +133,9 @@ const generateWithAI = async () => {
       aiResult.value = data
       if (data.canonical_model && (!model_name.value || model_name.value.length < data.canonical_model.length)) {
         model_name.value = data.canonical_model
+      }
+      if (data.commercial_tier && tiers.includes(data.commercial_tier)) {
+        commercial_tier.value = data.commercial_tier
       }
       if (data.commercial_description) {
         commercial_description.value = data.commercial_description

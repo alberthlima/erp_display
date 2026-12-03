@@ -419,6 +419,7 @@ class ProductController extends Controller
                             'message' => 'Ficha técnica enriquecida con éxito mediante IA (n8n).',
                             'data' => [
                                 'canonical_model' => $payload['canonical_model'] ?? $modelName,
+                                'commercial_tier' => $this->normalizeCommercialTier($payload['commercial_tier'] ?? null, $payload['canonical_model'] ?? $modelName),
                                 'commercial_description' => $payload['commercial_description'],
                                 'specs' => $cleanSpecs,
                                 'official_url' => $payload['official_url'] ?? ('https://www.google.com/search?q='.urlencode("{$brandName} {$modelName}").'&ie=UTF-8'),
@@ -533,6 +534,7 @@ class ProductController extends Controller
         return response()->json([
             'message' => 'Ficha sugerida generada con éxito.',
             'data' => [
+                'commercial_tier' => $this->normalizeCommercialTier(null, $modelName),
                 'commercial_description' => $description,
                 'specs' => $specs,
                 'official_url' => $officialUrl,
@@ -542,6 +544,53 @@ class ProductController extends Controller
                 'source' => 'fallback',
             ],
         ]);
+    }
+
+    /**
+     * Normaliza o infiere la gama comercial oficial dentro de las 4 opciones del ERP.
+     */
+    private function normalizeCommercialTier(?string $rawTier, string $modelName): string
+    {
+        $allowed = [
+            'Entrada / Económica',
+            'Media / Corporativa',
+            'Alta / Workstation',
+            'Gamer',
+        ];
+
+        if ($rawTier !== null && trim($rawTier) !== '') {
+            $clean = trim($rawTier);
+            foreach ($allowed as $tier) {
+                if (mb_strtolower($tier) === mb_strtolower($clean)) {
+                    return $tier;
+                }
+            }
+            if (preg_match('/gamer|gaming/i', $clean)) {
+                return 'Gamer';
+            }
+            if (preg_match('/alta|workstation|profesional|ejecutiva/i', $clean)) {
+                return 'Alta / Workstation';
+            }
+            if (preg_match('/entrada|econ[oó]mica|b[aá]sica/i', $clean)) {
+                return 'Entrada / Económica';
+            }
+            if (preg_match('/media|corporativa|empresarial/i', $clean)) {
+                return 'Media / Corporativa';
+            }
+        }
+
+        // Inferencia de respaldo según familia/modelo
+        if (preg_match('/\b(rog|legion|alienware|omen|predator|nitro|tuf|victus|msi\s+gf|144\s*hz|gaming)\b/i', $modelName)) {
+            return 'Gamer';
+        }
+        if (preg_match('/\b(zbook|precision|thinkpad\s+p\d|x1\s+carbon|x1\s+extreme|macbook\s+pro|imac\s+pro|mac\s+pro|ultrasharp|xps|spectre|4k|uhd)\b/i', $modelName)) {
+            return 'Alta / Workstation';
+        }
+        if (preg_match('/\b(chromebook|celeron|pentium|latitude\s+3\d{3}|e19\d{2}|e20\d{2}|va19|la19)\b/i', $modelName)) {
+            return 'Entrada / Económica';
+        }
+
+        return 'Media / Corporativa';
     }
 
     /**

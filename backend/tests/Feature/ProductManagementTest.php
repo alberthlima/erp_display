@@ -175,6 +175,8 @@ class ProductManagementTest extends TestCase
 
     public function test_ai_suggest_generates_specifications_and_official_links(): void
     {
+        config()->set('services.n8n.enrich_webhook_url', null);
+
         $admin = $this->createAdminUser();
         $category = $this->laptopCategory();
         $brand = \App\Models\Brand::create(['name' => 'Lenovo', 'slug' => 'lenovo']);
@@ -226,6 +228,7 @@ class ProductManagementTest extends TestCase
                 'success' => true,
                 'data' => [
                     'canonical_model' => 'Latitude 5420',
+                    'commercial_tier' => 'Alta / Workstation',
                     'commercial_description' => 'Descripción oficial corporativa Dell Latitude 5420.',
                     'official_url' => 'https://www.dell.com/latitude-5420',
                     'specs' => [
@@ -247,6 +250,7 @@ class ProductManagementTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('data.source', 'n8n_ai')
             ->assertJsonPath('data.canonical_model', 'Latitude 5420')
+            ->assertJsonPath('data.commercial_tier', 'Alta / Workstation')
             ->assertJsonPath('data.specs.screen_size', '14.0"')
             ->assertJsonPath('data.specs.is_touch', true)
             ->assertJsonPath('data.specs.ports', ['HDMI']);
