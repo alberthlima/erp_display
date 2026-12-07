@@ -21,3 +21,6 @@ frontend/tsx-0/
 .phpunit.cache/
 .vscode/
 
+# Database backups
+backups/
+

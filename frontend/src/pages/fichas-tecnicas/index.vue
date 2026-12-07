@@ -300,12 +300,6 @@ definePage({
                     >
                       {{ item.sku_base }}
                     </span>
-                    <span
-                      v-if="item.commercial_tier"
-                      class="text-caption text-medium-emphasis"
-                    >
-                      • {{ item.commercial_tier }}
-                    </span>
                   </div>
                 </div>
               </template>

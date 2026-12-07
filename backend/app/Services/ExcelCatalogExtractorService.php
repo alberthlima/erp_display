@@ -43,6 +43,8 @@ class ExcelCatalogExtractorService
         $spreadsheet = $reader->load($filePath);
 
         $sheetNames = $spreadsheet->getSheetNames();
+        $includedSheets = [];
+        $skippedSheets = [];
         $totalRowsRead = 0;
 
         // Cargar marcas y categorías existentes de la base de datos
@@ -58,10 +60,20 @@ class ExcelCatalogExtractorService
             $worksheet = $spreadsheet->getSheetByName($sheetName);
             if (!$worksheet) continue;
 
+            if ($skipReason = $this->shouldSkipSheet($sheetName, $worksheet)) {
+                $skippedSheets[] = [
+                    'name' => $sheetName,
+                    'reason' => $skipReason,
+                ];
+                continue;
+            }
+
             $highestRow = $worksheet->getHighestDataRow();
             $highestColumn = $worksheet->getHighestDataColumn();
 
             if ($highestRow < 2) continue;
+
+            $includedSheets[] = $sheetName;
 
             // Buscar encabezados en las primeras 5 filas (alineado con InitialInventoryImportService)
             $headerRow = null;
@@ -162,6 +174,7 @@ class ExcelCatalogExtractorService
         $totalGroupedVariations = 0;
         $totalAlreadyInDb = 0;
         $totalNew = 0;
+        $totalObserved = 0;
 
         $index = 1;
         foreach ($clusters as $key => $cluster) {
@@ -190,10 +203,20 @@ class ExcelCatalogExtractorService
                 $totalGroupedVariations++;
             }
 
+            $observationReason = $existingProduct
+                ? null
+                : $this->detectModelObservation($mostFrequentRaw, $cluster['detected_brand_raw'], $matchedBrand);
+
             $status = 'NEW';
+            $defaultAction = 'CREATE';
             if ($existingProduct) {
                 $status = 'EXISTING';
+                $defaultAction = 'IGNORE';
                 $totalAlreadyInDb++;
+            } elseif ($observationReason !== null) {
+                $status = 'OBSERVED';
+                $defaultAction = 'IGNORE'; // No ensuciar el catálogo con modelos observados por defecto
+                $totalObserved++;
             } elseif ($hasMultipleVariations) {
                 $status = 'GROUPED';
                 $totalNew++;
@@ -224,28 +247,33 @@ class ExcelCatalogExtractorService
                 'common_processors' => array_keys(array_slice($cluster['processors'], 0, 3, true)),
                 'already_exists' => (bool)$existingProduct,
                 'existing_product_id' => $existingProduct?->id,
+                'is_observed' => $observationReason !== null,
+                'observation_reason' => $observationReason,
                 'status' => $status,
-                'action' => $existingProduct ? 'IGNORE' : 'CREATE', // Por defecto si existe no duplicar
+                'action' => $defaultAction,
             ];
         }
 
-        // Ordenar: primero los agrupados (requieren atención), luego nuevos, luego existentes
+        // Ordenar: primero agrupados, luego nuevos limpios, luego observados, luego existentes
         usort($stagedItems, function ($a, $b) {
-            $priority = ['GROUPED' => 1, 'NEW' => 2, 'EXISTING' => 3];
-            $pA = $priority[$a['status']] ?? 4;
-            $pB = $priority[$b['status']] ?? 4;
+            $priority = ['GROUPED' => 1, 'NEW' => 2, 'OBSERVED' => 3, 'EXISTING' => 4];
+            $pA = $priority[$a['status']] ?? 5;
+            $pB = $priority[$b['status']] ?? 5;
             if ($pA !== $pB) return $pA <=> $pB;
             return $b['total_units'] <=> $a['total_units'];
         });
 
         return [
             'summary' => [
-                'total_sheets' => count($sheetNames),
-                'sheet_names' => $sheetNames,
+                'total_sheets' => count($includedSheets),
+                'total_sheets_in_file' => count($sheetNames),
+                'sheet_names' => $includedSheets,
+                'skipped_sheets' => $skippedSheets,
                 'total_rows_read' => $totalRowsRead,
                 'total_unique_clusters' => count($stagedItems),
                 'total_grouped_variations' => $totalGroupedVariations,
                 'total_already_in_db' => $totalAlreadyInDb,
+                'total_observed' => $totalObserved,
                 'total_new_to_create' => $totalNew,
             ],
             'items' => $stagedItems,
@@ -263,6 +291,12 @@ class ExcelCatalogExtractorService
 
         DB::beginTransaction();
         try {
+            $dbProducts = Product::with('brand:id,name')
+                ->select('id', 'model_name', 'sku_base', 'slug', 'brand_id', 'category_id')
+                ->get();
+            $brandsById = Brand::all()->keyBy('id');
+            $seenBatchKeys = [];
+
             foreach ($items as $item) {
                 $action = $item['action'] ?? 'CREATE';
 
@@ -286,8 +320,30 @@ class ExcelCatalogExtractorService
                     continue;
                 }
 
+                $brand = $brandsById->get($brandId) ?? Brand::find($brandId);
+                $brandName = (string) ($brand?->name ?? '');
+
+                // Escudo anti-duplicados: verificar contra BD existente y contra el mismo lote
+                $existing = $this->findExistingProduct($modelName, (int) $brandId, $brandName, $dbProducts);
+                if ($existing) {
+                    $skipped[] = [
+                        'model_name' => $modelName,
+                        'reason' => "Ya existe en el catálogo (#{$existing->id} {$existing->model_name})",
+                    ];
+                    continue;
+                }
+
+                $batchKey = $brandId.'::'.$this->generateClusterKey($brandName, $this->cleanModelString($modelName, $brandName));
+                if (isset($seenBatchKeys[$batchKey])) {
+                    $skipped[] = [
+                        'model_name' => $modelName,
+                        'reason' => 'Duplicado detectado dentro de la misma importación',
+                    ];
+                    continue;
+                }
+                $seenBatchKeys[$batchKey] = true;
+
                 // Generar SKU Base
-                $brand = Brand::find($brandId);
                 $brandPrefix = $brand ? strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $brand->name), 0, 4)) . '-' : '';
                 $cleanModelSlug = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '-', $modelName), '-'));
                 $skuBase = $brandPrefix . $cleanModelSlug;
@@ -335,6 +391,9 @@ class ExcelCatalogExtractorService
                     'model_name' => $product->model_name,
                     'sku_base' => $product->sku_base,
                 ];
+
+                $product->setRelation('brand', $brand);
+                $dbProducts->push($product);
             }
 
             DB::commit();
@@ -352,6 +411,64 @@ class ExcelCatalogExtractorService
             DB::rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * Determina si una pestaña del Excel NO corresponde a stock activo de Bolivia
+     * (Adelantos, Perú, Extravíos, Extras/Obsequios). Retorna el motivo o null si debe procesarse.
+     */
+    public function shouldSkipSheet(string $sheetName, $worksheet): ?string
+    {
+        $nameUpper = strtoupper(trim($sheetName));
+
+        if (preg_match('/^A\.\s*/', $nameUpper) || str_contains($nameUpper, 'ADELANTO')) {
+            return 'Planilla de Adelantos (reservas)';
+        }
+        if (preg_match('/^PER[UÚ]\b/u', $nameUpper)) {
+            return 'Inventario Perú (otra moneda)';
+        }
+        if (preg_match('/\bE$/', $nameUpper) || str_contains($nameUpper, 'EXTRAVI')) {
+            return 'Equipos extraviados';
+        }
+        if (preg_match('/^(EXTRAS|OBSEQUIO|VENTA|RESUMEN)/', $nameUpper)) {
+            return 'Hoja auxiliar (obsequios/ventas/resumen)';
+        }
+
+        // Detectar por título en fila 1 (por si renombran la pestaña de Adelantos)
+        $firstCell = strtoupper(trim((string) $worksheet->getCell('A1')->getValue()));
+        if (str_contains($firstCell, 'PLANILLA DE ADELANTOS')) {
+            return 'Planilla de Adelantos (reservas)';
+        }
+
+        return null;
+    }
+
+    /**
+     * Detecta si un modelo del Excel está sucio/observado y no debería crearse automáticamente.
+     */
+    protected function detectModelObservation(string $rawModel, string $rawBrand, ?Brand $matchedBrand): ?string
+    {
+        $reasons = [];
+
+        if (strlen($rawModel) < 4) {
+            $reasons[] = "Modelo demasiado corto ('{$rawModel}')";
+        }
+        if (preg_match('/(revisar|sin modelo|generico|\bplg\b|pulgada|\/)/i', $rawModel)) {
+            $reasons[] = 'Nombre genérico o por revisar (pulgadas/barra)';
+        }
+        if (preg_match('/^(monitor|laptop|pc |cpu |tablet)\b/i', $rawModel)) {
+            $reasons[] = 'Incluye tipo de equipo como prefijo';
+        }
+        if (preg_match('/^\d+\s*(equipos?|combos?|unidades?)\b/i', $rawModel)) {
+            $reasons[] = 'Texto de lote/combo, no es un modelo';
+        }
+        if (trim($rawBrand) === '') {
+            $reasons[] = 'Falta la marca';
+        } elseif (! $matchedBrand) {
+            $reasons[] = "Marca '{$rawBrand}' no registrada en catálogo";
+        }
+
+        return empty($reasons) ? null : implode(' | ', $reasons);
     }
 
     /**

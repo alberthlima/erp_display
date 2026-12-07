@@ -479,6 +479,22 @@ const closeDialog = () => {
           </VCol>
         </VRow>
 
+        <!-- Alerta de hojas omitidas automáticamente -->
+        <VAlert
+          v-if="summary?.skipped_sheets?.length"
+          type="info"
+          variant="tonal"
+          density="compact"
+          class="mb-3"
+        >
+          <div class="text-body-2">
+            <strong>{{ (summary.included_sheets || []).length }} hojas de inventario Bolivia leídas</strong>
+            ({{ (summary.included_sheets || []).join(', ') }}) ·
+            <strong>{{ summary.skipped_sheets.length }} hojas no-inventario omitidas automáticamente:</strong>
+            {{ summary.skipped_sheets.map(s => s.name).join(', ') }}
+          </div>
+        </VAlert>
+
         <!-- Opciones rápidas -->
         <div class="d-flex flex-wrap align-center gap-6 mb-3 px-2 py-1 border rounded">
           <VSwitch

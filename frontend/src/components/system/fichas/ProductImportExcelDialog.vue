@@ -135,11 +135,49 @@ const totalToCreate = computed(() => {
   return stagedItems.value.filter(item => item.action === 'CREATE').length
 })
 
+const normalizeModelKey = (brandId, modelName) => {
+  const clean = (modelName || '')
+    .toUpperCase()
+    .replace(/\b(GEN|GENERACION)\s*(\d+)/g, 'GEN$2')
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .sort()
+    .join(' ')
+  return `${brandId || '0'}::${clean}`
+}
+
+const duplicateStagingIds = computed(() => {
+  const seen = new Map()
+  const dupes = new Set()
+  for (const item of stagedItems.value) {
+    if (item.action !== 'CREATE')
+      continue
+    const key = normalizeModelKey(item.brand_id, item.canonical_model)
+    if (seen.has(key)) {
+      dupes.add(seen.get(key))
+      dupes.add(item.staging_id)
+    } else {
+      seen.set(key, item.staging_id)
+    }
+  }
+  return dupes
+})
+
 const commitImport = async () => {
   const itemsToCreate = stagedItems.value.filter(item => item.action === 'CREATE')
 
   if (itemsToCreate.length === 0) {
     toast.showError('No hay fichas seleccionadas con acción "Crear"', 'Validación')
+    return
+  }
+
+  if (duplicateStagingIds.value.size > 0) {
+    toast.showWarning(
+      'Hay modelos duplicados marcados como "Crear". Cambia los repetidos a "Omitir" antes de confirmar.',
+      'Duplicados detectados',
+    )
     return
   }
 
@@ -325,6 +363,22 @@ const closeDialog = () => {
             </VCol>
           </VRow>
 
+          <!-- Alerta de hojas omitidas automáticamente -->
+          <VAlert
+            v-if="summary?.skipped_sheets?.length"
+            type="info"
+            variant="tonal"
+            density="compact"
+            class="mb-4"
+          >
+            <div class="text-body-2">
+              <strong>{{ summary.total_sheets }} hojas de inventario Bolivia leídas</strong>
+              ({{ (summary.sheet_names || []).join(', ') }}) ·
+              <strong>{{ summary.skipped_sheets.length }} hojas no-inventario omitidas automáticamente:</strong>
+              {{ summary.skipped_sheets.map(s => s.name).join(', ') }}
+            </div>
+          </VAlert>
+
           <!-- Filtros de la tabla -->
           <VRow class="mb-3" align="center">
             <VCol cols="12" md="5" lg="4">
@@ -354,10 +408,13 @@ const closeDialog = () => {
                   ⚡ Agrupados ({{ summary?.total_grouped_variations || 0 }})
                 </VBtn>
                 <VBtn value="NEW" size="small" color="success" class="px-3 text-no-wrap">
-                  Nuevos
+                  Nuevos ({{ summary?.total_new_to_create || 0 }})
+                </VBtn>
+                <VBtn value="OBSERVED" size="small" color="error" class="px-3 text-no-wrap">
+                  Observados ({{ summary?.total_observed || 0 }})
                 </VBtn>
                 <VBtn value="EXISTING" size="small" color="secondary" class="px-3 text-no-wrap">
-                  Existentes
+                  Existentes ({{ summary?.total_already_in_db || 0 }})
                 </VBtn>
               </VBtnToggle>
             </VCol>
@@ -368,19 +425,31 @@ const closeDialog = () => {
             <VTable density="compact" class="text-no-wrap" height="420px" fixed-header>
               <thead>
                 <tr>
-                  <th style="width: 140px;">ESTADO / ALERTA</th>
+                  <th style="width: 155px;">ESTADO / ALERTA</th>
                   <th style="width: 280px;">MODELO CANÓNICO (EDITABLE)</th>
-                  <th style="width: 180px;">MARCA</th>
-                  <th style="width: 190px;">TIPO / CATEGORÍA</th>
-                  <th style="width: 100px;" class="text-center">UNIDADES</th>
-                  <th style="width: 130px;" class="text-center">ACCIÓN</th>
+                  <th style="width: 175px;">MARCA</th>
+                  <th style="width: 185px;">TIPO / CATEGORÍA</th>
+                  <th style="width: 95px;" class="text-center">UNIDADES</th>
+                  <th style="min-width: 155px;" class="text-center">ACCIÓN</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="item in filteredItems" :key="item.staging_id">
                   <!-- Estado / Alerta -->
                   <td>
-                    <template v-if="item.status === 'GROUPED'">
+                    <template v-if="item.status === 'OBSERVED'">
+                      <VChip size="small" color="error" variant="flat" class="font-weight-bold">
+                        Observado
+                      </VChip>
+                      <div
+                        v-if="item.observation_reason"
+                        class="text-caption text-error mt-1 text-wrap"
+                        style="max-width: 155px; line-height: 1.25;"
+                      >
+                        {{ item.observation_reason }}
+                      </div>
+                    </template>
+                    <template v-else-if="item.status === 'GROUPED'">
                       <VChip size="small" color="warning" variant="flat" class="font-weight-bold">
                         ⚡ Agrupado ({{ item.raw_variations.length }})
                       </VChip>
@@ -400,6 +469,15 @@ const closeDialog = () => {
                         Nuevo
                       </VChip>
                     </template>
+                    <VChip
+                      v-if="duplicateStagingIds.has(item.staging_id)"
+                      size="x-small"
+                      color="error"
+                      variant="outlined"
+                      class="mt-1 d-block"
+                    >
+                      Duplicado en lote
+                    </VChip>
                   </td>
 
                   <!-- Modelo Canónico Editable -->
@@ -457,11 +535,12 @@ const closeDialog = () => {
                       mandatory
                       density="compact"
                       variant="outlined"
+                      class="staging-action-toggle"
                     >
-                      <VBtn value="CREATE" size="x-small" color="success">
+                      <VBtn value="CREATE" size="x-small" color="success" class="px-2">
                         Crear
                       </VBtn>
-                      <VBtn value="IGNORE" size="x-small" color="secondary">
+                      <VBtn value="IGNORE" size="x-small" color="secondary" class="px-2">
                         Omitir
                       </VBtn>
                     </VBtnToggle>
@@ -513,7 +592,8 @@ const closeDialog = () => {
   height: auto !important;
 }
 
-:deep(.staging-filters-toggle .v-btn) {
+:deep(.staging-filters-toggle .v-btn),
+:deep(.staging-action-toggle .v-btn) {
   min-width: max-content !important;
   white-space: nowrap !important;
   flex: none !important;

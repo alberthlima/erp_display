@@ -612,11 +612,18 @@ class CatalogAuditExcelService
         }
 
         $summaryBySheet = [];
+        $skippedSheets = [];
         $totals = ['CORREGIR' => 0, 'REVISAR' => 0, 'NUEVO' => 0, 'OK' => 0];
+        $extractor = app(ExcelCatalogExtractorService::class);
 
         foreach ($spreadsheet->getSheetNames() as $sheetName) {
             $worksheet = $spreadsheet->getSheetByName($sheetName);
             if (! $worksheet) {
+                continue;
+            }
+
+            if ($skipReason = $extractor->shouldSkipSheet($sheetName, $worksheet)) {
+                $skippedSheets[$sheetName] = $skipReason;
                 continue;
             }
 
@@ -838,6 +845,19 @@ class CatalogAuditExcelService
             $grandTotal,
         ], null, "A{$sRow}");
         $summarySheet->getStyle("A{$sRow}:F{$sRow}")->getFont()->setBold(true);
+
+        if (! empty($skippedSheets)) {
+            $sRow += 2;
+            $summarySheet->fromArray([
+                ['HOJAS OMITIDAS AUTOMÁTICAMENTE (No corresponden a stock activo Bolivia)', 'MOTIVO'],
+            ], null, "A{$sRow}");
+            $this->styleHeaderRow($summarySheet, $sRow, 6);
+            $sRow++;
+            foreach ($skippedSheets as $skName => $skReason) {
+                $summarySheet->fromArray([$skName, $skReason], null, "A{$sRow}");
+                $sRow++;
+            }
+        }
 
         $legendStart = $sRow + 2;
         $summarySheet->fromArray([

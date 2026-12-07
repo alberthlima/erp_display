@@ -50,9 +50,12 @@ class InitialInventoryImportService
         $variantGroups = []; // "group_key::signature" => preview variant bucket
         $locationMap = []; // raw_location_key => { label, branch_id, count }
         $bySheet = [];
+        $includedSheets = [];
+        $skippedSheets = [];
         $byStatus = [];
         $sampleWarnings = [];
         $seenInFile = [];
+        $catalogExtractor = app(ExcelCatalogExtractorService::class);
 
         $totalRows = 0;
         $totalNewSerials = 0;
@@ -63,6 +66,14 @@ class InitialInventoryImportService
         foreach ($spreadsheet->getSheetNames() as $sheetName) {
             $worksheet = $spreadsheet->getSheetByName($sheetName);
             if (! $worksheet) {
+                continue;
+            }
+
+            if ($skipReason = $catalogExtractor->shouldSkipSheet($sheetName, $worksheet)) {
+                $skippedSheets[] = [
+                    'name' => $sheetName,
+                    'reason' => $skipReason,
+                ];
                 continue;
             }
 
@@ -88,6 +99,8 @@ class InitialInventoryImportService
             if ($headerRow === null) {
                 continue;
             }
+
+            $includedSheets[] = $sheetName;
 
             $sheetCount = 0;
 
@@ -419,6 +432,8 @@ class InitialInventoryImportService
                 'total_variant_groups' => count($variantList),
                 'possible_duplicate_variants' => count(array_filter($variantList, fn ($v) => $v['possible_duplicate'])),
                 'unmatched_groups' => count(array_filter($groupList, fn ($g) => $g['product_id'] === null)),
+                'included_sheets' => $includedSheets,
+                'skipped_sheets' => $skippedSheets,
                 'by_sheet' => $bySheet,
                 'by_status' => $byStatus,
             ],
@@ -836,6 +851,9 @@ class InitialInventoryImportService
             'DEPÓSITO C' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
             'ALMACEN' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
             'ALMACÉN' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
+            'DEPOSITO' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
+            'DEPÓSITO' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
+            'BAJAR' => ['codes' => ['DEP-C', 'DEP-1'], 'names' => ['CALATAYUD']],
             'DEPOSITO K' => ['codes' => ['DEP-K', 'DEP-2'], 'names' => ['KOLLASUYO']],
             'DEPÓSITO K' => ['codes' => ['DEP-K', 'DEP-2'], 'names' => ['KOLLASUYO']],
             'DEPOSITO 3' => ['codes' => ['DEP-3'], 'names' => ['EYZAGUIRRE']],
@@ -848,6 +866,10 @@ class InitialInventoryImportService
             'COCHABAMBA' => ['codes' => ['CBBA-1'], 'names' => ['COCHABAMBA']],
             'SCZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
             'SANTA CRUZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
+            'ALMACEN SCZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
+            'ALMACÉN SCZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
+            'DEPOSITO GLOBAL' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
+            'DEPÓSITO GLOBAL' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
         ];
 
         $hint = $hints[$upper] ?? null;
@@ -932,6 +954,9 @@ class InitialInventoryImportService
             if ($colATag === 'ENVIO' || $colATag === 'ENVÍO') {
                 return 'EN_TRANSITO';
             }
+            if (in_array($colATag, ['NO LISTO', 'SIN REVISAR', 'PENDIENTE', 'TESTEO'], true)) {
+                return 'EN_TESTEO';
+            }
             if (in_array($colATag, ['GARANTIA', 'GARANTÍA', 'E. GARANTÍA', 'E. GARANTIA', 'EG.T.'], true)) {
                 return 'USADO_POR_GARANTIA';
             }
@@ -963,18 +988,21 @@ class InitialInventoryImportService
         $upper = strtoupper(preg_replace('/\s+/', ' ', $firstLine));
 
         $invalidLiterals = [
-            '', '-', 'N/A', 'NA', 'S/N', 'SN', 'SIN REGISTRO', 'SIN SERIAL',
+            '', '-', 'N/A', 'NA', 'S/N', 'SN', 'SIN REGISTRO', 'SIN SERIAL', 'SIN SERIE',
+            'SIN SERIAL VISIBLE', 'FOTO MAL TOMADA', 'NO LEGIBLE', 'ILEGIBLE', 'BORROSO',
             'NO TIENE', 'NO VISIBLE', 'NO TIENE/NO VISIBLE', 'SERVICE TAG/SN',
         ];
         if (in_array($upper, $invalidLiterals, true)) {
             return ['', null, 'MISSING'];
         }
 
-        // Separar sufijos históricos tipo /G, /G2, /T (ej: 5CG02848XM/G -> serial=5CG02848XM, alias=5CG02848XM/G)
-        if (preg_match('/^(.+?)\/([A-Z0-9]{1,4})$/', $upper, $matches)) {
+        // Separar sufijos históricos tipo /G, /G2, /G-2, /T (incluyendo espacios antes de '/')
+        if (preg_match('/^(.+?)\s*\/\s*([A-Z0-9\-]{1,6})$/', $upper, $matches)) {
             $base = trim($matches[1]);
+            $suffix = trim($matches[2]);
             if ($base !== '' && ! in_array($base, $invalidLiterals, true)) {
-                return [mb_substr($base, 0, 100), mb_substr($upper, 0, 100), 'OK'];
+                $canonicalAlias = "{$base}/{$suffix}";
+                return [mb_substr($base, 0, 100), mb_substr($canonicalAlias, 0, 100), 'OK'];
             }
         }
 
@@ -1010,10 +1038,28 @@ class InitialInventoryImportService
         return $val > 0 ? $val : null;
     }
 
+    private function isHardwarePlaceholder(string $upper): bool
+    {
+        if ($upper === '' || $upper === '-' || $upper === '?') {
+            return true;
+        }
+
+        foreach ([
+            'NO APLICA', 'SIN REVISAR', 'SIN REGISTRO', 'SIN VERIFICAR',
+            'SIN PROCESADOR', 'SIN VIDEO', 'SIN GPU', 'SIN DATOS', 'POR REVISAR',
+        ] as $needle) {
+            if (str_contains($upper, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function parseRamGb(string $raw): ?int
     {
         $upper = strtoupper(trim($raw));
-        if ($upper === '' || str_contains($upper, 'NO APLICA') || str_contains($upper, 'SIN RAM')) {
+        if ($this->isHardwarePlaceholder($upper) || str_contains($upper, 'SIN RAM')) {
             return null;
         }
         if (preg_match('/(\d+)\s*MB/i', $upper)) {
@@ -1037,7 +1083,7 @@ class InitialInventoryImportService
     private function parseStorage(string $raw): array
     {
         $upper = strtoupper(trim($raw));
-        if ($upper === '' || str_contains($upper, 'NO APLICA') || str_contains($upper, 'SIN DISCO')) {
+        if ($this->isHardwarePlaceholder($upper) || str_contains($upper, 'SIN DISCO')) {
             return [null, null];
         }
 
@@ -1067,7 +1113,7 @@ class InitialInventoryImportService
     {
         $clean = trim(preg_replace('/\s+/', ' ', $raw));
         $upper = strtoupper($clean);
-        if ($clean === '' || str_contains($upper, 'NO APLICA') || $clean === '-' || preg_match('/^\d+(?:\.\d+)?\s*PLG$/i', $upper)) {
+        if ($this->isHardwarePlaceholder($upper) || preg_match('/^\d+(?:\.\d+)?\s*PLG$/i', $upper)) {
             return null;
         }
 
@@ -1078,7 +1124,7 @@ class InitialInventoryImportService
     {
         $clean = trim(preg_replace('/\s+/', ' ', $raw));
         $upper = strtoupper($clean);
-        if ($clean === '' || str_contains($upper, 'NO APLICA') || $clean === '-') {
+        if ($this->isHardwarePlaceholder($upper)) {
             return null;
         }
         if ($upper === 'INTEGRADO' || $upper === 'INTEGRADA') {
@@ -1158,10 +1204,10 @@ class InitialInventoryImportService
             }
         }
 
-        // 2. Coincidencia exacta por slug o nombre dentro de misma marca
+        // 2. Coincidencia exacta por slug o nombre dentro de misma marca (soporta 'ELO TOUCHSYSTEM' vs 'ELO')
         foreach ($dbProducts as $p) {
             $pBrand = strtoupper(trim((string) $p->brand?->name));
-            $sameBrand = $brandUpper === '' || $pBrand === '' || $pBrand === $brandUpper || str_contains($pBrand, $brandUpper);
+            $sameBrand = $brandUpper === '' || $pBrand === '' || $pBrand === $brandUpper || str_contains($pBrand, $brandUpper) || str_contains($brandUpper, $pBrand);
             if ($sameBrand && ($p->slug === $targetSlug || strtoupper(trim($p->model_name)) === $targetUpper)) {
                 return $p;
             }
@@ -1192,10 +1238,15 @@ class InitialInventoryImportService
 
         $seenInFile = [];
         $auditRows = [];
+        $catalogExtractor = app(ExcelCatalogExtractorService::class);
 
         foreach ($spreadsheet->getSheetNames() as $sheetName) {
             $worksheet = $spreadsheet->getSheetByName($sheetName);
             if (! $worksheet) {
+                continue;
+            }
+
+            if ($catalogExtractor->shouldSkipSheet($sheetName, $worksheet) !== null) {
                 continue;
             }
 
