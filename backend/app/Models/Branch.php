@@ -21,6 +21,7 @@ class Branch extends Model
         'is_public',
         'city',
         'country',
+        'currency',
         'zone',
         'address',
         'google_maps_url',
@@ -72,6 +73,14 @@ class Branch extends Model
     public function scopePublic(Builder $query): Builder
     {
         return $query->where('is_public', true)->where('is_active', true);
+    }
+
+    /**
+     * Símbolo de moneda de la sucursal (Bs. para Bolivia, S/ para Perú).
+     */
+    public function currencySymbol(): string
+    {
+        return strtoupper((string) ($this->currency ?: 'BOB')) === 'PEN' ? 'S/' : 'Bs.';
     }
 
     /**

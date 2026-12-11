@@ -20,6 +20,8 @@ const emit = defineEmits([
 const toast = useMaterializeToast()
 const isLoading = ref(false)
 const isSavingMatrix = ref(false)
+const selectedCurrency = ref('BOB')
+const currencySymbol = computed(() => (selectedCurrency.value === 'PEN' ? 'S/' : 'Bs'))
 
 const matrix = ref({
   product: null,
@@ -34,7 +36,7 @@ const loadPriceMatrix = async () => {
   if (!props.product?.id) return
   try {
     isLoading.value = true
-    const response = await $api(`/products/${props.product.id}/price-matrix`, {
+    const response = await $api(`/products/${props.product.id}/price-matrix?currency=${selectedCurrency.value}`, {
       method: 'GET',
     })
 
@@ -55,7 +57,7 @@ const loadPriceMatrix = async () => {
 }
 
 watch(
-  [() => props.product, () => props.isDrawerVisible],
+  [() => props.product, () => props.isDrawerVisible, selectedCurrency],
   ([, visible]) => {
     if (visible) {
       loadPriceMatrix()
@@ -88,7 +90,10 @@ const savePriceMatrix = async () => {
 
     const response = await $api(`/products/${props.product.id}/price-matrix`, {
       method: 'PUT',
-      body: { prices: priceRows },
+      body: {
+        currency: selectedCurrency.value,
+        prices: priceRows,
+      },
     })
 
     toast.showSuccess(response?.message || 'Precios actualizados en bloque', 'Éxito')
@@ -138,7 +143,18 @@ const close = () => {
           </div>
         </div>
 
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap align-center gap-2">
+          <VBtnToggle
+            v-model="selectedCurrency"
+            mandatory
+            density="compact"
+            color="primary"
+            variant="outlined"
+          >
+            <VBtn value="BOB" size="small">Bolivia (Bs.)</VBtn>
+            <VBtn value="PEN" size="small">Perú (S/)</VBtn>
+          </VBtnToggle>
+
           <VBtn
             v-if="(matrix.variants || []).length > 0"
             color="success"
@@ -154,7 +170,7 @@ const close = () => {
       </VCardTitle>
 
       <VCardSubtitle class="pb-1">
-        Define el precio comercial de venta en Bolivianos (Bs) para cada combinación según su condición estética (CAT A, B, C, D). Las tiendas y cajas aplicarán automáticamente estos precios al vender.
+        Define el precio comercial de venta en {{ selectedCurrency === 'PEN' ? 'Soles Peruanos (S/)' : 'Bolivianos (Bs.)' }} para cada combinación según su condición estética (CAT A, B, C, D). Las sucursales aplicarán automáticamente la moneda de su país.
       </VCardSubtitle>
 
       <VDivider class="my-3" />
@@ -217,7 +233,7 @@ const close = () => {
                     type="number"
                     min="0"
                     density="compact"
-                    prefix="Bs"
+                    :prefix="currencySymbol"
                     placeholder="0.00"
                     hide-details
                     class="font-weight-bold"

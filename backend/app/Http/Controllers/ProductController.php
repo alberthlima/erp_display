@@ -390,160 +390,113 @@ class ProductController extends Controller
         $categoryName = $category?->name ?? 'Portátil';
         $categorySchema = is_array($category?->attributes_schema) ? $category->attributes_schema : [];
 
-        // Si existe Webhook configurado de n8n para enriquecimiento con IA en vivo
+        // Requiere Webhook configurado de n8n (sin relleno por defecto para evitar fichas falsas)
         $n8nWebhookUrl = config('services.n8n.enrich_webhook_url');
-        if (! empty($n8nWebhookUrl)) {
-            try {
-                $http = Http::timeout((int) config('services.n8n.timeout', 35));
-                $token = config('services.n8n.enrich_webhook_token');
-                if (! empty($token)) {
-                    $http = $http->withHeaders(['X-ERP-Token' => $token]);
-                }
-
-                $response = $http->post($n8nWebhookUrl, [
-                    'brand' => $brandName,
-                    'model' => $modelName,
-                    'category' => $categoryName,
-                    'category_schema' => $categorySchema,
-                ]);
-
-                if ($response->successful()) {
-                    $json = $response->json();
-                    $payload = is_array($json) ? ($json['data'] ?? $json) : [];
-
-                    if (! empty($payload['commercial_description'])) {
-                        $rawSpecs = is_array($payload['specs'] ?? null) ? $payload['specs'] : [];
-                        $cleanSpecs = $this->filterSpecsToSchema($rawSpecs, $categorySchema);
-
-                        return response()->json([
-                            'message' => 'Ficha técnica enriquecida con éxito mediante IA (n8n).',
-                            'data' => [
-                                'canonical_model' => $payload['canonical_model'] ?? $modelName,
-                                'commercial_tier' => $this->normalizeCommercialTier($payload['commercial_tier'] ?? null, $payload['canonical_model'] ?? $modelName),
-                                'commercial_description' => $payload['commercial_description'],
-                                'specs' => $cleanSpecs,
-                                'official_url' => $payload['official_url'] ?? ('https://www.google.com/search?q='.urlencode("{$brandName} {$modelName}").'&ie=UTF-8'),
-                                'google_search_url' => $payload['google_search_url'] ?? ('https://www.google.com/search?q='.urlencode("{$brandName} {$modelName}").'&ie=UTF-8'),
-                                'image_search_url' => $payload['image_search_url'] ?? ('https://www.google.com/search?tbm=isch&q='.urlencode("{$brandName} {$modelName} fondo blanco png")),
-                                'suggested_sku' => strtoupper(Str::slug("{$brandName}-{$modelName}")),
-                                'source' => 'n8n_ai',
-                            ],
-                        ]);
-                    }
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Fallo llamada a n8n AI webhook, usando generador de respaldo:', [
-                    'error' => $e->getMessage(),
-                ]);
-            }
+        if (empty($n8nWebhookUrl)) {
+            return response()->json([
+                'message' => 'El servicio de IA (n8n) no está configurado en el servidor. No se autocompletaron datos.',
+                'error_code' => 'N8N_NOT_CONFIGURED',
+            ], 503);
         }
-
-        $isMonitor = str_contains(strtoupper($categoryName), 'MONITOR');
-
-        // Detección de tamaño de pantalla por nomenclatura habitual
-        if ($isMonitor) {
-            $screenSize = '24.0"';
-            if (preg_match('/27\d{2}|27"/i', $modelName)) {
-                $screenSize = '27.0"';
-            } elseif (preg_match('/24\d{2}|23\.8/i', $modelName)) {
-                $screenSize = '23.8"';
-            } elseif (preg_match('/22\d{2}|21\.5/i', $modelName)) {
-                $screenSize = '21.5"';
-            } elseif (preg_match('/19\d{2}/i', $modelName)) {
-                $screenSize = '19.0"';
-            }
-        } else {
-            $screenSize = '14.0"';
-            if (preg_match('/15|55\d{2}|35\d{2}|e5/i', $modelName)) {
-                $screenSize = '15.6"';
-            } elseif (preg_match('/13|x3|73\d{2}|yoga 13/i', $modelName)) {
-                $screenSize = '13.3"';
-            } elseif (preg_match('/12|x2/i', $modelName)) {
-                $screenSize = '12.5"';
-            } elseif (preg_match('/17/i', $modelName)) {
-                $screenSize = '17.3"';
-            }
-        }
-
-        $resolution = 'FHD (1920x1080)';
-        if (preg_match('/4k|uhd/i', $modelName)) {
-            $resolution = '4K UHD (3840x2160)';
-        } elseif (preg_match('/qhd|2k/i', $modelName)) {
-            $resolution = '2K QHD (2560x1440)';
-        }
-
-        // Párrafos comerciales orientados a ventas y gamas de aplicación (sin emojis, con viñetas)
-        if ($isMonitor) {
-            $description = "El {$brandName} {$modelName} es un monitor profesional diseñado para ofrecer comodidad visual, productividad y alta confiabilidad en entornos de trabajo continuo y oficina moderna.\n\n"
-                ."Gamas de aplicación y escenarios recomendados:\n"
-                ."• Puestos de trabajo corporativos, oficinas administrativas y despachos profesionales.\n"
-                ."• Estaciones de trabajo multitarea, hojas de cálculo extensas y análisis de datos.\n"
-                ."• Teletrabajo, educación virtual y configuraciones multipantalla optimizadas.\n\n"
-                ."Ventajas clave de rendimiento:\n"
-                ."• Panel de alta fidelidad con ángulos de visión amplios y tratamiento antirreflejo para reducir la fatiga ocular.\n"
-                ."• Conectividad versátil compatible con PCs de escritorio, laptops corporativas y adaptadores modernos.\n"
-                ."• Eficiencia energética certificada y diseño sobrio que optimiza el espacio de trabajo.";
-
-            $candidateSpecs = [
-                'screen_size' => $screenSize,
-                'screen_resolution' => $resolution,
-                'panel_type' => 'IPS',
-                'refresh_rate' => '60 Hz',
-                'video_inputs' => ['HDMI', 'DisplayPort'],
-                'base_type' => 'Inclinable Estándar',
-                'vesa_compatible' => true,
-            ];
-        } else {
-            $description = "El {$brandName} {$modelName} es un equipo de alto rendimiento diseñado para satisfacer las demandas operativas de empresas, profesionales y usuarios que requieren confiabilidad y velocidad.\n\n"
-                ."Gamas de aplicación y escenarios recomendados:\n"
-                ."• Entornos corporativos, gestión empresarial (ERP, CRM) y trabajo híbrido/remoto.\n"
-                ."• Análisis de datos, programación, labores académicas y multitarea intensiva.\n"
-                ."• Puestos operativos que requieren estabilidad continua y durabilidad comprobada.\n\n"
-                ."Ventajas clave de rendimiento:\n"
-                ."• Chasis robusto con ingeniería de durabilidad profesional y disipación térmica eficiente.\n"
-                ."• Conectividad completa para periféricos de alta velocidad y redes corporativas seguras.\n"
-                ."• Excelente relación costo-beneficio para renovación tecnológica y escalabilidad.";
-
-            $candidateSpecs = [
-                'screen_size' => $screenSize,
-                'screen_resolution' => $resolution,
-                'is_touch' => false,
-                'keyboard_type' => 'Retroiluminado',
-                'has_webcam' => true,
-                'ports' => '2x USB 3.1, 1x USB-C, HDMI, RJ-45 Gigabit, Audio Combo',
-                'connectivity' => 'Wi-Fi Dual Band + Bluetooth',
-            ];
-        }
-
-        // Filtrar specs sugeridas contra el schema real de la categoría para evitar 422 al guardar
-        $specs = $this->filterSpecsToSchema($candidateSpecs, $categorySchema);
-
-        // Enlaces oficiales de soporte / fabricante
-        $cleanModel = urlencode($modelName);
-        $officialUrl = match (strtoupper($brandName)) {
-            'LENOVO' => "https://psref.lenovo.com/Search?q={$cleanModel}",
-            'DELL' => "https://www.dell.com/support/home/es-bo/products?app=products&searchtext={$cleanModel}",
-            'HP' => 'https://www.google.com/search?q='.urlencode("hp quickspecs {$modelName}"),
-            'APPLE' => 'https://support.apple.com/es-es/HT201300',
-            default => 'https://www.google.com/search?q='.urlencode("{$brandName} {$modelName} technical specifications datasheet pdf"),
-        };
 
         $googleSearchUrl = 'https://www.google.com/search?q='.urlencode("{$brandName} {$modelName}").'&ie=UTF-8';
         $imageSearchUrl = 'https://www.google.com/search?tbm=isch&q='.urlencode("{$brandName} {$modelName} fondo blanco png");
 
-        return response()->json([
-            'message' => 'Ficha sugerida generada con éxito.',
-            'data' => [
-                'commercial_tier' => $this->normalizeCommercialTier(null, $modelName),
-                'commercial_description' => $description,
-                'specs' => $specs,
-                'official_url' => $officialUrl,
-                'google_search_url' => $googleSearchUrl,
-                'image_search_url' => $imageSearchUrl,
-                'suggested_sku' => strtoupper(Str::slug("{$brandName}-{$modelName}")),
-                'source' => 'fallback',
-            ],
-        ]);
+        try {
+            $http = Http::timeout((int) config('services.n8n.timeout', 35));
+            $token = config('services.n8n.enrich_webhook_token');
+            if (! empty($token)) {
+                $http = $http->withHeaders(['X-ERP-Token' => $token]);
+            }
+
+            $response = $http->post($n8nWebhookUrl, [
+                'brand' => $brandName,
+                'model' => $modelName,
+                'category' => $categoryName,
+                'category_schema' => $categorySchema,
+            ]);
+
+            if (! $response->successful()) {
+                Log::warning('n8n AI webhook devolvió código HTTP no exitoso:', [
+                    'status' => $response->status(),
+                    'body' => mb_substr($response->body(), 0, 500),
+                ]);
+
+                return response()->json([
+                    'message' => "Error de conexión con el servicio de IA (n8n respondió HTTP {$response->status()}). No se autocompletaron datos.",
+                    'error_code' => 'N8N_HTTP_ERROR',
+                ], 503);
+            }
+
+            $json = $response->json();
+            $payload = is_array($json) ? ($json['data'] ?? $json) : [];
+
+            // Caso: la IA determinó que el modelo no existe, es erróneo o demasiado genérico
+            if (is_array($payload) && array_key_exists('model_exists', $payload) && $payload['model_exists'] === false) {
+                $warning = ! empty($payload['model_warning']) && is_string($payload['model_warning'])
+                    ? trim($payload['model_warning'])
+                    : "No se encontró el modelo comercial exacto \"{$brandName} {$modelName}\". Verifica la etiqueta del equipo e ingresa el modelo real.";
+
+                return response()->json([
+                    'message' => $warning,
+                    'data' => [
+                        'model_exists' => false,
+                        'model_warning' => $warning,
+                        'canonical_model' => null,
+                        'commercial_tier' => null,
+                        'commercial_description' => null,
+                        'specs' => [],
+                        'official_url' => null,
+                        'google_search_url' => $payload['google_search_url'] ?? $googleSearchUrl,
+                        'image_search_url' => $payload['image_search_url'] ?? $imageSearchUrl,
+                        'suggested_sku' => null,
+                        'source' => 'n8n_ai',
+                    ],
+                ]);
+            }
+
+            if (is_array($payload) && ! empty($payload['commercial_description'])) {
+                $rawSpecs = is_array($payload['specs'] ?? null) ? $payload['specs'] : [];
+                $cleanSpecs = $this->filterSpecsToSchema($rawSpecs, $categorySchema);
+                $canonicalModel = ! empty($payload['canonical_model']) ? trim((string) $payload['canonical_model']) : $modelName;
+
+                return response()->json([
+                    'message' => 'Ficha técnica enriquecida con éxito mediante IA (n8n).',
+                    'data' => [
+                        'model_exists' => true,
+                        'model_warning' => null,
+                        'canonical_model' => $canonicalModel,
+                        'commercial_tier' => $this->normalizeCommercialTier($payload['commercial_tier'] ?? null, $canonicalModel),
+                        'commercial_description' => $payload['commercial_description'],
+                        'specs' => $cleanSpecs,
+                        'official_url' => $payload['official_url'] ?? $googleSearchUrl,
+                        'google_search_url' => $payload['google_search_url'] ?? $googleSearchUrl,
+                        'image_search_url' => $payload['image_search_url'] ?? $imageSearchUrl,
+                        'suggested_sku' => strtoupper(Str::slug("{$brandName}-{$canonicalModel}")),
+                        'source' => 'n8n_ai',
+                    ],
+                ]);
+            }
+
+            Log::warning('n8n AI webhook devolvió una respuesta vacía o incompleta.', [
+                'model' => $modelName,
+                'brand' => $brandName,
+            ]);
+
+            return response()->json([
+                'message' => 'El servicio de IA (n8n) no devolvió información válida. Verifica el flujo en n8n e intenta nuevamente.',
+                'error_code' => 'N8N_INVALID_RESPONSE',
+            ], 503);
+        } catch (\Throwable $e) {
+            Log::warning('Error de conexión con n8n AI webhook:', [
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'message' => 'No se pudo conectar con el servicio de IA (n8n). Verifica que n8n esté en línea e intenta nuevamente. No se autocompletaron datos.',
+                'error_code' => 'N8N_UNAVAILABLE',
+            ], 503);
+        }
     }
 
     /**

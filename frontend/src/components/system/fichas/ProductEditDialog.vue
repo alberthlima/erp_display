@@ -65,6 +65,7 @@ const totalGalleryCount = computed(
 // Asistente IA
 const isGeneratingAI = ref(false);
 const aiResult = ref(null);
+const aiError = ref(null);
 const suggestedSpecs = ref(null);
 
 const formatSchemaLabel = (key) => {
@@ -202,6 +203,7 @@ watch(
         : {};
       suggestedSpecs.value = null;
       aiResult.value = null;
+      aiError.value = null;
       nextTick(() => {
         isHydrating.value = false;
       });
@@ -242,6 +244,9 @@ const generateWithAI = async () => {
 
   try {
     isGeneratingAI.value = true;
+    aiError.value = null;
+    aiResult.value = null;
+    suggestedSpecs.value = null;
     const res = await $api("/products/ai-suggest", {
       method: "POST",
       body: {
@@ -254,12 +259,23 @@ const generateWithAI = async () => {
     const data = res?.data;
     if (data) {
       aiResult.value = data;
+
+      // Si la IA determina que el modelo no existe o es genérico, NO modificar campos
+      if (data.model_exists === false) {
+        toast.showWarning(
+          data.model_warning ||
+            "El modelo ingresado no existe o es demasiado genérico. No se modificó la ficha.",
+          "Modelo no verificado",
+        );
+        return;
+      }
+
       if (
         data.canonical_model &&
         (!model_name.value ||
           model_name.value.length < data.canonical_model.length)
       ) {
-        model_name.value = data.canonical_model;
+        model_name.value = data.canonical_model.toUpperCase();
       }
       if (data.commercial_tier && tiers.includes(data.commercial_tier)) {
         commercial_tier.value = data.commercial_tier;
@@ -281,7 +297,11 @@ const generateWithAI = async () => {
     }
   } catch (error) {
     console.error("Error al generar con IA:", error);
-    toast.showError("No se pudo generar con IA", "Error");
+    const msg =
+      error?._data?.message ||
+      "No se pudo conectar con el servicio de IA (n8n). Verifica que el servicio esté activo e intenta nuevamente.";
+    aiError.value = msg;
+    toast.showError(msg, "Error de conexión IA");
   } finally {
     isGeneratingAI.value = false;
   }
@@ -558,8 +578,70 @@ const dialogVisibleUpdate = (val) => {
               />
             </VCol>
 
+            <!-- Alerta de error de conexión con servicio IA (n8n) -->
+            <VCol v-if="aiError" cols="12">
+              <VAlert
+                color="error"
+                variant="tonal"
+                density="compact"
+                icon="ri-wifi-off-line"
+                closable
+                class="py-2"
+                @click:close="aiError = null"
+              >
+                <div class="text-caption font-weight-medium">
+                  <strong>Error de conexión IA:</strong> {{ aiError }}
+                </div>
+              </VAlert>
+            </VCol>
+
+            <!-- Alerta cuando la IA detecta que el modelo no existe o es genérico -->
+            <VCol v-if="aiResult && aiResult.model_exists === false" cols="12">
+              <VAlert
+                color="warning"
+                variant="tonal"
+                density="compact"
+                icon="ri-error-warning-line"
+                class="py-2"
+              >
+                <div
+                  class="d-flex flex-wrap align-center justify-space-between gap-2"
+                >
+                  <div>
+                    <div class="text-caption font-weight-bold">
+                      Modelo no encontrado o genérico — no se modificó la ficha
+                    </div>
+                    <div class="text-caption">
+                      {{ aiResult.model_warning }}
+                    </div>
+                  </div>
+                  <VBtn
+                    size="x-small"
+                    color="warning"
+                    variant="flat"
+                    :href="
+                      aiResult.google_search_url ||
+                      'https://www.google.com/search?q=' +
+                        encodeURIComponent(
+                          (
+                            selectedBrandName +
+                            ' ' +
+                            (model_name || '')
+                          ).trim(),
+                        ) +
+                        '&ie=UTF-8'
+                    "
+                    target="_blank"
+                  >
+                    <VIcon start icon="ri-search-line" size="14" />
+                    Verificar en Google
+                  </VBtn>
+                </div>
+              </VAlert>
+            </VCol>
+
             <!-- Banner con enlaces oficiales generados por IA y comparador de atributos -->
-            <VCol v-if="aiResult" cols="12">
+            <VCol v-else-if="aiResult" cols="12">
               <VAlert
                 color="info"
                 variant="tonal"

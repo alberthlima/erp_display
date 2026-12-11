@@ -43,46 +43,59 @@ const variantSearch = ref('')
 const variantFilter = ref('ALL') // ALL, DUPLICATES, DISPERSION
 const storageTypeOptions = ['SSD NVMe', 'SSD SATA', 'HDD', 'eMMC']
 
-// Catálogo remoto de fichas técnicas
+// Catálogo completo de fichas técnicas (precargado al abrir Staging)
 const remoteProducts = ref([])
 const isSearchingProducts = ref(false)
-let searchTimer = null
 
 const availableProducts = computed(() => {
   const map = new Map()
-  ;(remoteProducts.value || []).forEach(p => map.set(p.id, p))
+  ;(remoteProducts.value || []).forEach(p => {
+    const brandName = p.brand?.name || ''
+    map.set(p.id, {
+      id: p.id,
+      model_name: p.model_name,
+      label: brandName ? `${brandName} — ${p.model_name}` : p.model_name,
+    })
+  })
   ;(modelGroups.value || []).forEach(g => {
     if (g.product_id && !map.has(g.product_id)) {
+      const name = g.matched_product_name || g.model_raw
       map.set(g.product_id, {
         id: g.product_id,
-        model_name: g.matched_product_name || g.model_raw,
-        brand: { name: g.brand_raw || '' },
+        model_name: name,
+        label: name,
       })
     }
   })
-  return Array.from(map.values())
+  return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label))
 })
 
-const fetchProducts = async (query = '') => {
+const fetchProducts = async () => {
   try {
     isSearchingProducts.value = true
-    const params = new URLSearchParams({ per_page: '50' })
-    if (query.trim()) params.append('search', query.trim())
-    const res = await $api(`/products?${params.toString()}`, { method: 'GET' })
-    const raw = res?.data
-    remoteProducts.value = Array.isArray(raw?.data) ? raw.data : (Array.isArray(raw) ? raw : [])
+    const first = await $api('/products?per_page=100&page=1', { method: 'GET' })
+    const paginator = first?.data
+    const all = Array.isArray(paginator?.data) ? [...paginator.data] : (Array.isArray(paginator) ? [...paginator] : [])
+    const lastPage = Number(paginator?.last_page || 1)
+
+    if (lastPage > 1) {
+      const rest = await Promise.all(
+        Array.from({ length: lastPage - 1 }, (_, i) =>
+          $api(`/products?per_page=100&page=${i + 2}`, { method: 'GET' }),
+        ),
+      )
+      rest.forEach(r => {
+        const pageItems = r?.data?.data
+        if (Array.isArray(pageItems)) all.push(...pageItems)
+      })
+    }
+
+    remoteProducts.value = all
   } catch (error) {
-    console.error('Error buscando fichas técnicas:', error)
+    console.error('Error cargando fichas técnicas:', error)
   } finally {
     isSearchingProducts.value = false
   }
-}
-
-const onProductSearch = val => {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    fetchProducts(val || '')
-  }, 250)
 }
 
 const onFileSelected = val => {
@@ -370,7 +383,7 @@ const closeDialog = () => {
             Carga de Inventario Inicial (Excel General)
           </h4>
           <p class="text-body-2 text-medium-emphasis mb-0">
-            Sube el archivo maestro <strong>02 EXCEL GENERAL</strong>. El sistema leerá las 5 pestañas (<code>I.G., LP T1, LP T2, CBBA, SCZ</code>), interpretará los <strong>colores de estado de Vania</strong>, creará variantes de hardware + precios por CAT y ubicará cada serial en su almacén o tienda real.
+            Sube el archivo maestro <strong>02 EXCEL GENERAL</strong>. El sistema leerá las pestañas de inventario activo (<code>I.G., LP T1, LP T2, CBBA, SCZ, ALMACEN SCZ, PERU</code>), interpretará los <strong>colores de estado de Vania</strong>, creará variantes de hardware + precios por CAT separados por moneda (<code>Bs.</code> / <code>S/</code>) y ubicará cada serial en su almacén o sucursal real.
           </p>
         </div>
 
@@ -488,7 +501,7 @@ const closeDialog = () => {
           class="mb-3"
         >
           <div class="text-body-2">
-            <strong>{{ (summary.included_sheets || []).length }} hojas de inventario Bolivia leídas</strong>
+            <strong>{{ (summary.included_sheets || []).length }} hojas de inventario leídas</strong>
             ({{ (summary.included_sheets || []).join(', ') }}) ·
             <strong>{{ summary.skipped_sheets.length }} hojas no-inventario omitidas automáticamente:</strong>
             {{ summary.skipped_sheets.map(s => s.name).join(', ') }}
@@ -556,10 +569,20 @@ const closeDialog = () => {
                 />
               </VCol>
               <VCol cols="12" md="7" class="d-flex justify-md-end align-center flex-wrap gap-2">
-                <VBtnToggle v-model="modelFilter" mandatory density="compact" variant="outlined" color="primary">
-                  <VBtn value="ALL" size="small">Todos</VBtn>
-                  <VBtn value="UNMATCHED" size="small" color="warning">Sin Ficha ({{ modelGroups.filter(g => !g.product_id).length }})</VBtn>
-                  <VBtn value="MATCHED" size="small" color="success">Asociados</VBtn>
+                <VBtnToggle
+                  v-model="modelFilter"
+                  mandatory
+                  density="compact"
+                  variant="outlined"
+                  color="primary"
+                  divided
+                  class="staging-filters-toggle"
+                >
+                  <VBtn value="ALL" size="small" class="px-3 text-no-wrap">Todos</VBtn>
+                  <VBtn value="UNMATCHED" size="small" color="warning" class="px-3 text-no-wrap">
+                    Sin Ficha ({{ modelGroups.filter(g => !g.product_id).length }})
+                  </VBtn>
+                  <VBtn value="MATCHED" size="small" color="success" class="px-3 text-no-wrap">Asociados</VBtn>
                 </VBtnToggle>
 
                 <VBtn
@@ -582,7 +605,7 @@ const closeDialog = () => {
                     <th style="width: 240px;">MODELO EN EXCEL</th>
                     <th style="min-width: 280px;">FICHA TÉCNICA DEL ERP *</th>
                     <th class="text-center" style="width: 110px;">UNIDADES</th>
-                    <th class="text-center" style="width: 135px;">ACCIÓN</th>
+                    <th class="text-center" style="min-width: 165px;">ACCIÓN</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -606,24 +629,15 @@ const closeDialog = () => {
                         v-model="group.product_id"
                         :items="availableProducts"
                         :loading="isSearchingProducts"
-                        item-title="model_name"
+                        item-title="label"
                         item-value="id"
                         placeholder="Buscar Ficha Técnica..."
                         density="compact"
                         variant="outlined"
                         hide-details
-                        no-filter
                         clearable
-                        @update:search="onProductSearch"
-                      >
-                        <template #item="{ props: itemProps, item }">
-                          <VListItem v-bind="itemProps" :subtitle="item.raw.brand?.name || ''">
-                            <template #title>
-                              <span class="font-weight-bold">{{ item.raw.model_name }}</span>
-                            </template>
-                          </VListItem>
-                        </template>
-                      </VAutocomplete>
+                        :menu-props="{ maxHeight: 280 }"
+                      />
                     </td>
                     <td class="text-center">
                       <span class="font-weight-bold">{{ group.ready_units }}</span>
@@ -635,9 +649,15 @@ const closeDialog = () => {
                       </span>
                     </td>
                     <td class="text-center">
-                      <VBtnToggle v-model="group.action" mandatory density="compact" variant="outlined">
-                        <VBtn value="IMPORT" size="x-small" color="success">Importar</VBtn>
-                        <VBtn value="SKIP" size="x-small" color="secondary">Omitir</VBtn>
+                      <VBtnToggle
+                        v-model="group.action"
+                        mandatory
+                        density="compact"
+                        variant="outlined"
+                        class="staging-action-toggle"
+                      >
+                        <VBtn value="IMPORT" size="x-small" color="success" class="px-2">Importar</VBtn>
+                        <VBtn value="SKIP" size="x-small" color="secondary" class="px-2">Omitir</VBtn>
                       </VBtnToggle>
                     </td>
                   </tr>
@@ -660,12 +680,20 @@ const closeDialog = () => {
                 />
               </VCol>
               <VCol cols="12" md="7" class="d-flex justify-md-end align-center flex-wrap gap-2">
-                <VBtnToggle v-model="variantFilter" mandatory density="compact" variant="outlined" color="primary">
-                  <VBtn value="ALL" size="small">Todas ({{ variantGroups.length }})</VBtn>
-                  <VBtn value="DUPLICATES" size="small" color="warning">
+                <VBtnToggle
+                  v-model="variantFilter"
+                  mandatory
+                  density="compact"
+                  variant="outlined"
+                  color="primary"
+                  divided
+                  class="staging-filters-toggle"
+                >
+                  <VBtn value="ALL" size="small" class="px-3 text-no-wrap">Todas ({{ variantGroups.length }})</VBtn>
+                  <VBtn value="DUPLICATES" size="small" color="warning" class="px-3 text-no-wrap">
                     Posibles Duplicadas ({{ possibleDupVariantsCount }})
                   </VBtn>
-                  <VBtn value="DISPERSION" size="small" color="info">
+                  <VBtn value="DISPERSION" size="small" color="info" class="px-3 text-no-wrap">
                     Precios Dispersos
                   </VBtn>
                 </VBtnToggle>
@@ -697,6 +725,13 @@ const closeDialog = () => {
                         {{ v.matched_product_name || v.model_raw }}
                       </div>
                       <div class="d-flex gap-1 mt-1">
+                        <VChip
+                          size="x-small"
+                          :color="v.currency === 'PEN' ? 'info' : 'primary'"
+                          variant="tonal"
+                        >
+                          {{ v.currency === 'PEN' ? 'Perú (S/)' : 'Bolivia (Bs.)' }}
+                        </VChip>
                         <VChip v-if="v.possible_duplicate" size="x-small" color="warning" variant="flat">
                           Posible duplicada
                         </VChip>
@@ -776,7 +811,7 @@ const closeDialog = () => {
                             variant="tonal"
                             :title="v.prices_by_grade[g].unique_count > 1 ? 'Hay precios distintos en el Excel; se usará la moda en el tarifario y las excepciones en price_override' : 'Precio uniforme en el Excel'"
                           >
-                            {{ g }}: {{ v.prices_by_grade[g].modal }}
+                            {{ g }}: {{ v.currency_symbol === 'S/' ? 'S/ ' : '' }}{{ v.prices_by_grade[g].modal }}{{ v.currency_symbol !== 'S/' ? ' Bs.' : '' }}
                             <span v-if="v.prices_by_grade[g].unique_count > 1">*</span>
                           </VChip>
                         </template>
@@ -916,3 +951,18 @@ const closeDialog = () => {
     </VCard>
   </VDialog>
 </template>
+
+<style scoped>
+:deep(.staging-filters-toggle) {
+  flex-wrap: wrap;
+  height: auto !important;
+}
+
+:deep(.staging-filters-toggle .v-btn),
+:deep(.staging-action-toggle .v-btn) {
+  min-width: max-content !important;
+  white-space: nowrap !important;
+  flex: none !important;
+  letter-spacing: normal;
+}
+</style>

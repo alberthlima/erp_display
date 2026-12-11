@@ -131,11 +131,27 @@ class InventoryUnit extends Model
     }
 
     /**
-     * Precio vigente: precio manual autorizado, o el de la matriz (variante × CAT).
+     * Moneda operativa de la sucursal donde se encuentra la unidad (BOB o PEN).
+     */
+    public function currency(): string
+    {
+        return strtoupper((string) ($this->branch?->currency ?: 'BOB'));
+    }
+
+    /**
+     * Símbolo de moneda de la unidad (Bs. o S/).
+     */
+    public function currencySymbol(): string
+    {
+        return $this->currency() === 'PEN' ? 'S/' : 'Bs.';
+    }
+
+    /**
+     * Precio vigente: precio manual autorizado, o el de la matriz (variante × CAT × moneda).
      */
     public function effectivePrice(): ?float
     {
-        return $this->price_override ?? $this->variant?->priceForGrade($this->condition_grade);
+        return $this->price_override ?? $this->variant?->priceForGrade($this->condition_grade, $this->currency());
     }
 
     /**

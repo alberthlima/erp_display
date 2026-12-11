@@ -9,7 +9,9 @@ class VariantPrice extends Model
 {
     public const GRADES = ['A', 'B', 'C', 'D'];
 
-    protected $fillable = ['variant_id', 'grade', 'price'];
+    public const CURRENCIES = ['BOB', 'PEN'];
+
+    protected $fillable = ['variant_id', 'grade', 'currency', 'price'];
 
     protected function casts(): array
     {

@@ -8,6 +8,7 @@ use App\Models\Product;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 class ExcelCatalogExtractorService
@@ -83,6 +84,8 @@ class ExcelCatalogExtractorService
             $procCol = null;
             $serialCol = null;
 
+            $maxColIndex = Coordinate::columnIndexFromString($highestColumn);
+
             for ($r = 1; $r <= min(5, $highestRow); $r++) {
                 $candidateModel = null;
                 $candidateBrand = null;
@@ -90,7 +93,8 @@ class ExcelCatalogExtractorService
                 $candidateProc = null;
                 $candidateSerial = null;
 
-                for ($col = 'A'; $col <= $highestColumn; $col++) {
+                for ($c = 1; $c <= $maxColIndex; $c++) {
+                    $col = Coordinate::stringFromColumnIndex($c);
                     $title = strtoupper(trim((string) $worksheet->getCell($col.$r)->getValue()));
                     if ($title === '') {
                         continue;
@@ -414,8 +418,9 @@ class ExcelCatalogExtractorService
     }
 
     /**
-     * Determina si una pestaña del Excel NO corresponde a stock activo de Bolivia
-     * (Adelantos, Perú, Extravíos, Extras/Obsequios). Retorna el motivo o null si debe procesarse.
+     * Determina si una pestaña del Excel NO corresponde a stock activo
+     * (Adelantos, Extravíos, Extras/Obsequios). Perú SÍ se procesa como sucursal en Soles (PEN).
+     * Retorna el motivo o null si debe procesarse.
      */
     public function shouldSkipSheet(string $sheetName, $worksheet): ?string
     {
@@ -423,9 +428,6 @@ class ExcelCatalogExtractorService
 
         if (preg_match('/^A\.\s*/', $nameUpper) || str_contains($nameUpper, 'ADELANTO')) {
             return 'Planilla de Adelantos (reservas)';
-        }
-        if (preg_match('/^PER[UÚ]\b/u', $nameUpper)) {
-            return 'Inventario Perú (otra moneda)';
         }
         if (preg_match('/\bE$/', $nameUpper) || str_contains($nameUpper, 'EXTRAVI')) {
             return 'Equipos extraviados';
@@ -483,6 +485,9 @@ class ExcelCatalogExtractorService
             $pattern = '/^' . preg_quote($b, '/') . '[\s\-_]+/i';
             $m = preg_replace($pattern, '', $m);
         }
+
+        // Expandir abreviatura común de HP EliteBook ('EB X360 830 G8' -> 'ELITEBOOK X360 830 G8')
+        $m = preg_replace('/^EB\s+(?=(?:X360|8\d{2}|6\d{2}|10\d{2})\b)/i', 'ELITEBOOK ', $m);
 
         // Separar palabras clave pegadas a números (ej: 'GEN1' -> 'GEN 1') sin romper códigos de modelo como T14 o G8
         $m = preg_replace('/\b(GEN|GENERACION|LATE|MID|EARLY|A)(\d+)/i', '$1 $2', $m);

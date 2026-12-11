@@ -5,9 +5,17 @@ namespace App\Http\Controllers;
 use App\Models\InventoryUnit;
 use App\Services\VariantService;
 use App\Services\WarrantyCalculatorService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InventoryUnitController extends Controller
 {
@@ -57,7 +65,217 @@ class InventoryUnitController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $filters = $request->validate([
+        $filters = $this->validateFilters($request);
+
+        $units = $this->buildFilteredQuery($filters)
+            ->latest('id')
+            ->paginate($filters['per_page'] ?? 25);
+
+        return response()->json([
+            'data' => $units->through(fn (InventoryUnit $unit) => $this->formatUnit($unit)),
+        ]);
+    }
+
+    /**
+     * Exporta el inventario filtrado actual a Excel (.xlsx) con 2 hojas:
+     * STOCK_SERIALIZADO (detalle fila por fila) y RESUMEN_STOCK (totales por sucursal y estado).
+     */
+    public function exportExcel(Request $request): StreamedResponse
+    {
+        $filters = $this->validateFilters($request);
+
+        $units = $this->buildFilteredQuery($filters)
+            ->orderBy('branch_id')
+            ->orderBy('product_id')
+            ->orderBy('id')
+            ->get();
+
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('STOCK_SERIALIZADO');
+
+        $headers = [
+            'SERIAL', 'SERIAL_ALIAS', 'SUCURSAL', 'CATEGORIA', 'MARCA', 'MODELO',
+            'CPU', 'RAM_GB', 'DISCO', 'VIDEO', 'CAT', 'ESTADO',
+            'GARANTIA_HARD', 'GARANTIA_BAT', 'MONEDA', 'PRECIO', 'PRECIO_ESPECIAL',
+            'DETALLES', 'FECHA_INGRESO',
+        ];
+        $sheet->fromArray($headers, null, 'A1');
+        $lastCol = Coordinate::stringFromColumnIndex(count($headers));
+        $sheet->getStyle("A1:{$lastCol}1")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => 10],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1F4E78']],
+            'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getRowDimension(1)->setRowHeight(24);
+
+        $statusColors = [
+            'DISPONIBLE' => 'E2EFDA',
+            'DISPONIBLE_CON_DETALLE' => 'FFF2CC',
+            'EN_ESPERA_REPUESTO' => 'C6EFCE',
+            'EN_TESTEO' => 'FCE4D6',
+            'PARA_REPUESTO' => 'F8CBAD',
+            'USADO_POR_GARANTIA' => 'D9E1F2',
+            'SIN_SOLUCION' => 'FFC7CE',
+            'EN_TRANSITO' => 'E4DFEC',
+            'USO_INTERNO' => 'EDEDED',
+            'VENDIDO' => 'D9D9D9',
+        ];
+
+        $byBranch = [];
+        $byStatus = [];
+        $totalsByCurrency = [];
+        $rowNum = 2;
+
+        foreach ($units as $unit) {
+            $product = $unit->product;
+            $variant = $unit->variant;
+            $branchName = $unit->branch?->name ?? 'Sin Sucursal';
+            $currency = $unit->currency();
+            $effectivePrice = $unit->effectivePrice();
+            $priceFloat = $effectivePrice !== null ? (float) $effectivePrice : 0.0;
+            $totalsByCurrency[$currency] = ($totalsByCurrency[$currency] ?? 0.0) + $priceFloat;
+
+            $warranty = $this->warrantyCalculator->calculate(
+                categoryId: $product?->category_id,
+                grade: $unit->condition_grade,
+                price: $effectivePrice,
+                productId: $unit->product_id
+            );
+
+            $diskText = trim(($variant?->storage_capacity ?? '').' '.($variant?->storage_type ?? ''));
+
+            $sheet->fromArray([
+                $unit->serial,
+                $unit->serial_alias ?? '',
+                $branchName,
+                $product?->category?->name ?? '',
+                $product?->brand?->name ?? '',
+                $product?->model_name ?? '',
+                $variant?->cpu ?? '',
+                $variant?->ram_gb ?? '',
+                $diskText,
+                $variant?->gpu ?? '',
+                $unit->condition_grade,
+                $unit->status,
+                $warranty ? ($warranty['hardware_months'].'m') : '',
+                $warranty ? ($warranty['battery_label'] ?? ($warranty['battery_months'].'m')) : '',
+                $currency,
+                $effectivePrice !== null ? (float) $effectivePrice : '',
+                $unit->price_override !== null ? 'SI' : 'NO',
+                $unit->details ?? '',
+                $unit->created_at?->format('Y-m-d') ?? '',
+            ], null, "A{$rowNum}");
+
+            if (isset($statusColors[$unit->status])) {
+                $sheet->getStyle("L{$rowNum}")->applyFromArray([
+                    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $statusColors[$unit->status]]],
+                ]);
+            }
+            if ($effectivePrice !== null) {
+                $sheet->getStyle("P{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.00');
+            }
+
+            $branchKey = "{$branchName}|{$currency}";
+            $byBranch[$branchKey]['branch'] = $branchName;
+            $byBranch[$branchKey]['currency'] = $currency;
+            $byBranch[$branchKey]['count'] = ($byBranch[$branchKey]['count'] ?? 0) + 1;
+            $byBranch[$branchKey]['value'] = ($byBranch[$branchKey]['value'] ?? 0.0) + $priceFloat;
+
+            $statusKey = "{$unit->status}|{$currency}";
+            $byStatus[$statusKey]['status'] = $unit->status;
+            $byStatus[$statusKey]['currency'] = $currency;
+            $byStatus[$statusKey]['count'] = ($byStatus[$statusKey]['count'] ?? 0) + 1;
+            $byStatus[$statusKey]['value'] = ($byStatus[$statusKey]['value'] ?? 0.0) + $priceFloat;
+
+            $rowNum++;
+        }
+
+        $lastRow = max(2, $rowNum - 1);
+        $sheet->setAutoFilter("A1:{$lastCol}{$lastRow}");
+        $sheet->freezePane('A2');
+        foreach ([
+            'A' => 18, 'B' => 18, 'C' => 22, 'D' => 20, 'E' => 14, 'F' => 26,
+            'G' => 18, 'H' => 9, 'I' => 16, 'J' => 16, 'K' => 7, 'L' => 24,
+            'M' => 14, 'N' => 14, 'O' => 10, 'P' => 14, 'Q' => 15, 'R' => 38, 'S' => 14,
+        ] as $col => $w) {
+            $sheet->getColumnDimension($col)->setWidth($w);
+        }
+
+        // Hoja 2: Resumen ejecutivo por Sucursal y por Estado (separado por moneda para nunca mezclar Bs. y S/)
+        $summary = $spreadsheet->createSheet();
+        $summary->setTitle('RESUMEN_STOCK');
+        $summaryHeaderRows = [
+            ['REPORTE DE INVENTARIO SERIALIZADO', '', '', ''],
+            ['Fecha de generación', now()->format('Y-m-d H:i'), '', ''],
+            ['Total unidades exportadas', $units->count(), '', ''],
+        ];
+        foreach ($totalsByCurrency as $curr => $val) {
+            $label = $curr === 'PEN' ? 'Valorizado Perú (PEN / S/)' : 'Valorizado Bolivia (BOB / Bs.)';
+            $summaryHeaderRows[] = [$label, round($val, 2), $curr, ''];
+        }
+        $summaryHeaderRows[] = ['', '', '', ''];
+        $branchHeaderRow = count($summaryHeaderRows) + 1;
+        $summaryHeaderRows[] = ['RESUMEN POR SUCURSAL / ALMACÉN', 'MONEDA', 'UNIDADES', 'VALORIZADO'];
+        $summary->fromArray($summaryHeaderRows, null, 'A1');
+
+        $summary->getStyle('A1:D1')->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => 11],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1F4E78']],
+        ]);
+        $summary->getStyle("A{$branchHeaderRow}:D{$branchHeaderRow}")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => 10],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1F4E78']],
+        ]);
+        for ($r = 4; $r < $branchHeaderRow - 1; $r++) {
+            $summary->getStyle("B{$r}")->getNumberFormat()->setFormatCode('#,##0.00');
+        }
+
+        $sRow = $branchHeaderRow + 1;
+        foreach ($byBranch as $agg) {
+            $summary->fromArray([$agg['branch'], $agg['currency'], $agg['count'], round($agg['value'], 2)], null, "A{$sRow}");
+            $summary->getStyle("D{$sRow}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sRow++;
+        }
+
+        $sRow += 2;
+        $summary->fromArray(['RESUMEN POR ESTADO OPERATIVO', 'MONEDA', 'UNIDADES', 'VALORIZADO'], null, "A{$sRow}");
+        $summary->getStyle("A{$sRow}:D{$sRow}")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => 10],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1F4E78']],
+        ]);
+        $sRow++;
+        foreach ($byStatus as $agg) {
+            $st = $agg['status'];
+            $summary->fromArray([$st, $agg['currency'], $agg['count'], round($agg['value'], 2)], null, "A{$sRow}");
+            $summary->getStyle("D{$sRow}")->getNumberFormat()->setFormatCode('#,##0.00');
+            if (isset($statusColors[$st])) {
+                $summary->getStyle("A{$sRow}:D{$sRow}")->applyFromArray([
+                    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $statusColors[$st]]],
+                    'borders' => ['bottom' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'D9D9D9']]],
+                ]);
+            }
+            $sRow++;
+        }
+
+        $summary->getColumnDimension('A')->setWidth(34);
+        $summary->getColumnDimension('B')->setWidth(14);
+        $summary->getColumnDimension('C')->setWidth(14);
+        $summary->getColumnDimension('D')->setWidth(20);
+        $spreadsheet->setActiveSheetIndex(0);
+
+        $fileName = 'inventario_stock_'.now()->format('Y-m-d').'.xlsx';
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            (new Xlsx($spreadsheet))->save('php://output');
+        }, $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    private function validateFilters(Request $request): array
+    {
+        return $request->validate([
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
             'category_id' => ['sometimes', 'nullable', 'integer', 'exists:categories,id'],
@@ -67,8 +285,11 @@ class InventoryUnitController extends Controller
             'condition_grade' => ['sometimes', 'nullable', 'string', 'in:A,B,C+,C,D'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
+    }
 
-        $units = InventoryUnit::query()
+    private function buildFilteredQuery(array $filters): Builder
+    {
+        return InventoryUnit::query()
             ->with(['product.brand', 'product.category', 'variant.prices', 'branch', 'tester', 'approver'])
             ->when(! empty($filters['search']), function ($query) use ($filters) {
                 $search = trim($filters['search']);
@@ -86,13 +307,7 @@ class InventoryUnitController extends Controller
             ->when(! empty($filters['category_id']), fn ($q) => $q->whereHas('product', fn ($p) => $p->where('category_id', $filters['category_id'])))
             ->when(! empty($filters['brand_id']), fn ($q) => $q->whereHas('product', fn ($p) => $p->where('brand_id', $filters['brand_id'])))
             ->when(! empty($filters['status']), fn ($q) => $q->where('status', $filters['status']))
-            ->when(! empty($filters['condition_grade']), fn ($q) => $q->where('condition_grade', $filters['condition_grade']))
-            ->latest('id')
-            ->paginate($filters['per_page'] ?? 25);
-
-        return response()->json([
-            'data' => $units->through(fn (InventoryUnit $unit) => $this->formatUnit($unit)),
-        ]);
+            ->when(! empty($filters['condition_grade']), fn ($q) => $q->where('condition_grade', $filters['condition_grade']));
     }
 
     /**
@@ -157,6 +372,8 @@ class InventoryUnitController extends Controller
             'battery_health' => $unit->battery_health,
             'battery_cycles' => $unit->battery_cycles,
             'price' => $effectivePrice,
+            'currency' => $unit->currency(),
+            'currency_symbol' => $unit->currencySymbol(),
             'price_override' => $unit->price_override,
             'cost' => $unit->cost,
             'is_approved' => (bool) $unit->is_approved,
@@ -179,6 +396,8 @@ class InventoryUnitController extends Controller
                 'code' => $unit->branch->code,
                 'city' => $unit->branch->city,
                 'type' => $unit->branch->type,
+                'currency' => $unit->branch->currency ?? 'BOB',
+                'currency_symbol' => $unit->branch->currencySymbol(),
             ] : null,
 
             // Producto Master (Ficha Técnica)

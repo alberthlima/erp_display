@@ -96,13 +96,19 @@ class VariantService
     }
 
     /**
-     * Fija precios (variante × CAT). Acepta [['grade'=>'A','price'=>3800], ...].
+     * Fija precios (variante × CAT × moneda). Acepta [['grade'=>'A','price'=>3800,'currency'=>'BOB'], ...].
      */
-    public function syncPrices(ProductVariant $variant, array $prices): void
+    public function syncPrices(ProductVariant $variant, array $prices, string $defaultCurrency = 'BOB'): void
     {
+        $defaultCurrency = strtoupper($defaultCurrency ?: 'BOB');
+
         foreach ($prices as $row) {
+            $currency = strtoupper((string) ($row['currency'] ?? $defaultCurrency));
             $variant->prices()->updateOrCreate(
-                ['grade' => strtoupper($row['grade'])],
+                [
+                    'grade' => strtoupper($row['grade']),
+                    'currency' => $currency,
+                ],
                 ['price' => $row['price']]
             );
         }

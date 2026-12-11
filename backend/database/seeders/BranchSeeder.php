@@ -160,6 +160,27 @@ class BranchSeeder extends Seeder
                 'schedule_saturday' => '09:00 - 19:00',
                 'schedule_sunday' => 'Cerrado',
             ],
+            [
+                'code' => 'PER-1',
+                'name' => 'Display Perú',
+                'type' => 'store',
+                'is_active' => true,
+                'allows_sales' => true,
+                'is_public' => false,
+                'city' => 'Lima',
+                'country' => 'Perú',
+                'currency' => 'PEN',
+                'zone' => 'Perú',
+                'address' => 'Sucursal Display Perú',
+                'google_maps_url' => null,
+                'map_embed' => null,
+                'phone' => null,
+                'email' => null,
+                'facebook_url' => null,
+                'schedule_weekdays' => null,
+                'schedule_saturday' => null,
+                'schedule_sunday' => null,
+            ],
         ];
 
         foreach ($branches as $branchData) {

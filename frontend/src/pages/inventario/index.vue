@@ -6,6 +6,7 @@ const toast = useMaterializeToast()
 
 // Estados reactivos
 const isLoading = ref(false)
+const isExportingExcel = ref(false)
 const list_units = ref([])
 const totalRecords = ref(0)
 const currentPage = ref(1)
@@ -16,6 +17,7 @@ const search = ref('')
 const branchId = ref(null)
 const categoryId = ref(null)
 const brandId = ref(null)
+const productId = ref(null)
 const conditionGrade = ref(null)
 const status = ref(null)
 
@@ -23,6 +25,17 @@ const status = ref(null)
 const list_branches = ref([])
 const list_categories = ref([])
 const list_brands = ref([])
+const list_products = ref([])
+
+const productOptions = computed(() => {
+  return (list_products.value || [])
+    .filter(p => (!brandId.value || p.brand_id === brandId.value) && (!categoryId.value || p.category_id === categoryId.value))
+    .map(p => ({
+      id: p.id,
+      label: p.brand?.name ? `${p.brand.name} — ${p.model_name}` : p.model_name,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+})
 
 // Estadísticas de inventario
 const stats = ref({
@@ -98,11 +111,12 @@ const getGradeColor = (grade) => {
 // Carga de catálogo de filtros y métricas
 const loadDependencies = async () => {
   try {
-    const [branchRes, catRes, brandRes, statsRes] = await Promise.all([
+    const [branchRes, catRes, brandRes, statsRes, firstProductsRes] = await Promise.all([
       $api('/branches?per_page=100', { method: 'GET' }),
       $api('/categories?per_page=100', { method: 'GET' }),
       $api('/brands?per_page=100', { method: 'GET' }),
       $api('/inventory-units/stats', { method: 'GET' }),
+      $api('/products?per_page=100&page=1', { method: 'GET' }),
     ])
 
     const rawBranches = branchRes.data
@@ -117,6 +131,21 @@ const loadDependencies = async () => {
     if (statsRes) {
       stats.value = statsRes
     }
+
+    const prodPaginator = firstProductsRes?.data
+    const allProds = Array.isArray(prodPaginator?.data) ? [...prodPaginator.data] : (Array.isArray(prodPaginator) ? [...prodPaginator] : [])
+    const lastPage = Number(prodPaginator?.last_page || 1)
+    if (lastPage > 1) {
+      const rest = await Promise.all(
+        Array.from({ length: lastPage - 1 }, (_, i) =>
+          $api(`/products?per_page=100&page=${i + 2}`, { method: 'GET' }),
+        ),
+      )
+      rest.forEach(r => {
+        if (Array.isArray(r?.data?.data)) allProds.push(...r.data.data)
+      })
+    }
+    list_products.value = allProds
   } catch (error) {
     console.error('Error cargando dependencias de inventario:', error)
   }
@@ -142,6 +171,9 @@ const fetchInventory = async () => {
     }
     if (brandId.value) {
       params.append('brand_id', brandId.value)
+    }
+    if (productId.value) {
+      params.append('product_id', productId.value)
     }
     if (conditionGrade.value) {
       params.append('condition_grade', conditionGrade.value)
@@ -195,6 +227,7 @@ const resetFilters = () => {
   branchId.value = null
   categoryId.value = null
   brandId.value = null
+  productId.value = null
   conditionGrade.value = null
   status.value = null
   currentPage.value = 1
@@ -217,13 +250,48 @@ const handleUnitUpdated = async () => {
   }
 }
 
+// Exportar inventario filtrado actual a Excel (.xlsx)
+const exportInventoryExcel = async () => {
+  try {
+    isExportingExcel.value = true
+    const params = new URLSearchParams()
+    if (search.value && search.value.trim()) params.append('search', search.value.trim())
+    if (branchId.value) params.append('branch_id', branchId.value)
+    if (categoryId.value) params.append('category_id', categoryId.value)
+    if (brandId.value) params.append('brand_id', brandId.value)
+    if (productId.value) params.append('product_id', productId.value)
+    if (conditionGrade.value) params.append('condition_grade', conditionGrade.value)
+    if (status.value) params.append('status', status.value)
+
+    const qs = params.toString()
+    const blob = await $api(`/inventory-units/export-excel${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      responseType: 'blob',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `inventario_stock_${new Date().toISOString().slice(0, 10)}.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    toast.showSuccess('Reporte de inventario Excel descargado', 'Reportes')
+  } catch (error) {
+    console.error('Error exportando inventario:', error)
+    toast.showError(error?._data?.message || 'No se pudo exportar el inventario a Excel', 'Error')
+  } finally {
+    isExportingExcel.value = false
+  }
+}
+
 // Copiar serial
 const copySerial = (text) => {
   navigator.clipboard.writeText(text)
   toast.showSuccess(`Serial ${text} copiado`, 'Portapapeles')
 }
 
-watch([branchId, categoryId, brandId, conditionGrade, status], () => {
+watch([branchId, categoryId, brandId, productId, conditionGrade, status], () => {
   currentPage.value = 1
   fetchInventory()
 })
@@ -258,6 +326,16 @@ definePage({
         </div>
 
         <div class="d-flex flex-wrap gap-2">
+          <VBtn
+            color="info"
+            variant="tonal"
+            prepend-icon="ri-download-2-line"
+            :loading="isExportingExcel"
+            @click="exportInventoryExcel"
+          >
+            Exportar Excel
+          </VBtn>
+
           <VBtn
             color="success"
             prepend-icon="ri-file-excel-2-line"
@@ -420,6 +498,22 @@ definePage({
           />
         </VCol>
 
+        <!-- Buscador por Modelo (Ficha Técnica) -->
+        <VCol cols="12" sm="6" md="4">
+          <VAutocomplete
+            v-model="productId"
+            :items="productOptions"
+            item-title="label"
+            item-value="id"
+            label="Modelo / Ficha Técnica"
+            placeholder="Buscar modelo (ej. Latitude 7420, Zbook...)"
+            density="compact"
+            prepend-inner-icon="ri-macbook-line"
+            clearable
+            :menu-props="{ maxHeight: 280 }"
+          />
+        </VCol>
+
         <!-- Filtro Estados de Vania -->
         <VCol cols="12" sm="6" md="4">
           <VSelect
@@ -433,7 +527,7 @@ definePage({
         </VCol>
 
         <!-- Botón Limpiar Filtros -->
-        <VCol cols="12" sm="6" md="8" class="d-flex align-center justify-end gap-2">
+        <VCol cols="12" sm="12" md="4" class="d-flex align-center justify-end gap-2">
           <VBtn
             variant="text"
             color="secondary"
@@ -451,11 +545,11 @@ definePage({
       <VDataTable
         :headers="headers"
         :items="list_units"
+        :items-per-page="perPage"
         :loading="isLoading"
         loading-text="Cargando unidades de inventario físico..."
         no-data-text="No se encontraron unidades serializadas con los filtros seleccionados."
         class="text-no-wrap"
-        hide-default-footer
       >
         <!-- Columna Serial -->
         <template #item.serial="{ item }">
@@ -490,15 +584,21 @@ definePage({
 
         <!-- Columna Hardware / Variante -->
         <template #item.variant="{ item }">
-          <div v-if="item.variant">
-            <span class="text-body-2 font-weight-medium d-block">
-              {{ item.variant.cpu }} &bull; {{ item.variant.ram_gb ? item.variant.ram_gb + 'GB' : '' }}
+          <div v-if="item.variant && (item.variant.cpu || item.variant.ram_gb || item.variant.storage_capacity || item.variant.gpu)">
+            <span
+              v-if="item.variant.cpu || item.variant.ram_gb"
+              class="text-body-2 font-weight-medium d-block"
+            >
+              {{ [item.variant.cpu, item.variant.ram_gb ? `${item.variant.ram_gb}GB` : null].filter(Boolean).join(' • ') }}
             </span>
-            <span class="text-caption text-medium-emphasis">
-              {{ item.variant.storage_capacity }} {{ item.variant.storage_type }} &bull; {{ item.variant.gpu || 'Integrada' }}
+            <span
+              v-if="item.variant.storage_capacity || item.variant.gpu"
+              class="text-caption text-medium-emphasis"
+            >
+              {{ [[item.variant.storage_capacity, item.variant.storage_type].filter(Boolean).join(' '), item.variant.gpu].filter(Boolean).join(' • ') }}
             </span>
           </div>
-          <span v-else class="text-caption text-secondary">Sin Hardware Asignado</span>
+          <span v-else class="text-caption text-medium-emphasis">No aplica (chasis fijo)</span>
         </template>
 
         <!-- Columna Condición (CAT) -->
@@ -543,7 +643,14 @@ definePage({
         <template #item.price="{ item }">
           <div class="text-end">
             <span class="font-weight-bold text-body-1 text-primary">
-              {{ item.price ? Number(item.price).toLocaleString('es-BO') + ' Bs.' : 'Por Asignar' }}
+              <template v-if="item.price">
+                {{ (item.currency_symbol || (item.branch?.currency === 'PEN' ? 'S/' : 'Bs.')) === 'S/'
+                  ? 'S/ ' + Number(item.price).toLocaleString('es-PE')
+                  : Number(item.price).toLocaleString('es-BO') + ' Bs.' }}
+              </template>
+              <template v-else>
+                Por Asignar
+              </template>
             </span>
             <div v-if="item.price_override">
               <VChip size="x-small" color="warning" variant="tonal">Precio Especial</VChip>
@@ -553,8 +660,13 @@ definePage({
 
         <!-- Columna Almacén / Sucursal -->
         <template #item.branch="{ item }">
-          <VChip size="small" variant="outlined" color="primary">
+          <VChip
+            size="small"
+            variant="outlined"
+            :color="item.branch?.currency === 'PEN' ? 'info' : 'primary'"
+          >
             {{ item.branch?.code || 'DEP-C' }}
+            <span v-if="item.branch?.currency === 'PEN'" class="ms-1 text-caption">(S/)</span>
           </VChip>
         </template>
 
@@ -573,6 +685,8 @@ definePage({
             </template>
           </VTooltip>
         </template>
+        <!-- Ocultar footer interno de Vuetify 3 para usar solo nuestro paginador del servidor -->
+        <template #bottom />
       </VDataTable>
 
       <!-- PAGINACIÓN -->

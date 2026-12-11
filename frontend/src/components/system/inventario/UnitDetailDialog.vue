@@ -548,9 +548,18 @@ const getMovementBadge = (type) => {
                 </h6>
 
                 <div class="pa-4 bg-grey-lighten-4 rounded text-center mb-4">
-                  <span class="text-caption text-medium-emphasis d-block">Precio Vigente de Venta</span>
+                  <span class="text-caption text-medium-emphasis d-block">
+                    Precio Vigente de Venta ({{ unit.currency || unit.branch?.currency || 'BOB' }})
+                  </span>
                   <span class="text-h4 font-weight-bold text-primary">
-                    {{ unit.price ? Number(unit.price).toLocaleString('es-BO') + ' Bs.' : 'Por Asignar' }}
+                    <template v-if="unit.price">
+                      {{ (unit.currency_symbol || (unit.branch?.currency === 'PEN' ? 'S/' : 'Bs.')) === 'S/'
+                        ? 'S/ ' + Number(unit.price).toLocaleString('es-PE')
+                        : Number(unit.price).toLocaleString('es-BO') + ' Bs.' }}
+                    </template>
+                    <template v-else>
+                      Por Asignar
+                    </template>
                   </span>
                   <div v-if="unit.price_override" class="mt-1">
                     <VChip size="x-small" color="warning" variant="flat">
@@ -558,13 +567,17 @@ const getMovementBadge = (type) => {
                     </VChip>
                   </div>
                   <div v-else class="text-caption text-medium-emphasis mt-1">
-                    Calculado por Matriz Nacional (Variante &times; CAT {{ unit.condition_grade }})
+                    Calculado por Matriz {{ (unit.currency || unit.branch?.currency) === 'PEN' ? 'Perú (PEN)' : 'Bolivia (BOB)' }} (Variante &times; CAT {{ unit.condition_grade }})
                   </div>
                 </div>
 
                 <div v-if="unit.cost" class="d-flex justify-space-between text-body-2 px-2">
                   <span class="text-medium-emphasis">Costo de Importación / Ingreso:</span>
-                  <span class="font-weight-bold">{{ Number(unit.cost).toLocaleString('es-BO') }} Bs.</span>
+                  <span class="font-weight-bold">
+                    {{ (unit.currency_symbol || (unit.branch?.currency === 'PEN' ? 'S/' : 'Bs.')) === 'S/'
+                      ? 'S/ ' + Number(unit.cost).toLocaleString('es-PE')
+                      : Number(unit.cost).toLocaleString('es-BO') + ' Bs.' }}
+                  </span>
                 </div>
               </VCard>
             </VCol>

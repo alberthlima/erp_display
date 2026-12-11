@@ -23,20 +23,28 @@ class VariantPriceController extends Controller
     {
     }
 
-    public function show(Product $product): JsonResponse
+    public function show(Request $request, Product $product): JsonResponse
     {
-        return response()->json(['data' => $this->matrix($product)]);
+        $currency = strtoupper((string) $request->query('currency', 'BOB'));
+        if (! in_array($currency, VariantPrice::CURRENCIES, true)) {
+            $currency = 'BOB';
+        }
+
+        return response()->json(['data' => $this->matrix($product, $currency)]);
     }
 
     public function update(Request $request, Product $product): JsonResponse
     {
         $data = $request->validate([
+            'currency' => ['sometimes', Rule::in(VariantPrice::CURRENCIES)],
             'prices' => ['required', 'array', 'min:1'],
             'prices.*.variant_id' => ['required', 'integer'],
             'prices.*.grade' => ['required', Rule::in(VariantPrice::GRADES)],
+            'prices.*.currency' => ['sometimes', Rule::in(VariantPrice::CURRENCIES)],
             'prices.*.price' => ['required', 'numeric', 'min:0'],
         ]);
 
+        $currency = strtoupper((string) ($data['currency'] ?? 'BOB'));
         $variantIds = $product->variants()->pluck('id')->all();
 
         foreach ($data['prices'] as $i => $row) {
@@ -47,22 +55,23 @@ class VariantPriceController extends Controller
             }
         }
 
-        DB::transaction(function () use ($product, $data) {
+        DB::transaction(function () use ($product, $data, $currency) {
             $product->variants()->whereIn('id', collect($data['prices'])->pluck('variant_id'))->get()
-                ->each(function ($variant) use ($data) {
+                ->each(function ($variant) use ($data, $currency) {
                     $rows = collect($data['prices'])->where('variant_id', $variant->id)->values()->all();
-                    $this->variants->syncPrices($variant, $rows);
+                    $this->variants->syncPrices($variant, $rows, $currency);
                 });
         });
 
         return response()->json([
             'message' => 'Precios actualizados correctamente.',
-            'data' => $this->matrix($product),
+            'data' => $this->matrix($product, $currency),
         ]);
     }
 
-    private function matrix(Product $product): array
+    private function matrix(Product $product, string $currency = 'BOB'): array
     {
+        $currency = strtoupper($currency ?: 'BOB');
         $product->load(['category', 'variants.prices']);
         $category = $product->category;
 
@@ -74,6 +83,9 @@ class VariantPriceController extends Controller
         ])->values();
 
         return [
+            'currency' => $currency,
+            'currency_symbol' => $currency === 'PEN' ? 'S/' : 'Bs.',
+            'currencies' => VariantPrice::CURRENCIES,
             'product' => [
                 'id' => $product->id,
                 'model_name' => $product->model_name,
@@ -85,7 +97,7 @@ class VariantPriceController extends Controller
                 'sku' => $v->sku,
                 'label' => $this->variants->label($v),
                 'prices' => collect(VariantPrice::GRADES)->mapWithKeys(
-                    fn ($g) => [$g => $v->priceForGrade($g)]
+                    fn ($g) => [$g => $v->priceForGrade($g, $currency)]
                 ),
             ]),
         ];

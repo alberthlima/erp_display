@@ -140,6 +140,8 @@ class BranchController extends Controller
             'type' => $branch->type,
             'city' => $branch->city,
             'country' => $branch->country,
+            'currency' => $branch->currency ?? 'BOB',
+            'currency_symbol' => $branch->currencySymbol(),
             'zone' => $branch->zone,
             'street' => $branch->address,
             'address' => $branch->address,

@@ -138,18 +138,22 @@ class InitialInventoryImportService
                     ? $this->getCellFillRgb($worksheet, $cols['details'], $row)
                     : null;
 
-                // Resolver ubicación lógica (clave para mapear a branch_id)
+                // Resolver ubicación lógica (clave para mapear a branch_id) y moneda operativa (BOB / PEN)
                 $locationKey = $this->resolveLocationKey($sheetName, $rawLocation);
                 if (! isset($locationMap[$locationKey])) {
                     $matchedBranch = $this->matchBranch($locationKey, $dbBranches);
+                    $locCurrency = strtoupper((string) ($matchedBranch?->currency ?: (preg_match('/PER[UÚ]/iu', $locationKey) ? 'PEN' : 'BOB')));
                     $locationMap[$locationKey] = [
                         'location_key' => $locationKey,
                         'branch_id' => $matchedBranch?->id,
                         'branch_name' => $matchedBranch?->name,
+                        'currency' => $locCurrency,
+                        'currency_symbol' => $locCurrency === 'PEN' ? 'S/' : 'Bs.',
                         'count' => 0,
                     ];
                 }
                 $locationMap[$locationKey]['count']++;
+                $rowCurrency = $locationMap[$locationKey]['currency'];
 
                 // Resolver estado operativo (ESTADO_ERP explícito > etiqueta Col A > color XML)
                 $status = $this->normalizeExplicitStatus($rawStatusOverride)
@@ -264,7 +268,7 @@ class InitialInventoryImportService
                         ]
                         : [];
                     $varSignature = ProductVariant::makeSignature($this->variantService->normalize($varAttrs));
-                    $variantKey = "{$groupKey}::{$varSignature}";
+                    $variantKey = "{$groupKey}::{$varSignature}::{$rowCurrency}";
 
                     if (! isset($variantGroups[$variantKey])) {
                         $variantGroups[$variantKey] = [
@@ -274,6 +278,8 @@ class InitialInventoryImportService
                             'matched_product_name' => $modelGroups[$groupKey]['matched_product_name'],
                             'brand_raw' => $modelGroups[$groupKey]['brand_raw'],
                             'model_raw' => $modelGroups[$groupKey]['model_raw'],
+                            'currency' => $rowCurrency,
+                            'currency_symbol' => $rowCurrency === 'PEN' ? 'S/' : 'Bs.',
                             'requires_specs' => $requiresSpecs,
                             'cpu' => $requiresSpecs ? $cpu : null,
                             'ram_gb' => $requiresSpecs ? $ramGb : null,
@@ -295,6 +301,7 @@ class InitialInventoryImportService
                         'group_key' => $groupKey,
                         'variant_key' => $variantKey,
                         'location_key' => $locationKey,
+                        'currency' => $rowCurrency,
                         'serial' => $cleanSerial,
                         'serial_alias' => $serialAlias,
                         'serial_state' => $serialState,
@@ -507,6 +514,7 @@ class InitialInventoryImportService
         $fallbackBranch = Branch::where('code', 'DEP-C')->first()
             ?? Branch::where('type', 'warehouse')->first()
             ?? Branch::firstOrFail();
+        $branchesById = Branch::all()->keyBy('id');
 
         $createdUnits = 0;
         $createdVariants = 0;
@@ -519,11 +527,11 @@ class InitialInventoryImportService
         $batchCode = 'MIG-INICIAL-'.now()->format('Ymd-His');
         $productCache = [];
         $variantCache = []; // "productId::signature" => ProductVariant
-        $priceRegistry = []; // "variantId::grade" => price (evita múltiples writes iguales)
+        $priceRegistry = []; // "variantId::currency::grade" => price (evita múltiples writes iguales)
 
-        // Pre-calcular la moda (precio más frecuente) por (producto + firma de variante + CAT)
-        // para que un equipo con precio excepcional en la primera fila no distorsione el tarifario oficial.
-        $modalPrices = []; // "productId::signature::grade" => float
+        // Pre-calcular la moda (precio más frecuente) por (producto + firma de variante + moneda + CAT)
+        // para que nunca se mezclen Bs. (BOB) con Soles (PEN) ni un precio excepcional distorsione el tarifario.
+        $modalPrices = []; // "productId::signature::currency::grade" => float
         if ($syncVariantPrices) {
             $priceCounts = []; // key => [priceStr => ['count' => int, 'price' => float]]
             foreach ($rows as $row) {
@@ -539,13 +547,17 @@ class InitialInventoryImportService
                     continue;
                 }
 
+                $locKey = $row['location_key'];
+                $rowBranchId = (int) (($branchOverrides[$locKey] ?? $defaultLocations[$locKey] ?? $fallbackBranch->id) ?: $fallbackBranch->id);
+                $rowCurrency = strtoupper((string) ($branchesById->get($rowBranchId)?->currency ?: ($row['currency'] ?? 'BOB')));
+
                 $productId = (int) $decision['product_id'];
                 if (! isset($productCache[$productId])) {
                     $productCache[$productId] = Product::with('category')->findOrFail($productId);
                 }
                 $variantData = $this->buildVariantPayload($productCache[$productId], $row);
                 $signature = ProductVariant::makeSignature($this->variantService->normalize($variantData));
-                $mKey = "{$productId}::{$signature}::{$row['grade']}";
+                $mKey = "{$productId}::{$signature}::{$rowCurrency}::{$row['grade']}";
                 $priceKey = number_format((float) $price, 2, '.', '');
 
                 if (! isset($priceCounts[$mKey][$priceKey])) {
@@ -575,6 +587,7 @@ class InitialInventoryImportService
             $defaultLocations,
             $branchOverrides,
             $fallbackBranch,
+            $branchesById,
             $generateInternalSerials,
             $syncVariantPrices,
             $userId,
@@ -665,17 +678,18 @@ class InitialInventoryImportService
                 $grade = $row['grade'];
                 $price = $row['price'];
                 $priceOverride = null;
+                $currency = strtoupper((string) ($branchesById->get($branchId)?->currency ?: ($row['currency'] ?? 'BOB')));
 
-                // Sincronizar matriz de precios (variante × CAT) usando el precio modal del grupo
+                // Sincronizar matriz de precios (variante × moneda × CAT) usando el precio modal del grupo
                 if ($syncVariantPrices && $price !== null && $price > 0) {
-                    $pKey = "{$variant->id}::{$grade}";
-                    $mKey = "{$product->id}::{$signature}::{$grade}";
+                    $pKey = "{$variant->id}::{$currency}::{$grade}";
+                    $mKey = "{$product->id}::{$signature}::{$currency}::{$grade}";
                     $matrixPrice = $modalPrices[$mKey] ?? (float) $price;
 
                     if (! isset($priceRegistry[$pKey])) {
                         $this->variantService->syncPrices($variant, [
-                            ['grade' => $grade, 'price' => $matrixPrice],
-                        ]);
+                            ['grade' => $grade, 'currency' => $currency, 'price' => $matrixPrice],
+                        ], $currency);
                         $priceRegistry[$pKey] = $matrixPrice;
                         $updatedPrices++;
                     }
@@ -870,6 +884,10 @@ class InitialInventoryImportService
             'ALMACÉN SCZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
             'DEPOSITO GLOBAL' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
             'DEPÓSITO GLOBAL' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
+            'PERU' => ['codes' => ['PER-1'], 'names' => ['PERÚ', 'PERU']],
+            'PERÚ' => ['codes' => ['PER-1'], 'names' => ['PERÚ', 'PERU']],
+            'DISPLAY PERU' => ['codes' => ['PER-1'], 'names' => ['PERÚ', 'PERU']],
+            'DISPLAY PERÚ' => ['codes' => ['PER-1'], 'names' => ['PERÚ', 'PERU']],
         ];
 
         $hint = $hints[$upper] ?? null;
@@ -1011,7 +1029,7 @@ class InitialInventoryImportService
 
     private function normalizeGrade(string $raw): string
     {
-        $clean = strtoupper(trim($raw));
+        $clean = strtoupper(trim(str_replace('?', '', $raw)));
         if ($clean === 'C+') {
             return 'C';
         }
@@ -1168,6 +1186,7 @@ class InitialInventoryImportService
         if ($b !== '') {
             $m = preg_replace('/^'.preg_quote($b, '/').'[\s\-_]+/i', '', $m);
         }
+        $m = preg_replace('/^EB\s+(?=(?:X360|8\d{2}|6\d{2}|10\d{2})\b)/i', 'ELITEBOOK ', $m);
         $m = preg_replace('/\b(GEN|GENERACION|LATE|MID|EARLY|A)(\d+)/i', '$1 $2', $m);
 
         return trim($m);

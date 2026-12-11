@@ -173,7 +173,7 @@ class ProductManagementTest extends TestCase
         $this->assertEquals(36, $product->fresh('category')->calculateWarrantyForGrade('B'));
     }
 
-    public function test_ai_suggest_generates_specifications_and_official_links(): void
+    public function test_ai_suggest_returns_503_when_n8n_is_not_configured(): void
     {
         config()->set('services.n8n.enrich_webhook_url', null);
 
@@ -187,31 +187,97 @@ class ProductManagementTest extends TestCase
             'category_id' => $category->id,
         ]);
 
-        $response->assertOk()
-            ->assertJsonStructure([
-                'message',
-                'data' => [
-                    'commercial_description',
-                    'specs',
-                    'official_url',
-                    'image_search_url',
-                    'suggested_sku',
-                ],
-            ]);
+        $response->assertStatus(503)
+            ->assertJsonPath('error_code', 'N8N_NOT_CONFIGURED');
+    }
 
-        $this->assertStringContainsString('Lenovo ThinkPad T490', $response->json('data.commercial_description'));
-        $this->assertStringContainsString('psref.lenovo.com', $response->json('data.official_url'));
-        $this->assertSame('LENOVO-THINKPAD-T490', $response->json('data.suggested_sku'));
-        // Las specs del generador de respaldo deben pasar la validación DynamicSchema sin 422
-        $this->assertSame('14.0"', $response->json('data.specs.screen_size'));
-        $this->assertArrayNotHasKey('pulgadas', $response->json('data.specs'));
+    public function test_ai_suggest_returns_503_when_n8n_fails_without_fallback_data(): void
+    {
+        $admin = $this->createAdminUser();
+        $category = $this->laptopCategory();
+        $brand = Brand::create(['name' => 'HP', 'slug' => 'hp']);
 
-        $this->actingAs($admin, 'api')->postJson('/api/products', [
+        config()->set('services.n8n.enrich_webhook_url', 'https://n8n.test/webhook/enrich-hardware');
+
+        Http::fake([
+            'https://n8n.test/webhook/enrich-hardware' => Http::response('Bad Gateway', 502),
+        ]);
+
+        $response = $this->actingAs($admin, 'api')->postJson('/api/products/ai-suggest', [
+            'model_name' => 'EliteBook 840 G7',
             'brand_id' => $brand->id,
             'category_id' => $category->id,
-            'model_name' => 'ThinkPad T490',
-            'specs' => $response->json('data.specs'),
-        ])->assertCreated();
+        ]);
+
+        $response->assertStatus(503)
+            ->assertJsonPath('error_code', 'N8N_HTTP_ERROR')
+            ->assertJsonMissingPath('data.commercial_description');
+    }
+
+    public function test_ai_suggest_returns_warning_when_model_does_not_exist(): void
+    {
+        $admin = $this->createAdminUser();
+        $category = $this->laptopCategory();
+        $brand = Brand::create(['name' => 'Apple', 'slug' => 'apple']);
+
+        config()->set('services.n8n.enrich_webhook_url', 'https://n8n.test/webhook/enrich-hardware');
+
+        Http::fake([
+            'https://n8n.test/webhook/enrich-hardware' => Http::response([
+                'success' => true,
+                'data' => [
+                    'model_exists' => false,
+                    'model_warning' => 'El modelo MacBook Air 11-2024 no existe en el catálogo oficial de Apple.',
+                    'canonical_model' => null,
+                    'commercial_description' => null,
+                    'specs' => [],
+                ],
+            ], 200),
+        ]);
+
+        $response = $this->actingAs($admin, 'api')->postJson('/api/products/ai-suggest', [
+            'model_name' => 'MACBOOK AIR 11-2024',
+            'brand_id' => $brand->id,
+            'category_id' => $category->id,
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.model_exists', false)
+            ->assertJsonPath('data.commercial_description', null)
+            ->assertJsonPath('data.specs', []);
+    }
+
+    public function test_price_matrix_supports_separate_bob_and_pen_currencies(): void
+    {
+        $admin = $this->createAdminUser();
+        $category = $this->laptopCategory();
+        $product = $this->product($category, 'ThinkPad T14 Gen 2');
+        $variant = \App\Models\ProductVariant::create([
+            'product_id' => $product->id,
+            'sku' => 'LENO-T14-G2-I5-16',
+            'cpu' => 'Core i5 11va',
+            'ram_gb' => 16,
+            'storage_capacity' => '512GB',
+            'storage_type' => 'SSD NVMe',
+        ]);
+
+        $this->actingAs($admin, 'api')->putJson("/api/products/{$product->id}/price-matrix", [
+            'currency' => 'BOB',
+            'prices' => [['variant_id' => $variant->id, 'grade' => 'A', 'price' => 4200]],
+        ])->assertOk()->assertJsonPath('data.currency', 'BOB');
+
+        $this->actingAs($admin, 'api')->putJson("/api/products/{$product->id}/price-matrix", [
+            'currency' => 'PEN',
+            'prices' => [['variant_id' => $variant->id, 'grade' => 'A', 'price' => 1850]],
+        ])->assertOk()->assertJsonPath('data.currency', 'PEN');
+
+        $this->actingAs($admin, 'api')->getJson("/api/products/{$product->id}/price-matrix?currency=BOB")
+            ->assertOk()
+            ->assertJsonPath('data.variants.0.prices.A', 4200);
+
+        $this->actingAs($admin, 'api')->getJson("/api/products/{$product->id}/price-matrix?currency=PEN")
+            ->assertOk()
+            ->assertJsonPath('data.variants.0.prices.A', 1850);
     }
 
     public function test_ai_suggest_uses_n8n_webhook_with_token_and_sanitizes_unknown_specs(): void

@@ -120,6 +120,7 @@ Route::middleware('auth:api')->group(function () {
 
     // Inventario fisico serializado
     Route::get('inventory-units/stats', [InventoryUnitController::class, 'stats'])->middleware('permission:listar_inventario,api');
+    Route::get('inventory-units/export-excel', [InventoryUnitController::class, 'exportExcel'])->middleware('permission:listar_inventario,api');
     Route::post('inventory-units/audit-initial-excel', [InventoryImportController::class, 'exportAudit'])->middleware('permission:registrar_lotes,api');
     Route::post('inventory-units/import-initial-preview', [InventoryImportController::class, 'preview'])->middleware('permission:registrar_lotes,api');
     Route::post('inventory-units/import-initial-commit', [InventoryImportController::class, 'commit'])->middleware('permission:registrar_lotes,api');

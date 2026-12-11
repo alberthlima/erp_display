@@ -93,14 +93,24 @@ class ProductVariant extends Model
     }
 
     /**
-     * Precio de lista para un CAT (null si aún no fue fijado).
+     * Precio de lista para un CAT y moneda (null si aún no fue fijado).
      */
-    public function priceForGrade(string $grade): ?float
+    public function priceForGrade(string $grade, string $currency = 'BOB'): ?float
     {
         $grade = strtoupper($grade);
-        $price = $this->relationLoaded('prices')
-            ? $this->prices->firstWhere('grade', $grade)
-            : $this->prices()->where('grade', $grade)->first();
+        $currency = strtoupper($currency ?: 'BOB');
+
+        if ($this->relationLoaded('prices')) {
+            $price = $this->prices->first(
+                fn (VariantPrice $p) => strtoupper($p->grade) === $grade
+                    && strtoupper($p->currency ?: 'BOB') === $currency
+            );
+        } else {
+            $price = $this->prices()
+                ->where('grade', $grade)
+                ->where('currency', $currency)
+                ->first();
+        }
 
         return $price?->price;
     }
