@@ -125,7 +125,7 @@ onMounted(() => {
 
 definePage({
   meta: {
-    permission: 'all',
+    permission: 'listar_garantias',
   },
 })
 </script>

@@ -1,4 +1,10 @@
 <script setup>
+definePage({
+  meta: {
+    permission: 'listar_testing',
+  },
+})
+
 const toast = useMaterializeToast()
 
 // Estados y Filtros

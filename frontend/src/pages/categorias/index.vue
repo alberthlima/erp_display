@@ -7,7 +7,7 @@ onMounted(() => {
 
 definePage({
   meta: {
-    permission: 'all',
+    permission: 'listar_categoria',
   },
 })
 </script>

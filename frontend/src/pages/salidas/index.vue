@@ -106,7 +106,7 @@ onMounted(async () => {
 
 definePage({
   meta: {
-    permission: 'all',
+    permission: 'listar_salidas',
   },
 })
 </script>

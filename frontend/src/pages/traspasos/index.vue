@@ -116,7 +116,7 @@ onMounted(async () => {
 
 definePage({
   meta: {
-    permission: 'all',
+    permission: 'listar_traspasos',
   },
 })
 </script>

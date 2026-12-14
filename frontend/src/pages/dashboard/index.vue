@@ -56,7 +56,7 @@ onMounted(() => {
 
 definePage({
   meta: {
-    permission: 'all',
+    permission: 'escritorio',
   },
 })
 </script>

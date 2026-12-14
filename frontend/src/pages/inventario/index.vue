@@ -305,7 +305,7 @@ onMounted(async () => {
 
 definePage({
   meta: {
-    permission: 'all',
+    permission: 'listar_inventario',
   },
 })
 </script>

@@ -125,6 +125,21 @@ class UserManagementTest extends TestCase
         $this->assertDatabaseCount('users', 1);
     }
 
+    public function test_inactive_user_cannot_login(): void
+    {
+        $user = $this->createUserWithRole('QA-Disabled', [
+            'email' => 'disabled@example.test',
+            'password' => Hash::make('secret1234'),
+            'state' => 0,
+        ]);
+
+        $this->postJson('/api/auth/login', [
+            'email' => $user->email,
+            'password' => 'secret1234',
+        ])->assertForbidden()
+            ->assertJsonPath('error', 'Account disabled');
+    }
+
     private function createRole(string $name): Role
     {
         return Role::query()->create([

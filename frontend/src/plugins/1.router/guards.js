@@ -29,31 +29,37 @@ export const setupGuards = router => {
         return undefined
     }
 
-    let USER = localStorage.getItem("user") ? JSON.parse(localStorage.getItem("user")) : null;
-    if (USER && USER.role.name != 'Super-Admin') {
-      //lista de permisos del usuario autenticado
-      let permissions = USER.permissions;
-      if (permissions.includes(to.meta.permission) || to.meta.permission == 'all') {
-        return true;
-      } else {
-        return {
-          name: 'not-authorized'
-        };
-      }
-    }
-
     if (!isLoggedIn && to.matched.length) {
       /* eslint-disable indent */
-      return isLoggedIn
-        ? { name: 'not-authorized' }
-        : {
-          name: 'login',
-          query: {
-            ...to.query,
-            to: to.fullPath !== '/' ? to.path : undefined,
-          },
-        }
+      return {
+        name: 'login',
+        query: {
+          ...to.query,
+          to: to.fullPath !== '/' ? to.path : undefined,
+        },
+      }
       /* eslint-enable indent */
+    }
+
+    let USER = null
+    try {
+      USER = localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')) : null
+    } catch {
+      USER = null
+    }
+
+    if (USER && USER.role?.name !== 'Super-Admin') {
+      const permissions = Array.isArray(USER.permissions) ? USER.permissions : []
+      const requiredPermission = to.meta.permission
+
+      // Permitir páginas raíz sin permiso explícito ('all' o home '/')
+      if (!requiredPermission || requiredPermission === 'all' || permissions.includes(requiredPermission)) {
+        return true
+      }
+
+      return {
+        name: 'not-authorized',
+      }
     }
   })
 }

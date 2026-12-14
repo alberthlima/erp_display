@@ -2,7 +2,7 @@ export default [
   {
     title: 'Escritorio',
     to: { name: 'dashboard' },
-    permission: 'all',
+    permission: 'escritorio',
     icon: { icon: 'ri-pie-chart-box-line' },
   },
 
@@ -11,7 +11,7 @@ export default [
   // ==========================================
   {
     heading: 'Catálogo',
-    permissions: ['listar_marca', 'listar_categoria', 'listar_tipo_equipo', 'listar_ficha_tecnica', 'all'],
+    permissions: ['listar_marca', 'listar_categoria', 'listar_ficha_tecnica'],
   },
   {
     title: 'Marcas',
@@ -37,7 +37,7 @@ export default [
   // ==========================================
   {
     heading: 'Inventarios',
-    permissions: ['listar_almacen', 'listar_lotes', 'all'],
+    permissions: ['listar_almacen', 'listar_inventario', 'listar_lotes', 'listar_testing', 'listar_traspasos', 'listar_salidas'],
   },
   {
     title: 'Almacenes',
@@ -48,7 +48,7 @@ export default [
   {
     title: 'Stock por Serial',
     to: { name: 'inventario' },
-    permission: 'all',
+    permission: 'listar_inventario',
     icon: { icon: 'ri-barcode-box-line' },
   },
   {
@@ -60,19 +60,19 @@ export default [
   {
     title: 'Testing',
     to: { name: 'testing' },
-    permission: 'all',
+    permission: 'listar_testing',
     icon: { icon: 'ri-check-double-line' },
   },
   {
     title: 'Traspasos',
     to: { name: 'traspasos' },
-    permission: 'all',
+    permission: 'listar_traspasos',
     icon: { icon: 'ri-truck-line' },
   },
   {
     title: 'Salidas Físicas',
     to: { name: 'salidas' },
-    permission: 'all',
+    permission: 'listar_salidas',
     icon: { icon: 'ri-logout-box-r-line' },
   },
 
@@ -81,12 +81,12 @@ export default [
   // ==========================================
   {
     heading: 'Config',
-    permissions: ['listar_sucursal', 'listar_rol', 'listar_usuario', 'all'],
+    permissions: ['listar_garantias', 'listar_sucursal', 'listar_rol', 'listar_usuario'],
   },
   {
     title: 'Garantías',
     to: { name: 'garantias' },
-    permission: 'all',
+    permission: 'listar_garantias',
     icon: { icon: 'ri-shield-check-line' },
   },
   {

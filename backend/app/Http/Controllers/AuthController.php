@@ -46,11 +46,21 @@ class AuthController extends Controller
     public function login()
     {
         $credentials = request(['email', 'password']);
-  
+
         if (! $token = auth()->attempt($credentials)) {
-            return response()->json(['error' => 'Unauthorized'], 401);
+            return response()->json(['error' => 'Unauthorized', 'message' => 'Credenciales inválidas.'], 401);
         }
-  
+
+        $user = auth()->user();
+        if (! $user || (int) $user->state !== 1) {
+            auth()->logout();
+
+            return response()->json([
+                'error' => 'Account disabled',
+                'message' => 'Tu cuenta se encuentra desactivada. Contacta al administrador.',
+            ], 403);
+        }
+
         return $this->respondWithToken($token);
     }
   
