@@ -30,7 +30,10 @@ class InventoryUnit extends Model
         'cost',
         'price_override',
         'tested_by',
+        'assigned_to',
         'tested_at',
+        'testing_started_at',
+        'testing_duration_seconds',
         'approved_by',
         'approved_at',
         'is_approved',
@@ -46,6 +49,8 @@ class InventoryUnit extends Model
             'price_override' => 'float',
             'is_approved' => 'boolean',
             'tested_at' => 'datetime',
+            'testing_started_at' => 'datetime',
+            'testing_duration_seconds' => 'integer',
             'approved_at' => 'datetime',
         ];
     }
@@ -104,6 +109,16 @@ class InventoryUnit extends Model
     public function tester(): BelongsTo
     {
         return $this->belongsTo(User::class, 'tested_by');
+    }
+
+    public function assignee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_to');
+    }
+
+    public function photos(): HasMany
+    {
+        return $this->hasMany(UnitPhoto::class, 'inventory_unit_id')->latest('id');
     }
 
     /**

@@ -1,41 +1,45 @@
 <script setup>
-import InitialInventoryImportDialog from '@/components/system/inventario/InitialInventoryImportDialog.vue'
-import UnitDetailDialog from '@/components/system/inventario/UnitDetailDialog.vue'
+import InitialInventoryImportDialog from "@/components/system/inventario/InitialInventoryImportDialog.vue";
+import UnitDetailDialog from "@/components/system/inventario/UnitDetailDialog.vue";
 
-const toast = useMaterializeToast()
+const toast = useMaterializeToast();
 
 // Estados reactivos
-const isLoading = ref(false)
-const isExportingExcel = ref(false)
-const list_units = ref([])
-const totalRecords = ref(0)
-const currentPage = ref(1)
-const perPage = ref(20)
+const isLoading = ref(false);
+const isExportingExcel = ref(false);
+const list_units = ref([]);
+const totalRecords = ref(0);
+const currentPage = ref(1);
+const perPage = ref(20);
 
 // Filtros
-const search = ref('')
-const branchId = ref(null)
-const categoryId = ref(null)
-const brandId = ref(null)
-const productId = ref(null)
-const conditionGrade = ref(null)
-const status = ref(null)
+const search = ref("");
+const branchId = ref(null);
+const categoryId = ref(null);
+const brandId = ref(null);
+const productId = ref(null);
+const conditionGrade = ref(null);
+const status = ref(null);
 
 // Catálogos auxiliares
-const list_branches = ref([])
-const list_categories = ref([])
-const list_brands = ref([])
-const list_products = ref([])
+const list_branches = ref([]);
+const list_categories = ref([]);
+const list_brands = ref([]);
+const list_products = ref([]);
 
 const productOptions = computed(() => {
   return (list_products.value || [])
-    .filter(p => (!brandId.value || p.brand_id === brandId.value) && (!categoryId.value || p.category_id === categoryId.value))
-    .map(p => ({
+    .filter(
+      (p) =>
+        (!brandId.value || p.brand_id === brandId.value) &&
+        (!categoryId.value || p.category_id === categoryId.value),
+    )
+    .map((p) => ({
       id: p.id,
       label: p.brand?.name ? `${p.brand.name} — ${p.model_name}` : p.model_name,
     }))
-    .sort((a, b) => a.label.localeCompare(b.label))
-})
+    .sort((a, b) => a.label.localeCompare(b.label));
+});
 
 // Estadísticas de inventario
 const stats = ref({
@@ -46,282 +50,372 @@ const stats = ref({
   baja: 0,
   transito: 0,
   vendidos: 0,
-})
+});
 
 // Diálogos
-const isDetailDialogVisible = ref(false)
-const isInitialImportDialogVisible = ref(false)
-const selectedUnit = ref(null)
+const isDetailDialogVisible = ref(false);
+const isInitialImportDialogVisible = ref(false);
+const selectedUnit = ref(null);
 
 // Opciones de Grado
 const gradeOptions = [
-  { value: null, title: 'Todos los Grados (A, B, C+, C, D)' },
-  { value: 'A', title: 'CAT A (Excelente)' },
-  { value: 'B', title: 'CAT B (Muy Bueno)' },
-  { value: 'C+', title: 'CAT C+ (Bueno con Detalle Leve)' },
-  { value: 'C', title: 'CAT C (Detalle Estético / Desgaste)' },
-  { value: 'D', title: 'CAT D (Outlet / Falla / Liquidación)' },
-]
+  { value: null, title: "Todos los Grados (A, B, C+, C, D)" },
+  { value: "A", title: "CAT A (Excelente)" },
+  { value: "B", title: "CAT B (Muy Bueno)" },
+  { value: "C+", title: "CAT C+ (Bueno con Detalle Leve)" },
+  { value: "C", title: "CAT C (Detalle Estético / Desgaste)" },
+  { value: "D", title: "CAT D (Outlet / Falla / Liquidación)" },
+];
 
-// Estados operativos de Vania con sus colores oficiales
+// Estados operativos con sus colores oficiales
 const statusOptions = [
-  { value: null, title: 'Todos los Estados Operativos' },
-  { value: 'DISPONIBLE', title: 'Disponible / Listo (Blanco)', color: 'success' },
-  { value: 'DISPONIBLE_CON_DETALLE', title: 'Con Detalle Estético (Amarillo)', color: 'warning' },
-  { value: 'EN_ESPERA_REPUESTO', title: 'Espera Repuesto (Verde)', color: 'teal' },
-  { value: 'EN_TESTEO', title: 'En Testeo Batería (Naranja)', color: 'deep-orange' },
-  { value: 'PARA_REPUESTO', title: 'Para Repuesto / Donante (Rosado)', color: 'pink' },
-  { value: 'SIN_SOLUCION', title: 'Baja Técnica / Sin Solución (Rojo)', color: 'error' },
-  { value: 'USADO_POR_GARANTIA', title: 'Usado por Garantía (Azul)', color: 'info' },
-  { value: 'EN_TRANSITO', title: 'En Tránsito / Traspaso', color: 'purple' },
-  { value: 'VENDIDO', title: 'Vendido / Entregado', color: 'secondary' },
-  { value: 'USO_INTERNO', title: 'Uso Interno / TI', color: 'blue-grey' },
-]
+  { value: null, title: "Todos los Estados Operativos" },
+  {
+    value: "DISPONIBLE",
+    title: "Disponible / Listo (Blanco)",
+    color: "success",
+  },
+  {
+    value: "DISPONIBLE_CON_DETALLE",
+    title: "Con Detalle Estético (Amarillo)",
+    color: "warning",
+  },
+  {
+    value: "EN_ESPERA_REPUESTO",
+    title: "Espera Repuesto (Verde)",
+    color: "teal",
+  },
+  {
+    value: "EN_TESTEO",
+    title: "En Testeo Batería (Naranja)",
+    color: "deep-orange",
+  },
+  {
+    value: "PARA_REPUESTO",
+    title: "Para Repuesto / Donante (Rosado)",
+    color: "pink",
+  },
+  {
+    value: "SIN_SOLUCION",
+    title: "Baja Técnica / Sin Solución (Rojo)",
+    color: "error",
+  },
+  {
+    value: "USADO_POR_GARANTIA",
+    title: "Usado por Garantía (Azul)",
+    color: "info",
+  },
+  { value: "EN_TRANSITO", title: "En Tránsito / Traspaso", color: "purple" },
+  { value: "VENDIDO", title: "Vendido / Entregado", color: "secondary" },
+  { value: "USO_INTERNO", title: "Uso Interno / TI", color: "blue-grey" },
+];
 
 const headers = [
-  { title: 'Serial / S/N', key: 'serial', width: '150px' },
-  { title: 'Equipo / Modelo', key: 'product', width: '220px' },
-  { title: 'Hardware (Variante)', key: 'variant', width: '220px' },
-  { title: 'Condición', key: 'condition_grade', width: '90px', align: 'center' },
-  { title: 'Estado Vania', key: 'status', width: '180px' },
-  { title: 'Garantía Autóm.', key: 'warranty', width: '140px' },
-  { title: 'Precio Vigente', key: 'price', width: '120px', align: 'end' },
-  { title: 'Almacén', key: 'branch', width: '110px' },
-  { title: 'Acciones', key: 'action', sortable: false, width: '90px', align: 'center' },
-]
+  { title: "Serial / S/N", key: "serial", width: "150px" },
+  { title: "Equipo / Modelo", key: "product", width: "220px" },
+  { title: "Hardware (Variante)", key: "variant", width: "220px" },
+  {
+    title: "Condición",
+    key: "condition_grade",
+    width: "90px",
+    align: "center",
+  },
+  { title: "Estados", key: "status", width: "180px" },
+  { title: "Garantía Autóm.", key: "warranty", width: "140px" },
+  { title: "Precio Vigente", key: "price", width: "120px", align: "end" },
+  { title: "Almacén", key: "branch", width: "110px" },
+  {
+    title: "Acciones",
+    key: "action",
+    sortable: false,
+    width: "90px",
+    align: "center",
+  },
+];
 
 // Métodos auxiliares de UI
 const getStatusInfo = (st) => {
-  const match = statusOptions.find(o => o.value === st)
-  if (match) return match
-  return { title: st || 'Desconocido', color: 'secondary' }
-}
+  const match = statusOptions.find((o) => o.value === st);
+  if (match) return match;
+  return { title: st || "Desconocido", color: "secondary" };
+};
 
 const getGradeColor = (grade) => {
   switch (grade) {
-    case 'A': return 'success'
-    case 'B': return 'info'
-    case 'C+': return 'amber-darken-2'
-    case 'C': return 'warning'
-    case 'D': return 'secondary'
-    default: return 'primary'
+    case "A":
+      return "success";
+    case "B":
+      return "info";
+    case "C+":
+      return "amber-darken-2";
+    case "C":
+      return "warning";
+    case "D":
+      return "secondary";
+    default:
+      return "primary";
   }
-}
+};
 
 // Carga de catálogo de filtros y métricas
 const loadDependencies = async () => {
   try {
-    const [branchRes, catRes, brandRes, statsRes, firstProductsRes] = await Promise.all([
-      $api('/branches?per_page=100', { method: 'GET' }),
-      $api('/categories?per_page=100', { method: 'GET' }),
-      $api('/brands?per_page=100', { method: 'GET' }),
-      $api('/inventory-units/stats', { method: 'GET' }),
-      $api('/products?per_page=100&page=1', { method: 'GET' }),
-    ])
+    const [branchRes, catRes, brandRes, statsRes, firstProductsRes] =
+      await Promise.all([
+        $api("/branches?per_page=100", { method: "GET" }),
+        $api("/categories?per_page=100", { method: "GET" }),
+        $api("/brands?per_page=100", { method: "GET" }),
+        $api("/inventory-units/stats", { method: "GET" }),
+        $api("/products?per_page=100&page=1", { method: "GET" }),
+      ]);
 
-    const rawBranches = branchRes.data
-    list_branches.value = (rawBranches && Array.isArray(rawBranches.data)) ? rawBranches.data : (Array.isArray(rawBranches) ? rawBranches : [])
+    const rawBranches = branchRes.data;
+    list_branches.value =
+      rawBranches && Array.isArray(rawBranches.data)
+        ? rawBranches.data
+        : Array.isArray(rawBranches)
+          ? rawBranches
+          : [];
 
-    const rawCats = catRes.data
-    list_categories.value = (rawCats && Array.isArray(rawCats.data)) ? rawCats.data : (Array.isArray(rawCats) ? rawCats : [])
+    const rawCats = catRes.data;
+    list_categories.value =
+      rawCats && Array.isArray(rawCats.data)
+        ? rawCats.data
+        : Array.isArray(rawCats)
+          ? rawCats
+          : [];
 
-    const rawBrands = brandRes.data
-    list_brands.value = (rawBrands && Array.isArray(rawBrands.data)) ? rawBrands.data : (Array.isArray(rawBrands) ? rawBrands : [])
+    const rawBrands = brandRes.data;
+    list_brands.value =
+      rawBrands && Array.isArray(rawBrands.data)
+        ? rawBrands.data
+        : Array.isArray(rawBrands)
+          ? rawBrands
+          : [];
 
     if (statsRes) {
-      stats.value = statsRes
+      stats.value = statsRes;
     }
 
-    const prodPaginator = firstProductsRes?.data
-    const allProds = Array.isArray(prodPaginator?.data) ? [...prodPaginator.data] : (Array.isArray(prodPaginator) ? [...prodPaginator] : [])
-    const lastPage = Number(prodPaginator?.last_page || 1)
+    const prodPaginator = firstProductsRes?.data;
+    const allProds = Array.isArray(prodPaginator?.data)
+      ? [...prodPaginator.data]
+      : Array.isArray(prodPaginator)
+        ? [...prodPaginator]
+        : [];
+    const lastPage = Number(prodPaginator?.last_page || 1);
     if (lastPage > 1) {
       const rest = await Promise.all(
         Array.from({ length: lastPage - 1 }, (_, i) =>
-          $api(`/products?per_page=100&page=${i + 2}`, { method: 'GET' }),
+          $api(`/products?per_page=100&page=${i + 2}`, { method: "GET" }),
         ),
-      )
-      rest.forEach(r => {
-        if (Array.isArray(r?.data?.data)) allProds.push(...r.data.data)
-      })
+      );
+      rest.forEach((r) => {
+        if (Array.isArray(r?.data?.data)) allProds.push(...r.data.data);
+      });
     }
-    list_products.value = allProds
+    list_products.value = allProds;
   } catch (error) {
-    console.error('Error cargando dependencias de inventario:', error)
+    console.error("Error cargando dependencias de inventario:", error);
   }
-}
+};
 
 // Listado de unidades con filtros reactivos
 const fetchInventory = async () => {
   try {
-    isLoading.value = true
+    isLoading.value = true;
 
-    const params = new URLSearchParams()
-    params.append('page', currentPage.value)
-    params.append('per_page', perPage.value)
+    const params = new URLSearchParams();
+    params.append("page", currentPage.value);
+    params.append("per_page", perPage.value);
 
     if (search.value && search.value.trim()) {
-      params.append('search', search.value.trim())
+      params.append("search", search.value.trim());
     }
     if (branchId.value) {
-      params.append('branch_id', branchId.value)
+      params.append("branch_id", branchId.value);
     }
     if (categoryId.value) {
-      params.append('category_id', categoryId.value)
+      params.append("category_id", categoryId.value);
     }
     if (brandId.value) {
-      params.append('brand_id', brandId.value)
+      params.append("brand_id", brandId.value);
     }
     if (productId.value) {
-      params.append('product_id', productId.value)
+      params.append("product_id", productId.value);
     }
     if (conditionGrade.value) {
-      params.append('condition_grade', conditionGrade.value)
+      params.append("condition_grade", conditionGrade.value);
     }
     if (status.value) {
-      params.append('status', status.value)
+      params.append("status", status.value);
     }
 
     const response = await $api(`/inventory-units?${params.toString()}`, {
-      method: 'GET',
+      method: "GET",
       onResponseError({ response }) {
-        toast.showError(response._data?.message || 'Error al consultar inventario', 'Error')
+        toast.showError(
+          response._data?.message || "Error al consultar inventario",
+          "Error",
+        );
       },
-    })
+    });
 
-    const rawData = response.data
+    const rawData = response.data;
     if (rawData && Array.isArray(rawData.data)) {
-      list_units.value = rawData.data
-      totalRecords.value = rawData.total || rawData.data.length
+      list_units.value = rawData.data;
+      totalRecords.value = rawData.total || rawData.data.length;
     } else if (Array.isArray(rawData)) {
-      list_units.value = rawData
-      totalRecords.value = rawData.length
+      list_units.value = rawData;
+      totalRecords.value = rawData.length;
     } else {
-      list_units.value = []
-      totalRecords.value = 0
+      list_units.value = [];
+      totalRecords.value = 0;
     }
   } catch (error) {
-    console.error('Error al listar inventario:', error)
+    console.error("Error al listar inventario:", error);
   } finally {
-    isLoading.value = false
+    isLoading.value = false;
   }
-}
+};
 
 // Escáner de código de barras rápido
 const onBarcodeScan = () => {
-  if (!search.value || !search.value.trim()) return
-  currentPage.value = 1
+  if (!search.value || !search.value.trim()) return;
+  currentPage.value = 1;
   fetchInventory().then(() => {
     // Si se encuentra una sola unidad con el serial exacto, abrirla directamente
-    const cleanSearch = search.value.trim().toUpperCase()
-    const exactMatch = list_units.value.find(u => u.serial?.toUpperCase() === cleanSearch || u.serial_tapa?.toUpperCase() === cleanSearch)
+    const cleanSearch = search.value.trim().toUpperCase();
+    const exactMatch = list_units.value.find(
+      (u) =>
+        u.serial?.toUpperCase() === cleanSearch ||
+        u.serial_tapa?.toUpperCase() === cleanSearch,
+    );
     if (exactMatch) {
-      openDetail(exactMatch)
+      openDetail(exactMatch);
     }
-  })
-}
+  });
+};
 
 // Limpiar filtros
 const resetFilters = () => {
-  search.value = ''
-  branchId.value = null
-  categoryId.value = null
-  brandId.value = null
-  productId.value = null
-  conditionGrade.value = null
-  status.value = null
-  currentPage.value = 1
-  fetchInventory()
-}
+  search.value = "";
+  branchId.value = null;
+  categoryId.value = null;
+  brandId.value = null;
+  productId.value = null;
+  conditionGrade.value = null;
+  status.value = null;
+  currentPage.value = 1;
+  fetchInventory();
+};
 
 // Abrir detalle de unidad
 const openDetail = (item) => {
-  selectedUnit.value = item
-  isDetailDialogVisible.value = true
-}
+  selectedUnit.value = item;
+  isDetailDialogVisible.value = true;
+};
 
 // Refrescar la ficha y el listado tras aprobar o rechazar en calidad
 const handleUnitUpdated = async () => {
-  await Promise.all([fetchInventory(), loadDependencies()])
+  await Promise.all([fetchInventory(), loadDependencies()]);
 
   if (selectedUnit.value) {
-    const updated = list_units.value.find(unit => unit.id === selectedUnit.value.id)
-    if (updated) selectedUnit.value = updated
+    const updated = list_units.value.find(
+      (unit) => unit.id === selectedUnit.value.id,
+    );
+    if (updated) selectedUnit.value = updated;
   }
-}
+};
 
 // Exportar inventario filtrado actual a Excel (.xlsx)
 const exportInventoryExcel = async () => {
   try {
-    isExportingExcel.value = true
-    const params = new URLSearchParams()
-    if (search.value && search.value.trim()) params.append('search', search.value.trim())
-    if (branchId.value) params.append('branch_id', branchId.value)
-    if (categoryId.value) params.append('category_id', categoryId.value)
-    if (brandId.value) params.append('brand_id', brandId.value)
-    if (productId.value) params.append('product_id', productId.value)
-    if (conditionGrade.value) params.append('condition_grade', conditionGrade.value)
-    if (status.value) params.append('status', status.value)
+    isExportingExcel.value = true;
+    const params = new URLSearchParams();
+    if (search.value && search.value.trim())
+      params.append("search", search.value.trim());
+    if (branchId.value) params.append("branch_id", branchId.value);
+    if (categoryId.value) params.append("category_id", categoryId.value);
+    if (brandId.value) params.append("brand_id", brandId.value);
+    if (productId.value) params.append("product_id", productId.value);
+    if (conditionGrade.value)
+      params.append("condition_grade", conditionGrade.value);
+    if (status.value) params.append("status", status.value);
 
-    const qs = params.toString()
-    const blob = await $api(`/inventory-units/export-excel${qs ? `?${qs}` : ''}`, {
-      method: 'GET',
-      responseType: 'blob',
-    })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `inventario_stock_${new Date().toISOString().slice(0, 10)}.xlsx`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-    toast.showSuccess('Reporte de inventario Excel descargado', 'Reportes')
+    const qs = params.toString();
+    const blob = await $api(
+      `/inventory-units/export-excel${qs ? `?${qs}` : ""}`,
+      {
+        method: "GET",
+        responseType: "blob",
+      },
+    );
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `inventario_stock_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast.showSuccess("Reporte de inventario Excel descargado", "Reportes");
   } catch (error) {
-    console.error('Error exportando inventario:', error)
-    toast.showError(error?._data?.message || 'No se pudo exportar el inventario a Excel', 'Error')
+    console.error("Error exportando inventario:", error);
+    toast.showError(
+      error?._data?.message || "No se pudo exportar el inventario a Excel",
+      "Error",
+    );
   } finally {
-    isExportingExcel.value = false
+    isExportingExcel.value = false;
   }
-}
+};
 
 // Copiar serial
 const copySerial = (text) => {
-  navigator.clipboard.writeText(text)
-  toast.showSuccess(`Serial ${text} copiado`, 'Portapapeles')
-}
+  navigator.clipboard.writeText(text);
+  toast.showSuccess(`Serial ${text} copiado`, "Portapapeles");
+};
 
-watch([branchId, categoryId, brandId, productId, conditionGrade, status], () => {
-  currentPage.value = 1
-  fetchInventory()
-})
+watch(
+  [branchId, categoryId, brandId, productId, conditionGrade, status],
+  () => {
+    currentPage.value = 1;
+    fetchInventory();
+  },
+);
 
 onMounted(async () => {
-  await Promise.all([
-    loadDependencies(),
-    fetchInventory(),
-  ])
-})
+  await Promise.all([loadDependencies(), fetchInventory()]);
+});
 
 definePage({
   meta: {
-    permission: 'listar_inventario',
+    permission: "listar_inventario",
   },
-})
+});
 </script>
 
 <template>
   <div class="pa-4">
     <!-- TITULO Y ACCIONES PRINCIPALES -->
     <VRow class="mb-2">
-      <VCol cols="12" class="d-flex align-center justify-space-between flex-wrap gap-3">
+      <VCol
+        cols="12"
+        class="d-flex align-center justify-space-between flex-wrap gap-3"
+      >
         <div>
           <h4 class="text-h4 font-weight-bold d-flex align-center">
-            <VIcon icon="ri-barcode-box-line" size="32" class="me-2 text-primary" />
+            <VIcon
+              icon="ri-barcode-box-line"
+              size="32"
+              class="me-2 text-primary"
+            />
             Inventario Físico &bull; Stock Serializado
           </h4>
           <p class="text-body-2 text-medium-emphasis mb-0">
-            Control de equipos por número de serie, condición estética (CAT A/B/C/D), estados de Vania y garantías dinámicas.
+            Control de equipos por número de serie, condición estética (CAT
+            A/B/C/D), estados y garantías dinámicas.
           </p>
         </div>
 
@@ -363,7 +457,9 @@ definePage({
         <VCard variant="tonal" color="primary" class="pa-4">
           <div class="d-flex align-center justify-space-between">
             <div>
-              <span class="text-caption font-weight-bold text-uppercase d-block">Total Unidades Físicas</span>
+              <span class="text-caption font-weight-bold text-uppercase d-block"
+                >Total Unidades Físicas</span
+              >
               <span class="text-h4 font-weight-bold">{{ stats.total }}</span>
             </div>
             <VAvatar size="48" color="primary" variant="flat">
@@ -377,14 +473,25 @@ definePage({
         <VCard variant="tonal" color="success" class="pa-4">
           <div class="d-flex align-center justify-space-between">
             <div>
-              <span class="text-caption font-weight-bold text-uppercase d-block">Disponibles Venta</span>
-              <span class="text-h4 font-weight-bold">{{ stats.disponibles }}</span>
-              <span v-if="stats.pendientes_aprobacion" class="text-caption d-block">
+              <span class="text-caption font-weight-bold text-uppercase d-block"
+                >Disponibles Venta</span
+              >
+              <span class="text-h4 font-weight-bold">{{
+                stats.disponibles
+              }}</span>
+              <span
+                v-if="stats.pendientes_aprobacion"
+                class="text-caption d-block"
+              >
                 + {{ stats.pendientes_aprobacion }} pendientes de calidad
               </span>
             </div>
             <VAvatar size="48" color="success" variant="flat">
-              <VIcon icon="ri-checkbox-circle-line" size="26" class="text-white" />
+              <VIcon
+                icon="ri-checkbox-circle-line"
+                size="26"
+                class="text-white"
+              />
             </VAvatar>
           </div>
         </VCard>
@@ -394,7 +501,9 @@ definePage({
         <VCard variant="tonal" color="warning" class="pa-4">
           <div class="d-flex align-center justify-space-between">
             <div>
-              <span class="text-caption font-weight-bold text-uppercase d-block">En Taller / Repuesto</span>
+              <span class="text-caption font-weight-bold text-uppercase d-block"
+                >En Taller / Repuesto</span
+              >
               <span class="text-h4 font-weight-bold">{{ stats.taller }}</span>
             </div>
             <VAvatar size="48" color="warning" variant="flat">
@@ -408,7 +517,9 @@ definePage({
         <VCard variant="tonal" color="error" class="pa-4">
           <div class="d-flex align-center justify-space-between">
             <div>
-              <span class="text-caption font-weight-bold text-uppercase d-block">Donante / Baja Técnica</span>
+              <span class="text-caption font-weight-bold text-uppercase d-block"
+                >Donante / Baja Técnica</span
+              >
               <span class="text-h4 font-weight-bold">{{ stats.baja }}</span>
             </div>
             <VAvatar size="48" color="error" variant="flat">
@@ -435,9 +546,17 @@ definePage({
             @click:clear="onBarcodeScan"
           >
             <template #append-inner>
-              <VTooltip text="Pistolee el serial con la lectora o presione Enter">
+              <VTooltip
+                text="Pistolee el serial con la lectora o presione Enter"
+              >
                 <template #activator="{ props: tooltipProps }">
-                  <VIcon v-bind="tooltipProps" icon="ri-qr-scan-2-line" color="primary" class="cursor-pointer" @click="onBarcodeScan" />
+                  <VIcon
+                    v-bind="tooltipProps"
+                    icon="ri-qr-scan-2-line"
+                    color="primary"
+                    class="cursor-pointer"
+                    @click="onBarcodeScan"
+                  />
                 </template>
               </VTooltip>
             </template>
@@ -514,12 +633,12 @@ definePage({
           />
         </VCol>
 
-        <!-- Filtro Estados de Vania -->
+        <!-- Filtro Estados -->
         <VCol cols="12" sm="6" md="4">
           <VSelect
             v-model="status"
             :items="statusOptions"
-            label="Estado Operativo Vania"
+            label="Estado Operativo"
             density="compact"
             prepend-inner-icon="ri-palette-line"
             clearable
@@ -527,7 +646,12 @@ definePage({
         </VCol>
 
         <!-- Botón Limpiar Filtros -->
-        <VCol cols="12" sm="12" md="4" class="d-flex align-center justify-end gap-2">
+        <VCol
+          cols="12"
+          sm="12"
+          md="4"
+          class="d-flex align-center justify-end gap-2"
+        >
           <VBtn
             variant="text"
             color="secondary"
@@ -554,7 +678,10 @@ definePage({
         <!-- Columna Serial -->
         <template #item.serial="{ item }">
           <div class="d-flex align-center gap-1">
-            <span class="font-weight-bold font-family-monospace text-primary cursor-pointer" @click="openDetail(item)">
+            <span
+              class="font-weight-bold font-family-monospace text-primary cursor-pointer"
+              @click="openDetail(item)"
+            >
               {{ item.serial }}
             </span>
             <VBtn
@@ -565,7 +692,10 @@ definePage({
               @click="copySerial(item.serial)"
             />
           </div>
-          <div v-if="item.serial_tapa && item.serial_tapa !== item.serial" class="text-caption text-medium-emphasis">
+          <div
+            v-if="item.serial_tapa && item.serial_tapa !== item.serial"
+            class="text-caption text-medium-emphasis"
+          >
             Tapa: {{ item.serial_tapa }}
           </div>
         </template>
@@ -574,9 +704,12 @@ definePage({
         <template #item.product="{ item }">
           <div class="d-flex align-center gap-2">
             <div>
-              <span class="font-weight-bold d-block">{{ item.product?.model_name || 'Sin Modelo' }}</span>
+              <span class="font-weight-bold d-block">{{
+                item.product?.model_name || "Sin Modelo"
+              }}</span>
               <span class="text-caption text-medium-emphasis">
-                {{ item.product?.brand_name }} &bull; {{ item.product?.category_name }}
+                {{ item.product?.brand_name }} &bull;
+                {{ item.product?.category_name }}
               </span>
             </div>
           </div>
@@ -584,21 +717,47 @@ definePage({
 
         <!-- Columna Hardware / Variante -->
         <template #item.variant="{ item }">
-          <div v-if="item.variant && (item.variant.cpu || item.variant.ram_gb || item.variant.storage_capacity || item.variant.gpu)">
+          <div
+            v-if="
+              item.variant &&
+              (item.variant.cpu ||
+                item.variant.ram_gb ||
+                item.variant.storage_capacity ||
+                item.variant.gpu)
+            "
+          >
             <span
               v-if="item.variant.cpu || item.variant.ram_gb"
               class="text-body-2 font-weight-medium d-block"
             >
-              {{ [item.variant.cpu, item.variant.ram_gb ? `${item.variant.ram_gb}GB` : null].filter(Boolean).join(' • ') }}
+              {{
+                [
+                  item.variant.cpu,
+                  item.variant.ram_gb ? `${item.variant.ram_gb}GB` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" • ")
+              }}
             </span>
             <span
               v-if="item.variant.storage_capacity || item.variant.gpu"
               class="text-caption text-medium-emphasis"
             >
-              {{ [[item.variant.storage_capacity, item.variant.storage_type].filter(Boolean).join(' '), item.variant.gpu].filter(Boolean).join(' • ') }}
+              {{
+                [
+                  [item.variant.storage_capacity, item.variant.storage_type]
+                    .filter(Boolean)
+                    .join(" "),
+                  item.variant.gpu,
+                ]
+                  .filter(Boolean)
+                  .join(" • ")
+              }}
             </span>
           </div>
-          <span v-else class="text-caption text-medium-emphasis">No aplica (chasis fijo)</span>
+          <span v-else class="text-caption text-medium-emphasis"
+            >No aplica (chasis fijo)</span
+          >
         </template>
 
         <!-- Columna Condición (CAT) -->
@@ -612,7 +771,7 @@ definePage({
           </VChip>
         </template>
 
-        <!-- Columna Estado Vania -->
+        <!-- Columna Estado -->
         <template #item.status="{ item }">
           <VChip
             :color="getStatusInfo(item.status).color"
@@ -629,11 +788,25 @@ definePage({
           <div v-if="item.warranty">
             <div class="d-flex align-center gap-1">
               <VIcon icon="ri-shield-check-fill" size="14" color="success" />
-              <span class="text-body-2 font-weight-bold text-success">{{ item.warranty.hardware_months }}m Hard</span>
+              <span class="text-body-2 font-weight-bold text-success"
+                >{{ item.warranty.hardware_months }}m Hard</span
+              >
             </div>
-            <div class="text-caption" :class="item.warranty.battery_months > 0 ? 'text-primary' : 'text-medium-emphasis'">
+            <div
+              class="text-caption"
+              :class="
+                item.warranty.battery_months > 0
+                  ? 'text-primary'
+                  : 'text-medium-emphasis'
+              "
+            >
               <VIcon icon="ri-battery-charge-line" size="12" class="me-1" />
-              {{ item.warranty.battery_label || (item.warranty.battery_months ? item.warranty.battery_months + 'm Bat' : 'Sin Bat') }}
+              {{
+                item.warranty.battery_label ||
+                (item.warranty.battery_months
+                  ? item.warranty.battery_months + "m Bat"
+                  : "Sin Bat")
+              }}
             </div>
           </div>
           <span v-else class="text-caption text-secondary">N/A</span>
@@ -644,16 +817,19 @@ definePage({
           <div class="text-end">
             <span class="font-weight-bold text-body-1 text-primary">
               <template v-if="item.price">
-                {{ (item.currency_symbol || (item.branch?.currency === 'PEN' ? 'S/' : 'Bs.')) === 'S/'
-                  ? 'S/ ' + Number(item.price).toLocaleString('es-PE')
-                  : Number(item.price).toLocaleString('es-BO') + ' Bs.' }}
+                {{
+                  (item.currency_symbol ||
+                    (item.branch?.currency === "PEN" ? "S/" : "Bs.")) === "S/"
+                    ? "S/ " + Number(item.price).toLocaleString("es-PE")
+                    : Number(item.price).toLocaleString("es-BO") + " Bs."
+                }}
               </template>
-              <template v-else>
-                Por Asignar
-              </template>
+              <template v-else> Por Asignar </template>
             </span>
             <div v-if="item.price_override">
-              <VChip size="x-small" color="warning" variant="tonal">Precio Especial</VChip>
+              <VChip size="x-small" color="warning" variant="tonal"
+                >Precio Especial</VChip
+              >
             </div>
           </div>
         </template>
@@ -665,8 +841,12 @@ definePage({
             variant="outlined"
             :color="item.branch?.currency === 'PEN' ? 'info' : 'primary'"
           >
-            {{ item.branch?.code || 'DEP-C' }}
-            <span v-if="item.branch?.currency === 'PEN'" class="ms-1 text-caption">(S/)</span>
+            {{ item.branch?.code || "DEP-C" }}
+            <span
+              v-if="item.branch?.currency === 'PEN'"
+              class="ms-1 text-caption"
+              >(S/)</span
+            >
           </VChip>
         </template>
 

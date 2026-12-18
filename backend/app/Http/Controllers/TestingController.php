@@ -43,15 +43,38 @@ class TestingController extends Controller
             ->first();
 
         if (! $unit) {
+            $suggestions = [];
+            if (mb_strlen($serial) >= 2) {
+                $like = '%'.str_replace(['%', '_'], ['\\%', '\\_'], $serial).'%';
+                $suggestions = InventoryUnit::query()
+                    ->where(function ($q) use ($like) {
+                        $q->where('serial', 'ilike', $like)
+                            ->orWhere('serial_tapa', 'ilike', $like)
+                            ->orWhere('serial_alias', 'ilike', $like);
+                    })
+                    ->with(['product.brand', 'product.category', 'variant.prices', 'branch'])
+                    ->orderByRaw("CASE WHEN status = 'EN_TESTEO' THEN 0 WHEN status = 'EN_ESPERA_REPUESTO' THEN 1 ELSE 2 END")
+                    ->latest('id')
+                    ->limit(12)
+                    ->get()
+                    ->map(fn ($u) => $this->unitData($u))
+                    ->values()
+                    ->all();
+            }
+
             return response()->json([
                 'found' => false,
                 'serial' => $serial,
-                'message' => 'Serial no encontrado en pre-carga. Se registrará como equipo nuevo.',
+                'suggestions' => $suggestions,
+                'message' => count($suggestions) > 0
+                    ? 'No se encontró coincidencia exacta, pero existen seriales similares en inventario.'
+                    : 'Serial no encontrado en pre-carga. Confirma antes de registrarlo como equipo nuevo.',
             ]);
         }
 
         return response()->json([
             'found' => true,
+            'suggestions' => [],
             'data' => $this->unitData($unit),
         ]);
     }
@@ -103,6 +126,8 @@ class TestingController extends Controller
 
             $unit ??= new InventoryUnit(['serial' => $serial]);
 
+            $readyForSale = in_array($data['status'], ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'], true);
+
             $unit->fill([
                 'product_id' => $product->id,
                 'variant_id' => $variant->id,
@@ -115,9 +140,9 @@ class TestingController extends Controller
                 'battery_cycles' => $data['battery_cycles'] ?? null,
                 'tested_by' => auth()->id(),
                 'tested_at' => now(),
-                'approved_by' => null,
-                'approved_at' => null,
-                'is_approved' => false,
+                'approved_by' => $readyForSale ? auth()->id() : null,
+                'approved_at' => $readyForSale ? now() : null,
+                'is_approved' => $readyForSale,
             ]);
 
             $unit->save();
@@ -256,9 +281,18 @@ class TestingController extends Controller
             ->count();
 
         $recentUnits = InventoryUnit::query()
+            ->whereNotNull('tested_at')
             ->with(['product.brand', 'product.category', 'variant.prices', 'branch'])
             ->latest('tested_at')
             ->limit(15)
+            ->get()
+            ->map(fn ($u) => $this->unitData($u));
+
+        $pendingQueue = InventoryUnit::query()
+            ->where('status', 'EN_TESTEO')
+            ->with(['product.brand', 'product.category', 'variant.prices', 'branch'])
+            ->latest('id')
+            ->limit(25)
             ->get()
             ->map(fn ($u) => $this->unitData($u));
 
@@ -271,6 +305,7 @@ class TestingController extends Controller
                 'donor_today' => $donorToday,
             ],
             'recent' => $recentUnits,
+            'pending_queue' => $pendingQueue,
         ]);
     }
 
@@ -310,6 +345,7 @@ class TestingController extends Controller
                 'ram_gb' => $unit->variant->ram_gb,
                 'storage_capacity' => $unit->variant->storage_capacity,
                 'storage_type' => $unit->variant->storage_type,
+                'gpu' => $unit->variant->gpu,
                 'variant_attrs' => $unit->variant->variant_attrs ?? (object) [],
             ] : null,
             'branch' => $unit->branch ? [

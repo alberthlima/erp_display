@@ -56,6 +56,18 @@ const shipTransfer = async () => {
   }
 }
 
+const userPermissions = computed(() => {
+  try {
+    const raw = localStorage.getItem('user')
+    const parsed = raw ? JSON.parse(raw) : null
+    return Array.isArray(parsed?.permissions) ? parsed.permissions : []
+  } catch {
+    return []
+  }
+})
+const canManageTransfers = computed(() => userPermissions.value.includes('registrar_traspasos'))
+const canReceiveTransfers = computed(() => userPermissions.value.includes('recibir_traspasos'))
+
 const receiveTransfer = async () => {
   try {
     isActionLoading.value = true
@@ -65,6 +77,22 @@ const receiveTransfer = async () => {
     loadTransfer()
   } catch (error) {
     console.error(error)
+    toast.showError(error?.data?.message || 'No se pudo confirmar la recepción', 'Error')
+  } finally {
+    isActionLoading.value = false
+  }
+}
+
+const cancelTransfer = async () => {
+  try {
+    isActionLoading.value = true
+    await $api(`/transfers/${props.transferId}/cancel`, { method: 'POST' })
+    toast.showSuccess('Traspaso cancelado y equipos devueltos al almacén de origen', 'Cancelado')
+    emit('transferUpdated')
+    loadTransfer()
+  } catch (error) {
+    console.error(error)
+    toast.showError(error?.data?.message || 'No se pudo cancelar el traspaso', 'Error')
   } finally {
     isActionLoading.value = false
   }
@@ -167,9 +195,9 @@ const receiveTransfer = async () => {
 
       <!-- Botones de Acción de Flujo -->
       <div class="d-flex flex-wrap justify-space-between align-center">
-        <div>
+        <div class="d-flex flex-wrap gap-2">
           <VBtn
-            v-if="transfer.status === 'BORRADOR'"
+            v-if="canManageTransfers && transfer.status === 'BORRADOR'"
             color="purple"
             :loading="isActionLoading"
             @click="shipTransfer"
@@ -179,13 +207,24 @@ const receiveTransfer = async () => {
           </VBtn>
 
           <VBtn
-            v-if="transfer.status === 'EN_TRANSITO'"
+            v-if="canReceiveTransfers && transfer.status === 'EN_TRANSITO'"
             color="success"
             :loading="isActionLoading"
             @click="receiveTransfer"
           >
             <VIcon start icon="ri-checkbox-circle-line" />
             Confirmar Recepción en Destino
+          </VBtn>
+
+          <VBtn
+            v-if="canManageTransfers && (transfer.status === 'BORRADOR' || transfer.status === 'EN_TRANSITO')"
+            color="error"
+            variant="tonal"
+            :loading="isActionLoading"
+            @click="cancelTransfer"
+          >
+            <VIcon start icon="ri-close-circle-line" />
+            Cancelar Traspaso
           </VBtn>
         </div>
 

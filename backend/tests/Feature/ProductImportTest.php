@@ -43,7 +43,7 @@ class ProductImportTest extends TestCase
     public function test_import_preview_extracts_and_clusters_models(): void
     {
         $spreadsheet = new Spreadsheet();
-        
+
         // Hoja 1: Tienda LP
         $sheet1 = $spreadsheet->getActiveSheet();
         $sheet1->setTitle('LP T1');
@@ -201,7 +201,7 @@ class ProductImportTest extends TestCase
             ['LAPTOP', 'DELL', 'LATITUDE 7390 2-IN-1', 'I7 8VA'],
         ]);
 
-        $tempPath = sys_get_temp_dir().'/test_row2_'.uniqid().'.xlsx';
+        $tempPath = sys_get_temp_dir() . '/test_row2_' . uniqid() . '.xlsx';
         (new Xlsx($spreadsheet))->save($tempPath);
 
         $file = new UploadedFile(
@@ -271,12 +271,12 @@ class ProductImportTest extends TestCase
             ['LAPTOP', 'DELL', 'LATITUDE 5420', 'SN-OK-1', 'BUEN ESTADO'],
             ['MONITOR', 'DELL', '24 PLG', 'SN-BAD-1', 'LEVE RAYON'],
         ]);
-        // Pintar DETALLES (E3) de amarillo (color de Vania) y verificar que NO se destruye al resaltar la fila roja
+        // Pintar DETALLES (E3) de amarillo (color) y verificar que NO se destruye al resaltar la fila roja
         $sheet->getStyle('E3')->getFill()
             ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
             ->getStartColor()->setRGB('FFFF00');
 
-        $tempPath = sys_get_temp_dir().'/test_observed_'.uniqid().'.xlsx';
+        $tempPath = sys_get_temp_dir() . '/test_observed_' . uniqid() . '.xlsx';
         (new Xlsx($spreadsheet))->save($tempPath);
 
         $file = new UploadedFile(
@@ -293,7 +293,7 @@ class ProductImportTest extends TestCase
         $response->assertOk();
 
         // Leer el Excel resultante y verificar hojas, observaciones y preservación del color en DETALLES
-        $outPath = sys_get_temp_dir().'/out_observed_'.uniqid().'.xlsx';
+        $outPath = sys_get_temp_dir() . '/out_observed_' . uniqid() . '.xlsx';
         file_put_contents($outPath, $response->streamedContent());
         $resultBook = \PhpOffice\PhpSpreadsheet\IOFactory::load($outPath);
 

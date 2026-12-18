@@ -73,7 +73,7 @@ class InitialInventoryImportTest extends TestCase
     {
         $spreadsheet = new Spreadsheet();
 
-        // Hoja 1: I.G. con colores oficiales de Vania en DETALLES (col M = 13)
+        // Hoja 1: I.G. con colores oficiales en DETALLES (col M = 13)
         $ig = $spreadsheet->getActiveSheet();
         $ig->setTitle('I.G.');
         $ig->fromArray([
@@ -103,7 +103,7 @@ class InitialInventoryImportTest extends TestCase
             ['USO', 1, '2026-06-06', 'CPU', 'APPLE', null, 'MAC MINI 2018', 'I7 6NUCLEOS', '8GB', '250SSD', 'INTEGRADO', 'C07Z725FJYW9', 'D', 'USO CORPORATIVO', 4000],
         ]);
 
-        $tempPath = tempnam(sys_get_temp_dir(), 'excel_general_').'.xlsx';
+        $tempPath = tempnam(sys_get_temp_dir(), 'excel_general_') . '.xlsx';
         (new Xlsx($spreadsheet))->save($tempPath);
 
         $uploadedFile = new UploadedFile(
@@ -137,7 +137,7 @@ class InitialInventoryImportTest extends TestCase
             'staging_token' => $token,
             'generate_internal_serials' => true,
             'sync_variant_prices' => true,
-            'groups' => array_map(fn ($g) => [
+            'groups' => array_map(fn($g) => [
                 'group_key' => $g['group_key'],
                 'product_id' => $g['product_id'],
                 'action' => 'IMPORT',
@@ -216,7 +216,7 @@ class InitialInventoryImportTest extends TestCase
             ['2026-05-06', 'Deposito C', 'LAPTOP', 'LENOVO', '14"', 'THINKPAD T490', 'I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'MODA-03', 'B', 'NORMAL', 3500],
         ]);
 
-        $tempPath = tempnam(sys_get_temp_dir(), 'excel_moda_').'.xlsx';
+        $tempPath = tempnam(sys_get_temp_dir(), 'excel_moda_') . '.xlsx';
         (new Xlsx($spreadsheet))->save($tempPath);
 
         $uploadedFile = new UploadedFile(
@@ -234,7 +234,7 @@ class InitialInventoryImportTest extends TestCase
         $this->postJson('/api/inventory-units/import-initial-commit', [
             'staging_token' => $preview->json('data.staging_token'),
             'sync_variant_prices' => true,
-            'groups' => array_map(fn ($g) => [
+            'groups' => array_map(fn($g) => [
                 'group_key' => $g['group_key'],
                 'product_id' => $g['product_id'],
                 'action' => 'IMPORT',
@@ -267,7 +267,7 @@ class InitialInventoryImportTest extends TestCase
             [$this->thinkpad->id, 'Deposito C', 'LENOVO', 'NOMBRE DISTINTO EN EXCEL', 'I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'PID-SN-001', 'A', 'OK', 3800, 'DISPONIBLE_CON_DETALLE'],
         ]);
 
-        $tempPath = tempnam(sys_get_temp_dir(), 'excel_pid_').'.xlsx';
+        $tempPath = tempnam(sys_get_temp_dir(), 'excel_pid_') . '.xlsx';
         (new Xlsx($spreadsheet))->save($tempPath);
 
         $uploadedFile = new UploadedFile(
@@ -305,7 +305,7 @@ class InitialInventoryImportTest extends TestCase
 
         $this->postJson('/api/inventory-units/import-initial-commit', [
             'staging_token' => $preview->json('data.staging_token'),
-            'groups' => array_map(fn ($g) => [
+            'groups' => array_map(fn($g) => [
                 'group_key' => $g['group_key'],
                 'product_id' => $g['product_id'],
                 'action' => 'IMPORT',
@@ -333,10 +333,11 @@ class InitialInventoryImportTest extends TestCase
         $sheet->fromArray([
             ['PRODUCT_ID', 'UBICACIÓN', 'MARCA', 'MODELO', 'PROCESADOR', 'RAM', 'DISCO', 'VIDEO', 'SERIAL', 'CAT.', 'DETALLES', 'PRECIO'],
             [$this->thinkpad->id, 'Deposito C', 'LENOVO', 'THINKPAD T490', 'I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'FUSE-01', 'B', 'OK', 3500],
-            [$this->thinkpad->id, 'Deposito C', 'LENOVO', 'THINKPAD T490', 'CORE I5 8VA', '16GB', '256SSD', 'INTEGRADO', 'FUSE-02', 'B', 'OK', 3500],
+            [$this->thinkpad->id, 'Deposito C', 'LENOVO', 'THINKPAD T490', 'CORE I5 8VA', '16GB', '256SSD', '', 'FUSE-02', 'B', 'OK', 3500],
+            [$this->thinkpad->id, 'Deposito C', 'LENOVO', 'THINKPAD T490', 'I5-8365U 8VA', '16GB', '256SSD', 'INTEGRADO', 'FUSE-03', 'B', 'OK', 3500],
         ]);
 
-        $tempPath = tempnam(sys_get_temp_dir(), 'excel_fuse_').'.xlsx';
+        $tempPath = tempnam(sys_get_temp_dir(), 'excel_fuse_') . '.xlsx';
         (new Xlsx($spreadsheet))->save($tempPath);
 
         $uploadedFile = new UploadedFile(
@@ -347,6 +348,8 @@ class InitialInventoryImportTest extends TestCase
             true
         );
 
+        // FUSE-01 (I5 8VA + INTEGRADO) y FUSE-02 (CORE I5 8VA + video vacio) se fusionan solos en 1 variante;
+        // FUSE-03 (I5-8365U 8VA) queda como 2da variante posible duplicada para fusion manual en Staging.
         $preview = $this->postJson('/api/inventory-units/import-initial-preview', [
             'excel_file' => $uploadedFile,
         ])->assertOk()
@@ -354,11 +357,11 @@ class InitialInventoryImportTest extends TestCase
             ->assertJsonPath('data.summary.possible_duplicate_variants', 2);
 
         $variants = collect($preview->json('data.variant_groups'));
-        $coreVariant = $variants->firstWhere('cpu', 'CORE I5 8VA');
+        $coreVariant = $variants->firstWhere('cpu', 'I5-8365U 8VA');
         $this->assertNotNull($coreVariant);
         $this->assertTrue($coreVariant['possible_duplicate']);
 
-        // En el commit, unificamos CORE I5 8VA -> I5 8VA mediante variant_overrides
+        // En el commit, unificamos I5-8365U 8VA -> I5 8VA mediante variant_overrides
         $this->postJson('/api/inventory-units/import-initial-commit', [
             'staging_token' => $preview->json('data.staging_token'),
             'variant_overrides' => [
@@ -370,18 +373,18 @@ class InitialInventoryImportTest extends TestCase
                     'gpu' => 'Integrada',
                 ],
             ],
-            'groups' => array_map(fn ($g) => [
+            'groups' => array_map(fn($g) => [
                 'group_key' => $g['group_key'],
                 'product_id' => $g['product_id'],
                 'action' => 'IMPORT',
             ], $preview->json('data.model_groups')),
         ])->assertCreated()
-            ->assertJsonPath('data.created_units', 2)
+            ->assertJsonPath('data.created_units', 3)
             ->assertJsonPath('data.created_variants', 1);
 
-        // Debe existir 1 sola variante fusionada con las 2 unidades
+        // Debe existir 1 sola variante fusionada con las 3 unidades
         $this->assertSame(1, ProductVariant::where('product_id', $this->thinkpad->id)->count());
-        $this->assertSame(2, InventoryUnit::where('product_id', $this->thinkpad->id)->count());
+        $this->assertSame(3, InventoryUnit::where('product_id', $this->thinkpad->id)->count());
 
         @unlink($tempPath);
     }

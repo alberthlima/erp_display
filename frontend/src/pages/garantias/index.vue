@@ -41,7 +41,7 @@ const loadDependencies = async () => {
   try {
     const [catRes, prodRes] = await Promise.all([
       $api('/categories?per_page=100', { method: 'GET' }),
-      $api('/products?per_page=150', { method: 'GET' }),
+      $api('/products?per_page=1000', { method: 'GET' }),
     ])
 
     const rawCats = catRes.data

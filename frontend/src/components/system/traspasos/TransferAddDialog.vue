@@ -49,8 +49,8 @@ const loadAvailableUnits = async () => {
     })
     const rawData = res.data
     const all = (rawData && Array.isArray(rawData.data)) ? rawData.data : (Array.isArray(rawData) ? rawData : [])
-    // Filtrar unidades que estén disponibles para traspaso
-    availableUnits.value = all.filter(u => ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'].includes(u.status))
+    // Filtrar unidades habilitadas para traspaso (incluye EN_TESTEO para despachos a testeo en SCZ/CBBA)
+    availableUnits.value = all.filter(u => ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE', 'EN_TESTEO'].includes(u.status))
     // Limpiar selecciones no válidas
     selectedUnitIds.value = selectedUnitIds.value.filter(id => availableUnits.value.some(u => u.id === id))
   } catch (error) {
@@ -74,21 +74,44 @@ watch(() => props.isDialogVisible, (val) => {
   }
 })
 
-// Pistoleo directo de serial en traspasos
-const onScanSerial = () => {
-  if (!serialSearch.value) return
+// Pistoleo directo de serial en traspasos (busca en memoria y si no está en los primeros 100, consulta al servidor)
+const onScanSerial = async () => {
+  if (!serialSearch.value || !fromBranchId.value) return
   const clean = serialSearch.value.trim().toUpperCase()
-  const match = availableUnits.value.find(u => u.serial?.toUpperCase() === clean || u.serial_tapa?.toUpperCase() === clean)
+  let match = availableUnits.value.find(
+    u => u.serial?.toUpperCase() === clean || u.serial_tapa?.toUpperCase() === clean || u.serial_alias?.toUpperCase() === clean,
+  )
+
+  if (!match) {
+    try {
+      const res = await $api(`/inventory-units?branch_id=${fromBranchId.value}&search=${encodeURIComponent(clean)}&per_page=15`, {
+        method: 'GET',
+      })
+      const rawData = res.data
+      const foundList = (rawData && Array.isArray(rawData.data)) ? rawData.data : (Array.isArray(rawData) ? rawData : [])
+      match = foundList.find(
+        u => ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE', 'EN_TESTEO'].includes(u.status)
+          && (u.serial?.toUpperCase() === clean || u.serial_tapa?.toUpperCase() === clean || u.serial_alias?.toUpperCase() === clean),
+      )
+      if (match && !availableUnits.value.some(u => u.id === match.id)) {
+        availableUnits.value.unshift(match)
+      }
+    } catch (error) {
+      console.error('Error buscando serial remoto para traspaso:', error)
+    }
+  }
+
   if (match) {
     if (!selectedUnitIds.value.includes(match.id)) {
       selectedUnitIds.value.push(match.id)
-      toast.showSuccess(`Serial ${match.serial} añadido al traspaso`, 'Añadido')
+      const tag = match.status === 'EN_TESTEO' ? ' (EN TESTEO)' : ''
+      toast.showSuccess(`Serial ${match.serial}${tag} añadido al traspaso`, 'Añadido')
     } else {
       toast.showWarning(`El serial ${match.serial} ya está seleccionado`, 'Ya agregado')
     }
     serialSearch.value = ''
   } else {
-    toast.showError(`El serial ${clean} no se encuentra disponible en el almacén origen`, 'No disponible')
+    toast.showError(`El serial ${clean} no se encuentra disponible ni en testeo en el almacén origen`, 'No disponible')
   }
 }
 
@@ -254,9 +277,19 @@ const storeTransfer = async () => {
                 :loading="isLoadingUnits"
               >
                 <template #item="{ props: itemProps, item }">
-                  <VListItem v-bind="itemProps" :subtitle="`${item.raw.product?.model_name || ''} &bull; CAT ${item.raw.condition_grade} &bull; ${item.raw.variant?.cpu || ''}`">
+                  <VListItem v-bind="itemProps" :subtitle="`${item.raw.product?.model_name || ''} • CAT ${item.raw.condition_grade} • ${item.raw.variant?.cpu || 'Sin testear'}`">
                     <template #title>
-                      <span class="font-weight-bold font-family-monospace text-primary">{{ item.raw.serial }}</span>
+                      <div class="d-flex align-center gap-2">
+                        <span class="font-weight-bold font-family-monospace text-primary">{{ item.raw.serial }}</span>
+                        <VChip
+                          v-if="item.raw.status === 'EN_TESTEO'"
+                          size="x-small"
+                          color="warning"
+                          variant="tonal"
+                        >
+                          EN TESTEO
+                        </VChip>
+                      </div>
                     </template>
                   </VListItem>
                 </template>

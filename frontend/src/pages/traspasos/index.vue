@@ -197,6 +197,7 @@ definePage({
               { value: 'EN_TRANSITO', title: 'En Tránsito' },
               { value: 'RECIBIDO', title: 'Recibido' },
               { value: 'BORRADOR', title: 'Borrador' },
+              { value: 'CANCELADO', title: 'Cancelado' },
             ]"
             label="Estado"
             density="compact"

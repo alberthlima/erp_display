@@ -12,6 +12,7 @@ use App\Http\Controllers\InventoryUnitController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductImportController;
 use App\Http\Controllers\ProductVariantController;
+use App\Http\Controllers\SaleController;
 use App\Http\Controllers\TransferController;
 use App\Http\Controllers\VariantPriceController;
 use App\Http\Controllers\WarrantyRuleController;
@@ -129,6 +130,7 @@ Route::middleware('auth:api')->group(function () {
     Route::get('inventory-units', [InventoryUnitController::class, 'index'])->middleware('permission:listar_inventario,api');
     Route::get('inventory-units/{inventory_unit}', [InventoryUnitController::class, 'show'])->middleware('permission:listar_inventario,api');
     Route::get('inventory-units/{inventory_unit}/movements', [InventoryUnitController::class, 'movements'])->middleware('permission:listar_inventario,api');
+    Route::patch('inventory-units/{inventory_unit}/serial', [InventoryUnitController::class, 'correctSerial'])->middleware('permission:editar_lotes,api');
 
     // Lotes / ingresos de mercaderia
     Route::get('inventory-batches', [InventoryBatchController::class, 'index'])->middleware('permission:listar_lotes,api');
@@ -153,4 +155,12 @@ Route::middleware('auth:api')->group(function () {
     Route::post('inventory-exits', [InventoryExitController::class, 'store'])->middleware('permission:registrar_salidas,api');
     Route::get('inventory-exits/{inventory_exit}', [InventoryExitController::class, 'show'])->middleware('permission:listar_salidas,api');
     Route::post('inventory-exits/{inventory_exit}/cancel', [InventoryExitController::class, 'cancel'])->middleware('permission:registrar_salidas,api');
+
+    // Modulo de Ventas / POS Movil
+    Route::get('sales/catalog', [SaleController::class, 'catalog'])->middleware('permission:listar_ventas,api');
+    Route::get('sales/stats', [SaleController::class, 'stats'])->middleware('permission:listar_ventas,api');
+    Route::get('sales', [SaleController::class, 'index'])->middleware('permission:listar_ventas,api');
+    Route::post('sales', [SaleController::class, 'store'])->middleware('permission:registrar_ventas,api');
+    Route::get('sales/{sale}', [SaleController::class, 'show'])->middleware('permission:listar_ventas,api');
+    Route::post('sales/{sale}/cancel', [SaleController::class, 'cancel'])->middleware('permission:anular_ventas,api');
 });

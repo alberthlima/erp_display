@@ -62,8 +62,14 @@ class PermissionsDemoSeeder extends Seeder
             'recibir_traspasos',
             'listar_salidas',
             'registrar_salidas',
+            'listar_ventas',
+            'registrar_ventas',
+            'anular_ventas',
             'listar_garantias',
             'gestionar_garantias',
+            'solicitar_correcciones',
+            'aprobar_correcciones',
+            'ver_costos',
             'reportes',
         ];
 

@@ -1,183 +1,217 @@
 <script setup>
-import BatchAddDialog from '@/components/system/ingresos/BatchAddDialog.vue'
-import BatchAddSerialsDialog from '@/components/system/ingresos/BatchAddSerialsDialog.vue'
-import BatchDeleteDialog from '@/components/system/ingresos/BatchDeleteDialog.vue'
-import BatchDetailDialog from '@/components/system/ingresos/BatchDetailDialog.vue'
-import BatchEditDialog from '@/components/system/ingresos/BatchEditDialog.vue'
-import BatchImportExcelDialog from '@/components/system/ingresos/BatchImportExcelDialog.vue'
+import BatchAddDialog from "@/components/system/ingresos/BatchAddDialog.vue";
+import BatchAddSerialsDialog from "@/components/system/ingresos/BatchAddSerialsDialog.vue";
+import BatchDeleteDialog from "@/components/system/ingresos/BatchDeleteDialog.vue";
+import BatchDetailDialog from "@/components/system/ingresos/BatchDetailDialog.vue";
+import BatchEditDialog from "@/components/system/ingresos/BatchEditDialog.vue";
+import BatchImportExcelDialog from "@/components/system/ingresos/BatchImportExcelDialog.vue";
 
 // Estados reactivos
-const isLoading = ref(false)
-const list_batches = ref([])
-const totalRecords = ref(0)
-const currentPage = ref(1)
-const perPage = ref(15)
+const isLoading = ref(false);
+const list_batches = ref([]);
+const totalRecords = ref(0);
+const currentPage = ref(1);
+const perPage = ref(15);
 
 // Filtros
-const search = ref('')
-const branchId = ref(null)
-const status = ref(null)
+const search = ref("");
+const branchId = ref(null);
+const status = ref(null);
 
 // Auxiliares
-const list_branches = ref([])
-const list_products = ref([])
+const list_branches = ref([]);
+const list_products = ref([]);
 
 // Modales
-const isAddDialogVisible = ref(false)
-const isImportExcelDialogVisible = ref(false)
-const isAddSerialsDialogVisible = ref(false)
-const isDetailDialogVisible = ref(false)
-const isEditDialogVisible = ref(false)
-const isDeleteDialogVisible = ref(false)
-const selectedBatch = ref(null)
-const detailBatchId = ref(null)
+const isAddDialogVisible = ref(false);
+const isImportExcelDialogVisible = ref(false);
+const isAddSerialsDialogVisible = ref(false);
+const isDetailDialogVisible = ref(false);
+const isEditDialogVisible = ref(false);
+const isDeleteDialogVisible = ref(false);
+const selectedBatch = ref(null);
+const detailBatchId = ref(null);
 
 const headers = [
-  { title: 'Código de Lote', key: 'code', width: '160px' },
-  { title: 'Referencia / Manifiesto', key: 'supplier', width: '250px' },
-  { title: 'Almacén Destino', key: 'branch', width: '180px' },
-  { title: 'Equipos / Progreso', key: 'progress', width: '190px', sortable: false },
-  { title: 'Estado', key: 'status', width: '140px', align: 'center' },
-  { title: 'Fecha Recepción', key: 'received_at', width: '130px' },
-  { title: 'Acciones', key: 'action', sortable: false, width: '170px', align: 'center' },
-]
+  { title: "Código de Lote", key: "code", width: "160px" },
+  { title: "Referencia", key: "supplier", width: "250px" },
+  { title: "Almacén Destino", key: "branch", width: "180px" },
+  {
+    title: "Equipos / Progreso",
+    key: "progress",
+    width: "190px",
+    sortable: false,
+  },
+  { title: "Estado", key: "status", width: "140px", align: "center" },
+  { title: "Fecha Recepción", key: "received_at", width: "130px" },
+  {
+    title: "Acciones",
+    key: "action",
+    sortable: false,
+    width: "170px",
+    align: "center",
+  },
+];
 
 const sortedBranches = computed(() => {
-  const order = { warehouse: 1, workshop: 2, store: 3 }
+  const order = { warehouse: 1, workshop: 2, store: 3 };
   return [...list_branches.value].sort((a, b) => {
-    const pA = order[a.type] ?? 9
-    const pB = order[b.type] ?? 9
-    if (pA !== pB) return pA - pB
-    return String(a.name || '').localeCompare(String(b.name || ''))
-  })
-})
+    const pA = order[a.type] ?? 9;
+    const pB = order[b.type] ?? 9;
+    if (pA !== pB) return pA - pB;
+    return String(a.name || "").localeCompare(String(b.name || ""));
+  });
+});
 
-const getStatusBadge = st => {
+const getStatusBadge = (st) => {
   switch (st) {
-    case 'RECIBIDO': return { text: 'Recibido', color: 'info', icon: 'ri-inbox-line' }
-    case 'EN_TESTEO': return { text: 'En Testeo', color: 'warning', icon: 'ri-tools-line' }
-    case 'FINALIZADO': return { text: 'Finalizado', color: 'success', icon: 'ri-checkbox-circle-line' }
-    case 'BORRADOR': return { text: 'Borrador', color: 'secondary', icon: 'ri-draft-line' }
-    default: return { text: st, color: 'secondary', icon: 'ri-information-line' }
+    case "RECIBIDO":
+      return { text: "Recibido", color: "info", icon: "ri-inbox-line" };
+    case "EN_TESTEO":
+      return { text: "En Testeo", color: "warning", icon: "ri-tools-line" };
+    case "FINALIZADO":
+      return {
+        text: "Finalizado",
+        color: "success",
+        icon: "ri-checkbox-circle-line",
+      };
+    case "BORRADOR":
+      return { text: "Borrador", color: "secondary", icon: "ri-draft-line" };
+    default:
+      return { text: st, color: "secondary", icon: "ri-information-line" };
   }
-}
+};
 
 const loadDependencies = async () => {
   try {
     const [branchRes, prodRes] = await Promise.all([
-      $api('/branches?per_page=100', { method: 'GET' }),
-      $api('/products?per_page=40', { method: 'GET' }),
-    ])
+      $api("/branches?per_page=100", { method: "GET" }),
+      $api("/products?per_page=1000", { method: "GET" }),
+    ]);
 
-    const rawBranches = branchRes?.data
-    list_branches.value = (rawBranches && Array.isArray(rawBranches.data))
-      ? rawBranches.data
-      : (Array.isArray(rawBranches) ? rawBranches : [])
+    const rawBranches = branchRes?.data;
+    list_branches.value =
+      rawBranches && Array.isArray(rawBranches.data)
+        ? rawBranches.data
+        : Array.isArray(rawBranches)
+          ? rawBranches
+          : [];
 
-    const rawProds = prodRes?.data
-    list_products.value = (rawProds && Array.isArray(rawProds.data))
-      ? rawProds.data
-      : (Array.isArray(rawProds) ? rawProds : [])
+    const rawProds = prodRes?.data;
+    list_products.value =
+      rawProds && Array.isArray(rawProds.data)
+        ? rawProds.data
+        : Array.isArray(rawProds)
+          ? rawProds
+          : [];
   } catch (error) {
-    console.error('Error cargando dependencias de lotes:', error)
+    console.error("Error cargando dependencias de lotes:", error);
   }
-}
+};
 
 const fetchBatches = async (resetPage = false) => {
   if (resetPage) {
-    currentPage.value = 1
+    currentPage.value = 1;
   }
   try {
-    isLoading.value = true
-    const params = new URLSearchParams()
-    params.append('page', String(currentPage.value))
-    params.append('per_page', String(perPage.value))
+    isLoading.value = true;
+    const params = new URLSearchParams();
+    params.append("page", String(currentPage.value));
+    params.append("per_page", String(perPage.value));
 
     if (search.value && search.value.trim()) {
-      params.append('search', search.value.trim())
+      params.append("search", search.value.trim());
     }
     if (branchId.value) {
-      params.append('branch_id', String(branchId.value))
+      params.append("branch_id", String(branchId.value));
     }
     if (status.value) {
-      params.append('status', status.value)
+      params.append("status", status.value);
     }
 
     const response = await $api(`/inventory-batches?${params.toString()}`, {
-      method: 'GET',
-    })
+      method: "GET",
+    });
 
-    const rawData = response?.data
+    const rawData = response?.data;
     if (rawData && Array.isArray(rawData.data)) {
-      list_batches.value = rawData.data
-      totalRecords.value = Number(rawData.total ?? rawData.data.length)
+      list_batches.value = rawData.data;
+      totalRecords.value = Number(rawData.total ?? rawData.data.length);
     } else if (Array.isArray(rawData)) {
-      list_batches.value = rawData
-      totalRecords.value = rawData.length
+      list_batches.value = rawData;
+      totalRecords.value = rawData.length;
     } else {
-      list_batches.value = []
-      totalRecords.value = 0
+      list_batches.value = [];
+      totalRecords.value = 0;
     }
   } catch (error) {
-    console.error(error)
+    console.error(error);
   } finally {
-    isLoading.value = false
+    isLoading.value = false;
   }
-}
+};
 
-const onTableOptionsUpdate = options => {
-  currentPage.value = options.page
-  perPage.value = options.itemsPerPage
-  fetchBatches(false)
-}
+const onTableOptionsUpdate = (options) => {
+  currentPage.value = options.page;
+  perPage.value = options.itemsPerPage;
+  fetchBatches(false);
+};
 
-const openDetail = batch => {
-  detailBatchId.value = batch.id
-  isDetailDialogVisible.value = true
-}
+const openDetail = (batch) => {
+  detailBatchId.value = batch.id;
+  isDetailDialogVisible.value = true;
+};
 
-const openAddSerials = batch => {
-  selectedBatch.value = batch
-  isAddSerialsDialogVisible.value = true
-}
+const openAddSerials = (batch) => {
+  selectedBatch.value = batch;
+  isAddSerialsDialogVisible.value = true;
+};
 
-const openEdit = batch => {
-  selectedBatch.value = batch
-  isEditDialogVisible.value = true
-}
+const openEdit = (batch) => {
+  selectedBatch.value = batch;
+  isEditDialogVisible.value = true;
+};
 
-const openDelete = batch => {
-  selectedBatch.value = batch
-  isDeleteDialogVisible.value = true
-}
+const openDelete = (batch) => {
+  selectedBatch.value = batch;
+  isDeleteDialogVisible.value = true;
+};
 
 watch([branchId, status], () => {
-  fetchBatches(true)
-})
+  fetchBatches(true);
+});
 
 onMounted(() => {
-  loadDependencies()
-})
+  loadDependencies();
+});
 
 definePage({
   meta: {
-    permission: 'listar_lotes',
+    permission: "listar_lotes",
   },
-})
+});
 </script>
 
 <template>
   <div class="pa-4">
     <!-- TITULO Y ACCIONES PRINCIPALES -->
     <VRow class="mb-4">
-      <VCol cols="12" class="d-flex align-center justify-space-between flex-wrap gap-3">
+      <VCol
+        cols="12"
+        class="d-flex align-center justify-space-between flex-wrap gap-3"
+      >
         <div>
           <h4 class="text-h4 font-weight-bold d-flex align-center">
-            <VIcon icon="ri-inbox-archive-line" size="32" class="me-2 text-primary" />
-            Ingresos de Mercadería &bull; Lotes de Importación
+            <VIcon
+              icon="ri-inbox-archive-line"
+              size="32"
+              class="me-2 text-primary"
+            />
+            Ingresos de Mercadería
           </h4>
           <p class="text-body-2 text-medium-emphasis mb-0">
-            Recepción física de contenedores y bultos de importación (Alison), pre-carga de seriales y habilitación a mesa técnica.
+            Recepción física de contenedores y bultos de importación (Alison),
+            pre-carga de seriales y habilitación a mesa técnica.
           </p>
         </div>
 
@@ -187,7 +221,7 @@ definePage({
             prepend-icon="ri-file-excel-2-line"
             @click="isImportExcelDialogVisible = true"
           >
-            Importar Excel (Manifiesto)
+            Importar Excel
           </VBtn>
 
           <VBtn
@@ -213,7 +247,10 @@ definePage({
             prepend-inner-icon="ri-search-line"
             clearable
             @keyup.enter="fetchBatches(true)"
-            @click:clear="search = ''; fetchBatches(true)"
+            @click:clear="
+              search = '';
+              fetchBatches(true);
+            "
           />
         </VCol>
 
@@ -283,7 +320,10 @@ definePage({
       >
         <!-- Código -->
         <template #item.code="{ item }">
-          <div class="d-flex align-center gap-2 cursor-pointer" @click="openDetail(item)">
+          <div
+            class="d-flex align-center gap-2 cursor-pointer"
+            @click="openDetail(item)"
+          >
             <VAvatar size="32" color="primary" variant="tonal">
               <VIcon icon="ri-inbox-archive-line" size="18" />
             </VAvatar>
@@ -293,9 +333,11 @@ definePage({
           </div>
         </template>
 
-        <!-- Referencia / Manifiesto -->
+        <!-- Referencia -->
         <template #item.supplier="{ item }">
-          <span class="text-body-2 font-weight-medium">{{ item.supplier || 'Sin referencia' }}</span>
+          <span class="text-body-2 font-weight-medium">{{
+            item.supplier || "Sin referencia"
+          }}</span>
         </template>
 
         <!-- Almacén -->
@@ -308,12 +350,27 @@ definePage({
         <!-- Progreso Unidades -->
         <template #item.progress="{ item }">
           <div>
-            <div class="d-flex align-center justify-space-between text-caption font-weight-bold mb-1">
+            <div
+              class="d-flex align-center justify-space-between text-caption font-weight-bold mb-1"
+            >
               <span>{{ item.received_quantity }} equipos</span>
-              <span v-if="item.expected_quantity > 0" class="text-medium-emphasis">de {{ item.expected_quantity }}</span>
+              <span
+                v-if="item.expected_quantity > 0"
+                class="text-medium-emphasis"
+                >de {{ item.expected_quantity }}</span
+              >
             </div>
             <VProgressLinear
-              :model-value="item.expected_quantity > 0 ? Math.min(100, (item.received_quantity / item.expected_quantity) * 100) : (item.received_quantity > 0 ? 100 : 0)"
+              :model-value="
+                item.expected_quantity > 0
+                  ? Math.min(
+                      100,
+                      (item.received_quantity / item.expected_quantity) * 100,
+                    )
+                  : item.received_quantity > 0
+                    ? 100
+                    : 0
+              "
               :color="item.status === 'FINALIZADO' ? 'success' : 'primary'"
               height="6"
               rounded
@@ -337,7 +394,11 @@ definePage({
         <!-- Fecha Recepción -->
         <template #item.received_at="{ item }">
           <span class="text-caption text-medium-emphasis">
-            {{ item.received_at ? new Date(item.received_at).toLocaleDateString('es-BO') : 'N/A' }}
+            {{
+              item.received_at
+                ? new Date(item.received_at).toLocaleDateString("es-BO")
+                : "N/A"
+            }}
           </span>
         </template>
 
@@ -357,7 +418,13 @@ definePage({
               </template>
             </VTooltip>
 
-            <VTooltip :text="item.status === 'FINALIZADO' ? 'Lote finalizado' : 'Cargar Seriales al Lote'">
+            <VTooltip
+              :text="
+                item.status === 'FINALIZADO'
+                  ? 'Lote finalizado'
+                  : 'Cargar Seriales al Lote'
+              "
+            >
               <template #activator="{ props: tProps }">
                 <VBtn
                   v-bind="tProps"
@@ -384,7 +451,13 @@ definePage({
               </template>
             </VTooltip>
 
-            <VTooltip :text="(item.units_count ?? item.received_quantity) > 0 ? 'No eliminable: tiene seriales' : 'Eliminar Lote'">
+            <VTooltip
+              :text="
+                (item.units_count ?? item.received_quantity) > 0
+                  ? 'No eliminable: tiene seriales'
+                  : 'Eliminar Lote'
+              "
+            >
               <template #activator="{ props: tProps }">
                 <VBtn
                   v-bind="tProps"
@@ -392,7 +465,9 @@ definePage({
                   size="small"
                   variant="text"
                   color="error"
-                  :disabled="Number(item.units_count ?? item.received_quantity ?? 0) > 0"
+                  :disabled="
+                    Number(item.units_count ?? item.received_quantity ?? 0) > 0
+                  "
                   @click="openDelete(item)"
                 />
               </template>

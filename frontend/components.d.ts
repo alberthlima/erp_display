@@ -75,6 +75,7 @@ declare module 'vue' {
     RolEditDialog: typeof import('./src/components/system/rol/RolEditDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SaleReceiptDialog: typeof import('./src/components/system/ventas/SaleReceiptDialog.vue')['default']
     SchemaFieldsEditor: typeof import('./src/components/system/shared/SchemaFieldsEditor.vue')['default']
     ScrollToTop: typeof import('./src/@core/components/ScrollToTop.vue')['default']
     ShareProjectDialog: typeof import('./src/components/dialogs/ShareProjectDialog.vue')['default']

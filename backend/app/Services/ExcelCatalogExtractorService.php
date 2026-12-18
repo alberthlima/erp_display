@@ -352,18 +352,18 @@ class ExcelCatalogExtractorService
                 $cleanModelSlug = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '-', $modelName), '-'));
                 $skuBase = $brandPrefix . $cleanModelSlug;
 
-                // Generar Slug único
+                // Generar Slug único (incluyendo registros soft-deleted para evitar colisión 23505 en PostgreSQL)
                 $baseSlug = Str::slug($modelName) ?: 'modelo';
                 $slug = $baseSlug;
                 $suffix = 1;
-                while (Product::where('slug', $slug)->exists()) {
+                while (Product::withTrashed()->where('slug', $slug)->exists()) {
                     $slug = $baseSlug . '-' . $suffix++;
                 }
 
-                // Asegurar unicidad de SKU Base
+                // Asegurar unicidad de SKU Base (incluyendo registros soft-deleted)
                 $originalSku = $skuBase;
                 $skuSuffix = 1;
-                while (Product::where('sku_base', $skuBase)->exists()) {
+                while (Product::withTrashed()->where('sku_base', $skuBase)->exists()) {
                     $skuBase = $originalSku . '-' . $skuSuffix++;
                 }
 

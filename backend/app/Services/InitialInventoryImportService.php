@@ -21,8 +21,7 @@ class InitialInventoryImportService
     public function __construct(
         private readonly VariantService $variantService,
         private readonly StockMovementService $movementService,
-    ) {
-    }
+    ) {}
 
     /**
      * Analiza el Excel General (02 EXCEL GENERAL) con sus 5 hojas y colores XML,
@@ -30,7 +29,7 @@ class InitialInventoryImportService
      */
     public function extractPreview(string $filePath, ?string $originalFileName = null): array
     {
-        // IMPORTANTE: setReadDataOnly(false) para poder leer los colores RGB de fondo de celda (estados de Vania)
+        // IMPORTANTE: setReadDataOnly(false) para poder leer los colores RGB de fondo de celda (estados)
         $reader = IOFactory::createReaderForFile($filePath);
         $reader->setReadDataOnly(false);
         $spreadsheet = $reader->load($filePath);
@@ -41,7 +40,7 @@ class InitialInventoryImportService
 
         $existingSerials = InventoryUnit::withTrashed()
             ->pluck('serial')
-            ->map(fn ($s) => strtoupper(trim((string) $s)))
+            ->map(fn($s) => strtoupper(trim((string) $s)))
             ->flip()
             ->all();
 
@@ -128,12 +127,12 @@ class InitialInventoryImportService
                 $rawVideo = $cols['video'] !== null ? $this->cellStr($worksheet, $cols['video'], $row) : '';
                 $rawCat = $cols['cat'] !== null ? $this->cellStr($worksheet, $cols['cat'], $row) : '';
                 $rawDetails = $cols['details'] !== null ? $this->cellStr($worksheet, $cols['details'], $row) : '';
-                $rawPrice = $cols['price'] !== null ? $this->parsePrice($worksheet->getCell(Coordinate::stringFromColumnIndex($cols['price']).$row)->getCalculatedValue()) : null;
+                $rawPrice = $cols['price'] !== null ? $this->parsePrice($worksheet->getCell(Coordinate::stringFromColumnIndex($cols['price']) . $row)->getCalculatedValue()) : null;
                 $rawLocation = $cols['location'] !== null ? $this->cellStr($worksheet, $cols['location'], $row) : '';
                 $rawStatusOverride = $cols['status_override'] !== null ? strtoupper(trim($this->cellStr($worksheet, $cols['status_override'], $row))) : '';
                 $colATag = strtoupper(trim($this->cellStr($worksheet, 1, $row)));
 
-                // Color de fondo en columna DETALLES (mapeo oficial de colores de Vania)
+                // Color de fondo en columna DETALLES (mapeo oficial de colores de estados)
                 $cellColorRgb = $cols['details'] !== null
                     ? $this->getCellFillRgb($worksheet, $cols['details'], $row)
                     : null;
@@ -223,7 +222,7 @@ class InitialInventoryImportService
                         'model_raw' => $cleanedModel !== '' ? $cleanedModel : ($rawModel ?: ($explicitProduct?->model_name ?? '')),
                         'product_id' => $matchedProduct?->id,
                         'matched_product_name' => $matchedProduct
-                            ? trim(($matchedProduct->brand?->name ? $matchedProduct->brand->name.' ' : '').$matchedProduct->model_name)
+                            ? trim(($matchedProduct->brand?->name ? $matchedProduct->brand->name . ' ' : '') . $matchedProduct->model_name)
                             : null,
                         'total_units' => 0,
                         'ready_units' => 0,
@@ -258,13 +257,16 @@ class InitialInventoryImportService
                         : null;
                     $requiresSpecs = $matchedForVar?->category ? (bool) $matchedForVar->category->requires_specs : true;
 
+                    $hasHardware = ($cpu !== null || $ramGb !== null || $storageCap !== null);
+                    $effectiveGpu = $gpu ?? ($requiresSpecs && $hasHardware ? 'Integrada' : null);
+
                     $varAttrs = $requiresSpecs
                         ? [
                             'cpu' => $cpu,
                             'ram_gb' => $ramGb,
                             'storage_capacity' => $storageCap,
                             'storage_type' => $storageType,
-                            'gpu' => $gpu,
+                            'gpu' => $effectiveGpu,
                         ]
                         : [];
                     $varSignature = ProductVariant::makeSignature($this->variantService->normalize($varAttrs));
@@ -285,7 +287,7 @@ class InitialInventoryImportService
                             'ram_gb' => $requiresSpecs ? $ramGb : null,
                             'storage_capacity' => $requiresSpecs ? $storageCap : null,
                             'storage_type' => $requiresSpecs ? $storageType : null,
-                            'gpu' => $requiresSpecs ? $gpu : null,
+                            'gpu' => $requiresSpecs ? $effectiveGpu : null,
                             'units_count' => 0,
                             'raw_prices' => ['A' => [], 'B' => [], 'C' => [], 'D' => []],
                         ];
@@ -313,7 +315,7 @@ class InitialInventoryImportService
                         'ram_gb' => $ramGb,
                         'storage_capacity' => $storageCap,
                         'storage_type' => $storageType,
-                        'gpu' => $gpu,
+                        'gpu' => $effectiveGpu,
                     ];
                 }
             }
@@ -349,7 +351,7 @@ class InitialInventoryImportService
             if (! $vg['requires_specs']) {
                 continue;
             }
-            $core = $vg['group_key'].'::'.($vg['ram_gb'] ?? '0').'::'.strtoupper(trim(($vg['storage_capacity'] ?? '').' '.($vg['storage_type'] ?? '')));
+            $core = $vg['group_key'] . '::' . ($vg['ram_gb'] ?? '0') . '::' . strtoupper(trim(($vg['storage_capacity'] ?? '') . ' ' . ($vg['storage_type'] ?? '')));
             $coreBuckets[$core][] = $vKey;
         }
         $possibleDupKeys = [];
@@ -422,7 +424,7 @@ class InitialInventoryImportService
         ];
 
         Storage::disk('local')->put(
-            self::STAGING_DIR."/{$stagingToken}.json",
+            self::STAGING_DIR . "/{$stagingToken}.json",
             json_encode($stagingPayload, JSON_UNESCAPED_UNICODE)
         );
 
@@ -437,8 +439,8 @@ class InitialInventoryImportService
                 'total_slash_aliases' => $totalSlashAliases,
                 'total_model_groups' => count($groupList),
                 'total_variant_groups' => count($variantList),
-                'possible_duplicate_variants' => count(array_filter($variantList, fn ($v) => $v['possible_duplicate'])),
-                'unmatched_groups' => count(array_filter($groupList, fn ($g) => $g['product_id'] === null)),
+                'possible_duplicate_variants' => count(array_filter($variantList, fn($v) => $v['possible_duplicate'])),
+                'unmatched_groups' => count(array_filter($groupList, fn($g) => $g['product_id'] === null)),
                 'included_sheets' => $includedSheets,
                 'skipped_sheets' => $skippedSheets,
                 'by_sheet' => $bySheet,
@@ -459,7 +461,7 @@ class InitialInventoryImportService
     public function commitImport(array $data, ?int $userId): array
     {
         $token = $data['staging_token'];
-        $stagingPath = self::STAGING_DIR."/{$token}.json";
+        $stagingPath = self::STAGING_DIR . "/{$token}.json";
 
         if (! Storage::disk('local')->exists($stagingPath)) {
             throw ValidationException::withMessages([
@@ -524,7 +526,7 @@ class InitialInventoryImportService
         $skippedMissingSerial = 0;
         $generatedSerialsCount = 0;
 
-        $batchCode = 'MIG-INICIAL-'.now()->format('Ymd-His');
+        $batchCode = 'MIG-INICIAL-' . now()->format('Ymd-His');
         $productCache = [];
         $variantCache = []; // "productId::signature" => ProductVariant
         $priceRegistry = []; // "variantId::currency::grade" => price (evita múltiples writes iguales)
@@ -608,7 +610,7 @@ class InitialInventoryImportService
             // Crear lote técnico de auditoría para la migración inicial
             $auditBatch = InventoryBatch::create([
                 'code' => $batchCode,
-                'supplier' => 'Migración Inventario Inicial'.(! empty($staging['file_name']) ? ' - '.pathinfo($staging['file_name'], PATHINFO_FILENAME) : ''),
+                'supplier' => 'Migración Inventario Inicial' . (! empty($staging['file_name']) ? ' - ' . pathinfo($staging['file_name'], PATHINFO_FILENAME) : ''),
                 'branch_id' => $fallbackBranch->id,
                 'received_by' => $userId,
                 'received_at' => now(),
@@ -822,7 +824,7 @@ class InitialInventoryImportService
     private function cellStr($worksheet, int $colIndex, int $row): string
     {
         $colLetter = Coordinate::stringFromColumnIndex($colIndex);
-        $val = $worksheet->getCell($colLetter.$row)->getValue();
+        $val = $worksheet->getCell($colLetter . $row)->getValue();
         if ($val instanceof \PhpOffice\PhpSpreadsheet\RichText\RichText) {
             $val = $val->getPlainText();
         }
@@ -833,7 +835,7 @@ class InitialInventoryImportService
     private function getCellFillRgb($worksheet, int $colIndex, int $row): ?string
     {
         $colLetter = Coordinate::stringFromColumnIndex($colIndex);
-        $fill = $worksheet->getStyle($colLetter.$row)->getFill();
+        $fill = $worksheet->getStyle($colLetter . $row)->getFill();
         if (! $fill || $fill->getFillType() === \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_NONE) {
             return null;
         }
@@ -880,10 +882,14 @@ class InitialInventoryImportService
             'COCHABAMBA' => ['codes' => ['CBBA-1'], 'names' => ['COCHABAMBA']],
             'SCZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
             'SANTA CRUZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
-            'ALMACEN SCZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
-            'ALMACÉN SCZ' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
-            'DEPOSITO GLOBAL' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
-            'DEPÓSITO GLOBAL' => ['codes' => ['SCZ-1'], 'names' => ['SANTA CRUZ']],
+            'ALMACEN SCZ' => ['codes' => ['DEP-SCZ', 'SCZ-1'], 'names' => ['ALMACÉN SANTA CRUZ', 'ALMACEN SANTA CRUZ', 'SANTA CRUZ']],
+            'ALMACÉN SCZ' => ['codes' => ['DEP-SCZ', 'SCZ-1'], 'names' => ['ALMACÉN SANTA CRUZ', 'ALMACEN SANTA CRUZ', 'SANTA CRUZ']],
+            'ALMACEN SANTA CRUZ' => ['codes' => ['DEP-SCZ', 'SCZ-1'], 'names' => ['ALMACÉN SANTA CRUZ', 'ALMACEN SANTA CRUZ', 'SANTA CRUZ']],
+            'ALMACÉN SANTA CRUZ' => ['codes' => ['DEP-SCZ', 'SCZ-1'], 'names' => ['ALMACÉN SANTA CRUZ', 'ALMACEN SANTA CRUZ', 'SANTA CRUZ']],
+            'DEPOSITO SCZ' => ['codes' => ['DEP-SCZ', 'SCZ-1'], 'names' => ['ALMACÉN SANTA CRUZ', 'ALMACEN SANTA CRUZ', 'SANTA CRUZ']],
+            'DEPÓSITO SCZ' => ['codes' => ['DEP-SCZ', 'SCZ-1'], 'names' => ['ALMACÉN SANTA CRUZ', 'ALMACEN SANTA CRUZ', 'SANTA CRUZ']],
+            'DEPOSITO GLOBAL' => ['codes' => ['DEP-SCZ', 'SCZ-1'], 'names' => ['ALMACÉN SANTA CRUZ', 'ALMACEN SANTA CRUZ', 'SANTA CRUZ']],
+            'DEPÓSITO GLOBAL' => ['codes' => ['DEP-SCZ', 'SCZ-1'], 'names' => ['ALMACÉN SANTA CRUZ', 'ALMACEN SANTA CRUZ', 'SANTA CRUZ']],
             'PERU' => ['codes' => ['PER-1'], 'names' => ['PERÚ', 'PERU']],
             'PERÚ' => ['codes' => ['PER-1'], 'names' => ['PERÚ', 'PERU']],
             'DISPLAY PERU' => ['codes' => ['PER-1'], 'names' => ['PERÚ', 'PERU']],
@@ -950,12 +956,23 @@ class InitialInventoryImportService
         }
 
         return in_array($rgb, [
-            'FFFF00', 'FFF2CC',
-            '92D050', '00B050', 'C6EFCE',
-            'FFC000', 'F4B084', 'ED7D31',
-            'F2B4E5', 'FF99CC', 'F8CBAD',
-            'CCCCFF', 'C189F7', 'D9D2E9',
-            'FF5050', 'FF0000', 'C00000',
+            'FFFF00',
+            'FFF2CC',
+            '92D050',
+            '00B050',
+            'C6EFCE',
+            'FFC000',
+            'F4B084',
+            'ED7D31',
+            'F2B4E5',
+            'FF99CC',
+            'F8CBAD',
+            'CCCCFF',
+            'C189F7',
+            'D9D2E9',
+            'FF5050',
+            'FF0000',
+            'C00000',
         ], true);
     }
 
@@ -980,7 +997,7 @@ class InitialInventoryImportService
             }
         }
 
-        // 2. Mapeo oficial de colores de Vania en celda DETALLES
+        // 2. Mapeo oficial de colores en celda DETALLES
         if ($rgb !== null) {
             return match ($rgb) {
                 'FFFF00', 'FFF2CC' => 'DISPONIBLE_CON_DETALLE', // Amarillo
@@ -1006,9 +1023,24 @@ class InitialInventoryImportService
         $upper = strtoupper(preg_replace('/\s+/', ' ', $firstLine));
 
         $invalidLiterals = [
-            '', '-', 'N/A', 'NA', 'S/N', 'SN', 'SIN REGISTRO', 'SIN SERIAL', 'SIN SERIE',
-            'SIN SERIAL VISIBLE', 'FOTO MAL TOMADA', 'NO LEGIBLE', 'ILEGIBLE', 'BORROSO',
-            'NO TIENE', 'NO VISIBLE', 'NO TIENE/NO VISIBLE', 'SERVICE TAG/SN',
+            '',
+            '-',
+            'N/A',
+            'NA',
+            'S/N',
+            'SN',
+            'SIN REGISTRO',
+            'SIN SERIAL',
+            'SIN SERIE',
+            'SIN SERIAL VISIBLE',
+            'FOTO MAL TOMADA',
+            'NO LEGIBLE',
+            'ILEGIBLE',
+            'BORROSO',
+            'NO TIENE',
+            'NO VISIBLE',
+            'NO TIENE/NO VISIBLE',
+            'SERVICE TAG/SN',
         ];
         if (in_array($upper, $invalidLiterals, true)) {
             return ['', null, 'MISSING'];
@@ -1062,10 +1094,19 @@ class InitialInventoryImportService
             return true;
         }
 
-        foreach ([
-            'NO APLICA', 'SIN REVISAR', 'SIN REGISTRO', 'SIN VERIFICAR',
-            'SIN PROCESADOR', 'SIN VIDEO', 'SIN GPU', 'SIN DATOS', 'POR REVISAR',
-        ] as $needle) {
+        foreach (
+            [
+                'NO APLICA',
+                'SIN REVISAR',
+                'SIN REGISTRO',
+                'SIN VERIFICAR',
+                'SIN PROCESADOR',
+                'SIN VIDEO',
+                'SIN GPU',
+                'SIN DATOS',
+                'POR REVISAR',
+            ] as $needle
+        ) {
             if (str_contains($upper, $needle)) {
                 return true;
             }
@@ -1118,7 +1159,7 @@ class InitialInventoryImportService
 
         $capacity = null;
         if (preg_match('/(\d+(?:\.\d+)?)\s*(TB|GB)/i', $upper, $m)) {
-            $capacity = strtoupper($m[1].$m[2]);
+            $capacity = strtoupper($m[1] . $m[2]);
         } elseif (preg_match('/(\d+)/', $upper, $m)) {
             $num = (int) $m[1];
             $capacity = $num >= 1 && $num <= 8 ? "{$num}TB" : "{$num}GB";
@@ -1135,7 +1176,22 @@ class InitialInventoryImportService
             return null;
         }
 
-        return mb_substr($clean, 0, 120);
+        // Estandarizar Intel Core (ej. "CORE I7 11VA", "INTEL CORE I5-10MA" -> "I7 11VA", "I5 10MA")
+        if (preg_match('/^(?:INTEL\s+)?(?:CORE\s+)?(I[3579])[\s\-]+(\d{1,2}(?:TA|VA|MA|DA|RA|NA|VO|MO|TO)?)$/i', $upper, $m)) {
+            return strtoupper($m[1].' '.$m[2]);
+        }
+
+        // Estandarizar AMD Ryzen (quitar prefijo redundante "AMD ")
+        if (preg_match('/^AMD\s+(RYZEN\b.*)$/i', $upper, $m)) {
+            return mb_substr(trim($m[1]), 0, 120);
+        }
+
+        // Estandarizar Apple Silicon (ej. "M1", "M2 PRO" -> "APPLE M1", "APPLE M2 PRO")
+        if (preg_match('/^(?:APPLE\s+)?(M[1-4](?:\s+(?:PRO|MAX|ULTRA))?)$/i', $upper, $m)) {
+            return 'APPLE '.strtoupper($m[1]);
+        }
+
+        return mb_substr($upper, 0, 120);
     }
 
     private function normalizeGpu(string $raw): ?string
@@ -1158,22 +1214,24 @@ class InitialInventoryImportService
             return [];
         }
 
+        $hasHardware = ($row['cpu'] !== null || $row['ram_gb'] !== null || $row['storage_capacity'] !== null);
+
         return [
             'cpu' => $row['cpu'],
             'ram_gb' => $row['ram_gb'],
             'storage_capacity' => $row['storage_capacity'],
             'storage_type' => $row['storage_type'],
-            'gpu' => $row['gpu'],
+            'gpu' => $row['gpu'] ?? ($hasHardware ? 'Integrada' : null),
         ];
     }
 
     private function generateInternalSerial(string $sheet, int $row): string
     {
-        $prefix = 'INT-'.strtoupper(preg_replace('/[^A-Z0-9]/', '', $sheet)).'-R'.$row;
+        $prefix = 'INT-' . strtoupper(preg_replace('/[^A-Z0-9]/', '', $sheet)) . '-R' . $row;
         $candidate = $prefix;
         $suffix = 1;
         while (InventoryUnit::withTrashed()->where('serial', $candidate)->exists()) {
-            $candidate = $prefix.'-'.$suffix++;
+            $candidate = $prefix . '-' . $suffix++;
         }
 
         return $candidate;
@@ -1184,7 +1242,7 @@ class InitialInventoryImportService
         $m = trim(preg_replace('/\s+/', ' ', $modelRaw));
         $b = trim($brandRaw);
         if ($b !== '') {
-            $m = preg_replace('/^'.preg_quote($b, '/').'[\s\-_]+/i', '', $m);
+            $m = preg_replace('/^' . preg_quote($b, '/') . '[\s\-_]+/i', '', $m);
         }
         $m = preg_replace('/^EB\s+(?=(?:X360|8\d{2}|6\d{2}|10\d{2})\b)/i', 'ELITEBOOK ', $m);
         $m = preg_replace('/\b(GEN|GENERACION|LATE|MID|EARLY|A)(\d+)/i', '$1 $2', $m);
@@ -1200,7 +1258,7 @@ class InitialInventoryImportService
         sort($tokens);
         $brandKey = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '', $brandRaw)));
 
-        return ($brandKey ?: 'GENERIC').'::'.implode(' ', $tokens);
+        return ($brandKey ?: 'GENERIC') . '::' . implode(' ', $tokens);
     }
 
     private function matchProduct(string $cleanedModel, string $rawBrand, $dbProducts): ?Product
@@ -1251,7 +1309,7 @@ class InitialInventoryImportService
 
         $existingSerials = InventoryUnit::withTrashed()
             ->pluck('serial')
-            ->map(fn ($s) => strtoupper(trim((string) $s)))
+            ->map(fn($s) => strtoupper(trim((string) $s)))
             ->flip()
             ->all();
 
@@ -1315,7 +1373,7 @@ class InitialInventoryImportService
                 $rawVideo = $cols['video'] !== null ? $this->cellStr($worksheet, $cols['video'], $row) : '';
                 $rawCat = $cols['cat'] !== null ? $this->cellStr($worksheet, $cols['cat'], $row) : '';
                 $rawDetails = $cols['details'] !== null ? $this->cellStr($worksheet, $cols['details'], $row) : '';
-                $rawPrice = $cols['price'] !== null ? $this->parsePrice($worksheet->getCell(Coordinate::stringFromColumnIndex($cols['price']).$row)->getCalculatedValue()) : null;
+                $rawPrice = $cols['price'] !== null ? $this->parsePrice($worksheet->getCell(Coordinate::stringFromColumnIndex($cols['price']) . $row)->getCalculatedValue()) : null;
                 $rawLocation = $cols['location'] !== null ? $this->cellStr($worksheet, $cols['location'], $row) : '';
                 $rawStatusOverride = $cols['status_override'] !== null ? strtoupper(trim($this->cellStr($worksheet, $cols['status_override'], $row))) : '';
                 $colATag = strtoupper(trim($this->cellStr($worksheet, 1, $row)));
@@ -1380,7 +1438,7 @@ class InitialInventoryImportService
                     'branch_id' => $matchedBranch?->id,
                     'product_id' => $matchedProduct?->id,
                     'matched_product_name' => $matchedProduct
-                        ? trim(($matchedProduct->brand?->name ? $matchedProduct->brand->name.' ' : '').$matchedProduct->model_name)
+                        ? trim(($matchedProduct->brand?->name ? $matchedProduct->brand->name . ' ' : '') . $matchedProduct->model_name)
                         : null,
                     'brand_raw' => $rawBrand ?: ($matchedProduct?->brand?->name ?? ''),
                     'model_raw' => $cleanedModel !== '' ? $cleanedModel : ($rawModel ?: ($matchedProduct?->model_name ?? '')),

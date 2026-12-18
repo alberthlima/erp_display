@@ -125,7 +125,7 @@ class P0RegressionTest extends TestCase
     public function test_transfer_rejects_units_from_another_branch_or_not_available(): void
     {
         $foreign = $this->createUnit(['serial' => 'SN-TR-FOREIGN', 'branch_id' => $this->store->id]);
-        $testing = $this->createUnit(['serial' => 'SN-TR-TESTING', 'status' => 'EN_TESTEO']);
+        $sold = $this->createUnit(['serial' => 'SN-TR-SOLD', 'status' => 'VENDIDO']);
 
         $this->actingAs($this->admin, 'api')
             ->postJson('/api/transfers', [
@@ -139,13 +139,71 @@ class P0RegressionTest extends TestCase
 
         $this->actingAs($this->admin, 'api')
             ->postJson('/api/transfers', [
-                'code' => 'TR-TESTING-01',
+                'code' => 'TR-SOLD-01',
                 'from_branch_id' => $this->warehouse->id,
                 'to_branch_id' => $this->store->id,
-                'unit_ids' => [$testing->id],
+                'unit_ids' => [$sold->id],
             ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['unit_ids']);
+    }
+
+    public function test_transfer_allows_en_testeo_units_and_preserves_en_testeo_on_receive(): void
+    {
+        $testing = $this->createUnit(['serial' => 'SN-TR-TEST-01', 'status' => 'EN_TESTEO', 'is_approved' => false]);
+
+        $res = $this->actingAs($this->admin, 'api')
+            ->postJson('/api/transfers', [
+                'code' => 'TR-TEST-SCZ-01',
+                'from_branch_id' => $this->warehouse->id,
+                'to_branch_id' => $this->store->id,
+                'unit_ids' => [$testing->id],
+                'dispatch_now' => true,
+            ])
+            ->assertCreated();
+
+        $transferId = $res->json('data.id');
+        $this->assertSame('EN_TRANSITO', $testing->fresh()->status);
+
+        $this->actingAs($this->admin, 'api')
+            ->postJson("/api/transfers/{$transferId}/receive")
+            ->assertOk();
+
+        $fresh = $testing->fresh();
+        $this->assertSame($this->store->id, $fresh->branch_id);
+        $this->assertSame('EN_TESTEO', $fresh->status);
+        $this->assertFalse((bool) $fresh->is_approved);
+    }
+
+    public function test_correct_serial_updates_serial_preserves_alias_and_logs_audit(): void
+    {
+        $unit = $this->createUnit(['serial' => 'ABC-MANIFEST-01', 'status' => 'EN_TESTEO']);
+        $other = $this->createUnit(['serial' => 'EXISTING-999']);
+
+        // Reject collision with existing serial
+        $this->actingAs($this->admin, 'api')
+            ->patchJson("/api/inventory-units/{$unit->id}/serial", [
+                'new_serial' => 'EXISTING-999',
+                'reason' => 'Prueba colisión',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['new_serial']);
+
+        // Valid correction preserves old serial in serial_alias and records audit movement
+        $this->actingAs($this->admin, 'api')
+            ->patchJson("/api/inventory-units/{$unit->id}/serial", [
+                'new_serial' => 'ERT-BIOS-01',
+                'reason' => 'Error de manifiesto del proveedor',
+                'save_old_as_alias' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.serial', 'ERT-BIOS-01')
+            ->assertJsonPath('data.serial_alias', 'ABC-MANIFEST-01');
+
+        $this->assertDatabaseHas('stock_movements', [
+            'inventory_unit_id' => $unit->id,
+            'movement_type' => 'CORRECCION_SERIAL',
+        ]);
     }
 
     public function test_cancelling_a_transfer_restores_the_previous_status_and_branch(): void
@@ -248,7 +306,7 @@ class P0RegressionTest extends TestCase
         $this->assertSame('ANULADO', InventoryExit::findOrFail($exitId)->status);
     }
 
-    public function test_testing_process_requires_manual_quality_approval(): void
+    public function test_testing_process_directly_approves_available_unit_under_opcion_a(): void
     {
         $response = $this->actingAs($this->admin, 'api')->postJson('/api/testing/process', [
             'serial' => 'SN-TEST-APPROVE',
@@ -264,35 +322,24 @@ class P0RegressionTest extends TestCase
         $response->assertOk();
 
         $unit = InventoryUnit::where('serial', 'SN-TEST-APPROVE')->firstOrFail();
-        $this->assertFalse((bool) $unit->is_approved);
-        $this->assertNull($unit->approved_at);
+        $this->assertTrue((bool) $unit->is_approved);
+        $this->assertNotNull($unit->approved_at);
 
         $this->actingAs($this->admin, 'api')
             ->getJson('/api/testing/stats')
             ->assertOk()
-            ->assertJsonPath('stats.available_today', 0)
-            ->assertJsonPath('stats.pending_approval_today', 1);
-
-        $this->actingAs($this->admin, 'api')
-            ->postJson("/api/testing/{$unit->id}/approve")
-            ->assertOk()
-            ->assertJsonPath('data.is_approved', true);
-
-        $this->assertTrue((bool) $unit->fresh()->is_approved);
+            ->assertJsonPath('stats.available_today', 1)
+            ->assertJsonPath('stats.pending_approval_today', 0);
 
         $this->assertDatabaseHas('stock_movements', [
             'inventory_unit_id' => $unit->id,
             'movement_type' => 'TESTEO_INICIAL',
         ]);
-        $this->assertDatabaseHas('stock_movements', [
-            'inventory_unit_id' => $unit->id,
-            'movement_type' => 'APROBACION_CALIDAD',
-        ]);
 
         $this->actingAs($this->admin, 'api')
             ->getJson("/api/inventory-units/{$unit->id}/movements")
             ->assertOk()
-            ->assertJsonCount(2, 'data.movements');
+            ->assertJsonCount(1, 'data.movements');
     }
 
     public function test_testing_reject_keeps_the_unit_unapproved_and_records_the_reason(): void

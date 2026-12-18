@@ -122,7 +122,7 @@ const close = () => {
       <DialogCloseBtn variant="text" size="default" @click="close" />
 
       <!-- Encabezado del Modelo Master -->
-      <VCardTitle class="d-flex flex-wrap align-center justify-space-between gap-3 pb-2">
+      <VCardTitle class="d-flex flex-wrap align-center justify-space-between gap-3 pb-2 pe-10">
         <div class="d-flex align-center gap-3">
           <VAvatar
             rounded
@@ -144,16 +144,26 @@ const close = () => {
         </div>
 
         <div class="d-flex flex-wrap align-center gap-2">
-          <VBtnToggle
-            v-model="selectedCurrency"
-            mandatory
-            density="compact"
-            color="primary"
-            variant="outlined"
-          >
-            <VBtn value="BOB" size="small">Bolivia (Bs.)</VBtn>
-            <VBtn value="PEN" size="small">Perú (S/)</VBtn>
-          </VBtnToggle>
+          <div class="d-flex align-center gap-1">
+            <VBtn
+              size="small"
+              color="primary"
+              :variant="selectedCurrency === 'BOB' ? 'flat' : 'outlined'"
+              @click="selectedCurrency = 'BOB'"
+            >
+              Bolivia (Bs.)
+              <span v-if="matrix.stock_by_currency" class="ms-1 opacity-75">({{ matrix.stock_by_currency.BOB ?? 0 }})</span>
+            </VBtn>
+            <VBtn
+              size="small"
+              color="info"
+              :variant="selectedCurrency === 'PEN' ? 'flat' : 'outlined'"
+              @click="selectedCurrency = 'PEN'"
+            >
+              Perú (S/)
+              <span v-if="matrix.stock_by_currency" class="ms-1 opacity-75">({{ matrix.stock_by_currency.PEN ?? 0 }})</span>
+            </VBtn>
+          </div>
 
           <VBtn
             v-if="(matrix.variants || []).length > 0"
@@ -169,7 +179,7 @@ const close = () => {
         </div>
       </VCardTitle>
 
-      <VCardSubtitle class="pb-1">
+      <VCardSubtitle class="pb-1 text-wrap" style="white-space: normal;">
         Define el precio comercial de venta en {{ selectedCurrency === 'PEN' ? 'Soles Peruanos (S/)' : 'Bolivianos (Bs.)' }} para cada combinación según su condición estética (CAT A, B, C, D). Las sucursales aplicarán automáticamente la moneda de su país.
       </VCardSubtitle>
 
@@ -201,17 +211,22 @@ const close = () => {
                   class="text-center"
                   style="min-width: 160px;"
                 >
-                  <div class="d-flex align-center justify-center gap-1 py-2">
-                    <VChip size="small" :color="GRADE_COLORS[g.grade]" variant="flat" class="font-weight-bold">
-                      CAT {{ g.grade }}
-                    </VChip>
-                    <VIcon
-                      v-if="g.publish_web"
-                      icon="ri-global-line"
-                      size="14"
-                      color="success"
-                      title="Publicado en Web e IA"
-                    />
+                  <div class="d-flex flex-column align-center justify-center py-2">
+                    <div class="d-flex align-center justify-center gap-1">
+                      <VChip size="small" :color="GRADE_COLORS[g.grade]" variant="flat" class="font-weight-bold">
+                        CAT {{ g.grade }}
+                      </VChip>
+                      <VIcon
+                        v-if="g.publish_web"
+                        icon="ri-global-line"
+                        size="14"
+                        color="success"
+                        title="Publicado en Web e IA"
+                      />
+                    </div>
+                    <span class="text-caption text-medium-emphasis mt-1">
+                      {{ g.stock_total ?? 0 }} {{ (g.stock_total ?? 0) === 1 ? 'equipo' : 'equipos' }}
+                    </span>
                   </div>
                 </th>
               </tr>
@@ -219,25 +234,53 @@ const close = () => {
             <tbody>
               <tr v-for="v in matrix.variants" :key="v.id">
                 <td>
-                  <div class="d-flex flex-column py-2">
+                  <div class="d-flex flex-column py-2 gap-1">
                     <span class="font-weight-bold text-body-2">{{ v.label }}</span>
                     <span class="text-caption text-primary font-weight-medium">SKU: {{ v.sku }}</span>
+                    <div>
+                      <VChip
+                        size="x-small"
+                        :color="(v.stock_total ?? 0) > 0 ? 'primary' : 'default'"
+                        variant="tonal"
+                        prepend-icon="ri-stack-line"
+                      >
+                        {{ v.stock_total ?? 0 }} {{ (v.stock_total ?? 0) === 1 ? 'ud en stock' : 'uds en stock' }}
+                      </VChip>
+                    </div>
                   </div>
                 </td>
 
                 <!-- Celdas de Precio por CAT -->
-                <td v-for="g in matrix.grades" :key="g.grade" class="text-center">
-                  <VTextField
-                    v-if="pricesMap[v.id]"
-                    v-model.number="pricesMap[v.id][g.grade]"
-                    type="number"
-                    min="0"
-                    density="compact"
-                    :prefix="currencySymbol"
-                    placeholder="0.00"
-                    hide-details
-                    class="font-weight-bold"
-                  />
+                <td v-for="g in matrix.grades" :key="g.grade" class="text-center py-2">
+                  <div class="d-flex flex-column align-center gap-1">
+                    <VTextField
+                      v-if="pricesMap[v.id]"
+                      v-model.number="pricesMap[v.id][g.grade]"
+                      type="number"
+                      min="0"
+                      density="compact"
+                      :prefix="currencySymbol"
+                      placeholder="0.00"
+                      hide-details
+                      class="font-weight-bold w-100"
+                    />
+                    <span
+                      v-if="(v.stock_by_grade?.[g.grade] ?? 0) > 0 && !(Number(pricesMap[v.id]?.[g.grade]) > 0)"
+                      class="text-caption text-warning font-weight-semibold d-flex align-center gap-1"
+                    >
+                      <VIcon icon="ri-alert-line" size="13" />
+                      {{ v.stock_by_grade[g.grade] }} {{ v.stock_by_grade[g.grade] === 1 ? 'ud' : 'uds' }} sin precio
+                    </span>
+                    <span
+                      v-else-if="(v.stock_by_grade?.[g.grade] ?? 0) > 0"
+                      class="text-caption text-medium-emphasis font-weight-medium"
+                    >
+                      {{ v.stock_by_grade[g.grade] }} {{ v.stock_by_grade[g.grade] === 1 ? 'ud' : 'uds' }}
+                    </span>
+                    <span v-else class="text-caption text-disabled">
+                      0 uds
+                    </span>
+                  </div>
                 </td>
               </tr>
             </tbody>

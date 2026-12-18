@@ -22,18 +22,17 @@ class InventoryUnitController extends Controller
     public function __construct(
         private readonly WarrantyCalculatorService $warrantyCalculator,
         private readonly VariantService $variantService
-    ) {
-    }
+    ) {}
 
     /**
-     * Métricas y estadísticas de inventario físico por estado de Vania y grado.
+     * Métricas y estadísticas de inventario físico por estado y grado.
      */
     public function stats(Request $request): JsonResponse
     {
         $branchId = $request->query('branch_id');
 
         $base = InventoryUnit::query()
-            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId));
+            ->when($branchId, fn($q) => $q->where('branch_id', $branchId));
 
         $total = (clone $base)->count();
         $disponibles = (clone $base)
@@ -61,7 +60,7 @@ class InventoryUnitController extends Controller
     }
 
     /**
-     * Listado general de unidades serializadas en inventario con filtros de almacén, modelo, CAT y estados de Vania.
+     * Listado general de unidades serializadas en inventario con filtros de almacén, modelo, CAT y estados.
      */
     public function index(Request $request): JsonResponse
     {
@@ -72,7 +71,7 @@ class InventoryUnitController extends Controller
             ->paginate($filters['per_page'] ?? 25);
 
         return response()->json([
-            'data' => $units->through(fn (InventoryUnit $unit) => $this->formatUnit($unit)),
+            'data' => $units->through(fn(InventoryUnit $unit) => $this->formatUnit($unit)),
         ]);
     }
 
@@ -95,10 +94,25 @@ class InventoryUnitController extends Controller
         $sheet->setTitle('STOCK_SERIALIZADO');
 
         $headers = [
-            'SERIAL', 'SERIAL_ALIAS', 'SUCURSAL', 'CATEGORIA', 'MARCA', 'MODELO',
-            'CPU', 'RAM_GB', 'DISCO', 'VIDEO', 'CAT', 'ESTADO',
-            'GARANTIA_HARD', 'GARANTIA_BAT', 'MONEDA', 'PRECIO', 'PRECIO_ESPECIAL',
-            'DETALLES', 'FECHA_INGRESO',
+            'SERIAL',
+            'SERIAL_ALIAS',
+            'SUCURSAL',
+            'CATEGORIA',
+            'MARCA',
+            'MODELO',
+            'CPU',
+            'RAM_GB',
+            'DISCO',
+            'VIDEO',
+            'CAT',
+            'ESTADO',
+            'GARANTIA_HARD',
+            'GARANTIA_BAT',
+            'MONEDA',
+            'PRECIO',
+            'PRECIO_ESPECIAL',
+            'DETALLES',
+            'FECHA_INGRESO',
         ];
         $sheet->fromArray($headers, null, 'A1');
         $lastCol = Coordinate::stringFromColumnIndex(count($headers));
@@ -143,7 +157,7 @@ class InventoryUnitController extends Controller
                 productId: $unit->product_id
             );
 
-            $diskText = trim(($variant?->storage_capacity ?? '').' '.($variant?->storage_type ?? ''));
+            $diskText = trim(($variant?->storage_capacity ?? '') . ' ' . ($variant?->storage_type ?? ''));
 
             $sheet->fromArray([
                 $unit->serial,
@@ -158,8 +172,8 @@ class InventoryUnitController extends Controller
                 $variant?->gpu ?? '',
                 $unit->condition_grade,
                 $unit->status,
-                $warranty ? ($warranty['hardware_months'].'m') : '',
-                $warranty ? ($warranty['battery_label'] ?? ($warranty['battery_months'].'m')) : '',
+                $warranty ? ($warranty['hardware_months'] . 'm') : '',
+                $warranty ? ($warranty['battery_label'] ?? ($warranty['battery_months'] . 'm')) : '',
                 $currency,
                 $effectivePrice !== null ? (float) $effectivePrice : '',
                 $unit->price_override !== null ? 'SI' : 'NO',
@@ -194,11 +208,29 @@ class InventoryUnitController extends Controller
         $lastRow = max(2, $rowNum - 1);
         $sheet->setAutoFilter("A1:{$lastCol}{$lastRow}");
         $sheet->freezePane('A2');
-        foreach ([
-            'A' => 18, 'B' => 18, 'C' => 22, 'D' => 20, 'E' => 14, 'F' => 26,
-            'G' => 18, 'H' => 9, 'I' => 16, 'J' => 16, 'K' => 7, 'L' => 24,
-            'M' => 14, 'N' => 14, 'O' => 10, 'P' => 14, 'Q' => 15, 'R' => 38, 'S' => 14,
-        ] as $col => $w) {
+        foreach (
+            [
+                'A' => 18,
+                'B' => 18,
+                'C' => 22,
+                'D' => 20,
+                'E' => 14,
+                'F' => 26,
+                'G' => 18,
+                'H' => 9,
+                'I' => 16,
+                'J' => 16,
+                'K' => 7,
+                'L' => 24,
+                'M' => 14,
+                'N' => 14,
+                'O' => 10,
+                'P' => 14,
+                'Q' => 15,
+                'R' => 38,
+                'S' => 14,
+            ] as $col => $w
+        ) {
             $sheet->getColumnDimension($col)->setWidth($w);
         }
 
@@ -264,7 +296,7 @@ class InventoryUnitController extends Controller
         $summary->getColumnDimension('D')->setWidth(20);
         $spreadsheet->setActiveSheetIndex(0);
 
-        $fileName = 'inventario_stock_'.now()->format('Y-m-d').'.xlsx';
+        $fileName = 'inventario_stock_' . now()->format('Y-m-d') . '.xlsx';
 
         return response()->streamDownload(function () use ($spreadsheet) {
             (new Xlsx($spreadsheet))->save('php://output');
@@ -295,19 +327,19 @@ class InventoryUnitController extends Controller
                 $search = trim($filters['search']);
                 $query->where(function ($q) use ($search) {
                     $q->where('serial', 'ilike', "%{$search}%")
-                      ->orWhere('serial_tapa', 'ilike', "%{$search}%")
-                      ->orWhere('serial_alias', 'ilike', "%{$search}%")
-                      ->orWhere('details', 'ilike', "%{$search}%")
-                      ->orWhereHas('product', fn ($p) => $p->where('model_name', 'ilike', "%{$search}%")->orWhere('sku_base', 'ilike', "%{$search}%"))
-                      ->orWhereHas('variant', fn ($v) => $v->where('sku', 'ilike', "%{$search}%")->orWhere('cpu', 'ilike', "%{$search}%"));
+                        ->orWhere('serial_tapa', 'ilike', "%{$search}%")
+                        ->orWhere('serial_alias', 'ilike', "%{$search}%")
+                        ->orWhere('details', 'ilike', "%{$search}%")
+                        ->orWhereHas('product', fn($p) => $p->where('model_name', 'ilike', "%{$search}%")->orWhere('sku_base', 'ilike', "%{$search}%"))
+                        ->orWhereHas('variant', fn($v) => $v->where('sku', 'ilike', "%{$search}%")->orWhere('cpu', 'ilike', "%{$search}%"));
                 });
             })
-            ->when(! empty($filters['branch_id']), fn ($q) => $q->where('branch_id', $filters['branch_id']))
-            ->when(! empty($filters['product_id']), fn ($q) => $q->where('product_id', $filters['product_id']))
-            ->when(! empty($filters['category_id']), fn ($q) => $q->whereHas('product', fn ($p) => $p->where('category_id', $filters['category_id'])))
-            ->when(! empty($filters['brand_id']), fn ($q) => $q->whereHas('product', fn ($p) => $p->where('brand_id', $filters['brand_id'])))
-            ->when(! empty($filters['status']), fn ($q) => $q->where('status', $filters['status']))
-            ->when(! empty($filters['condition_grade']), fn ($q) => $q->where('condition_grade', $filters['condition_grade']));
+            ->when(! empty($filters['branch_id']), fn($q) => $q->where('branch_id', $filters['branch_id']))
+            ->when(! empty($filters['product_id']), fn($q) => $q->where('product_id', $filters['product_id']))
+            ->when(! empty($filters['category_id']), fn($q) => $q->whereHas('product', fn($p) => $p->where('category_id', $filters['category_id'])))
+            ->when(! empty($filters['brand_id']), fn($q) => $q->whereHas('product', fn($p) => $p->where('brand_id', $filters['brand_id'])))
+            ->when(! empty($filters['status']), fn($q) => $q->where('status', $filters['status']))
+            ->when(! empty($filters['condition_grade']), fn($q) => $q->where('condition_grade', $filters['condition_grade']));
     }
 
     /**
@@ -340,6 +372,75 @@ class InventoryUnitController extends Controller
                 'movements' => $movements,
                 'grade_history' => $gradeHistory,
             ],
+        ]);
+    }
+
+    /**
+     * Corrección auditada de número de serie (ej. serial del manifiesto distinto al BIOS/etiqueta).
+     * Conserva el serial anterior en serial_alias para trazabilidad y búsquedas futuras.
+     */
+    public function correctSerial(Request $request, InventoryUnit $inventory_unit): JsonResponse
+    {
+        $data = $request->validate([
+            'new_serial' => ['required', 'string', 'min:3', 'max:120'],
+            'reason' => ['required', 'string', 'min:4', 'max:300'],
+            'save_old_as_alias' => ['sometimes', 'boolean'],
+        ]);
+
+        $oldSerial = strtoupper(trim((string) $inventory_unit->serial));
+        $newSerial = strtoupper(trim((string) $data['new_serial']));
+        $reason = trim((string) $data['reason']);
+        $saveAlias = (bool) ($data['save_old_as_alias'] ?? true);
+
+        if ($newSerial === $oldSerial) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'new_serial' => 'El nuevo serial debe ser distinto al serial actual.',
+            ]);
+        }
+
+        $collision = InventoryUnit::withTrashed()
+            ->where('serial', $newSerial)
+            ->where('id', '!=', $inventory_unit->id)
+            ->exists();
+
+        if ($collision) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'new_serial' => "El serial {$newSerial} ya está registrado en otra unidad del inventario.",
+            ]);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($inventory_unit, $oldSerial, $newSerial, $reason, $saveAlias) {
+            $alias = $inventory_unit->serial_alias;
+            if ($saveAlias && $oldSerial !== '') {
+                $existingAliases = array_filter(array_map('trim', explode(' / ', (string) $alias)));
+                if (! in_array($oldSerial, $existingAliases, true)) {
+                    $existingAliases[] = $oldSerial;
+                }
+                $alias = mb_substr(implode(' / ', $existingAliases), 0, 250);
+            }
+
+            $inventory_unit->update([
+                'serial' => $newSerial,
+                'serial_alias' => $alias,
+            ]);
+
+            app(\App\Services\StockMovementService::class)->recordMovement(
+                unit: $inventory_unit,
+                movementType: 'CORRECCION_SERIAL',
+                toStatus: $inventory_unit->status,
+                fromStatus: $inventory_unit->status,
+                fromBranchId: $inventory_unit->branch_id,
+                toBranchId: $inventory_unit->branch_id,
+                userId: auth()->id(),
+                notes: "Serial corregido: {$oldSerial} → {$newSerial}. Motivo: {$reason}"
+            );
+        });
+
+        $inventory_unit->refresh()->load(['product.brand', 'product.category', 'variant.prices', 'branch', 'tester', 'approver']);
+
+        return response()->json([
+            'message' => "Serial corregido exitosamente ({$oldSerial} → {$newSerial}).",
+            'data' => $this->formatUnit($inventory_unit, true),
         ]);
     }
 

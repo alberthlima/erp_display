@@ -95,7 +95,7 @@ class ProductImportController extends Controller
     public function exportAudit(CatalogAuditExcelService $auditService): StreamedResponse
     {
         $spreadsheet = $auditService->generateProductsAuditSpreadsheet();
-        $fileName = 'auditoria_fichas_tecnicas_'.now()->format('Y-m-d').'.xlsx';
+        $fileName = 'auditoria_fichas_tecnicas_' . now()->format('Y-m-d') . '.xlsx';
 
         return response()->streamDownload(function () use ($spreadsheet) {
             (new Xlsx($spreadsheet))->save('php://output');
@@ -106,7 +106,7 @@ class ProductImportController extends Controller
 
     /**
      * Recibe el Excel General y devuelve ese MISMO Excel con todas sus hojas intactas
-     * (preservando los colores de DETALLES) + filas observadas resaltadas para Vania.
+     * (preservando los colores de DETALLES) + filas observadas resaltadas para verficacion.
      */
     public function exportObservedExcel(Request $request, CatalogAuditExcelService $auditService): StreamedResponse
     {
@@ -121,7 +121,7 @@ class ProductImportController extends Controller
         $file = $request->file('excel_file');
         $spreadsheet = $auditService->annotateExcelGeneralForCatalogAudit($file->getRealPath());
         $baseName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME) ?: 'excel_general';
-        $fileName = "{$baseName}_OBSERVADO_".now()->format('Y-m-d').'.xlsx';
+        $fileName = "{$baseName}_OBSERVADO_" . now()->format('Y-m-d') . '.xlsx';
 
         return response()->streamDownload(function () use ($spreadsheet) {
             (new Xlsx($spreadsheet))->save('php://output');

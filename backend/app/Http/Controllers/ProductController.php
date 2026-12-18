@@ -33,7 +33,7 @@ class ProductController extends Controller
             'category_id' => ['sometimes', 'integer', 'exists:categories,id'],
             'commercial_tier' => ['sometimes', 'string', 'max:50'],
             'is_active' => ['sometimes', 'boolean'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:1000'],
         ]);
 
         $products = Product::query()
@@ -42,10 +42,11 @@ class ProductController extends Controller
             ->when(
                 ! empty($filters['search']),
                 fn ($query) => $query->where(function ($query) use ($filters) {
-                    $query->where('model_name', 'like', '%'.$filters['search'].'%')
-                        ->orWhere('sku_base', 'like', '%'.$filters['search'].'%')
-                        ->orWhereHas('brand', fn ($q) => $q->where('name', 'like', '%'.$filters['search'].'%'))
-                        ->orWhereHas('category', fn ($q) => $q->where('name', 'like', '%'.$filters['search'].'%'));
+                    $term = '%'.mb_strtolower(trim($filters['search'])).'%';
+                    $query->whereRaw('LOWER(model_name) LIKE ?', [$term])
+                        ->orWhereRaw('LOWER(sku_base) LIKE ?', [$term])
+                        ->orWhereHas('brand', fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$term]))
+                        ->orWhereHas('category', fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$term]));
                 })
             )
             ->when(
@@ -364,7 +365,7 @@ class ProductController extends Controller
         $slug = $baseSlug;
         $suffix = 2;
 
-        while (Product::query()->where('slug', $slug)->exists()) {
+        while (Product::withTrashed()->where('slug', $slug)->exists()) {
             $slug = $baseSlug.'-'.$suffix++;
         }
 

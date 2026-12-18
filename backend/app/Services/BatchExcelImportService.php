@@ -49,21 +49,38 @@ class BatchExcelImportService
                 continue;
             }
 
-            // Buscar la fila de encabezados en las primeras 5 filas
+            // Buscar la fila de encabezados en las primeras 40 filas:
+            // priorizar siempre una fila que contenga TANTO (modelo o descripción) COMO (serial o IMEI),
+            // para evitar confundirse con tablas resumen ubicadas encima del manifiesto real.
             $headerRow = null;
             $cols = [];
+            $fallbackHeaderRow = null;
+            $fallbackCols = [];
             $maxColIndex = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($highestCol);
 
-            for ($r = 1; $r <= min(5, $highestRow); $r++) {
+            for ($r = 1; $r <= min(40, $highestRow); $r++) {
                 $candidate = $this->detectColumns($worksheet, $r, $maxColIndex);
-                if ($candidate['model'] !== null || $candidate['serial'] !== null) {
+                $hasModelOrDesc = $candidate['model'] !== null || $candidate['item_description'] !== null;
+                $hasSerial = $candidate['serial'] !== null;
+
+                if ($hasModelOrDesc && $hasSerial) {
                     $headerRow = $r;
                     $cols = $candidate;
                     break;
                 }
+
+                if ($fallbackHeaderRow === null && ($candidate['model'] !== null || $hasSerial)) {
+                    $fallbackHeaderRow = $r;
+                    $fallbackCols = $candidate;
+                }
             }
 
-            if ($headerRow === null || ($cols['model'] === null && $cols['serial'] === null)) {
+            if ($headerRow === null && $fallbackHeaderRow !== null) {
+                $headerRow = $fallbackHeaderRow;
+                $cols = $fallbackCols;
+            }
+
+            if ($headerRow === null || ($cols['model'] === null && $cols['item_description'] === null && $cols['serial'] === null)) {
                 continue;
             }
 
@@ -73,22 +90,39 @@ class BatchExcelImportService
                 $rawModel = $cols['model'] !== null ? $this->cellStr($worksheet, $cols['model'], $row) : '';
                 $rawBrand = $cols['brand'] !== null ? $this->cellStr($worksheet, $cols['brand'], $row) : '';
                 $rawSerial = $cols['serial'] !== null ? strtoupper($this->cellStr($worksheet, $cols['serial'], $row)) : '';
+                $rawGrade = $cols['grade'] !== null ? strtoupper($this->cellStr($worksheet, $cols['grade'], $row)) : '';
+                $parsedDescDetails = null;
 
-                // Ignorar filas vacías o filas de totales (ej. solo QTY=103 sin modelo ni serial)
+                // Soporte para manifiestos de celulares (ej. Item Description: "Apple / iPhone 16 Pro Max / A3084 / 256GB / Black / ... / B2-Stock" + IMEI)
+                if ($rawModel === '' && $cols['item_description'] !== null) {
+                    $rawDesc = $this->cellStr($worksheet, $cols['item_description'], $row);
+                    if ($rawDesc !== '') {
+                        $parsed = $this->parseItemDescription($rawDesc);
+                        if ($rawBrand === '' && $parsed['brand'] !== '') {
+                            $rawBrand = $parsed['brand'];
+                        }
+                        $rawModel = $parsed['model'];
+                        if ($rawGrade === '' && $parsed['grade'] !== '') {
+                            $rawGrade = $parsed['grade'];
+                        }
+                        $parsedDescDetails = $parsed['details'];
+                    }
+                }
+
+                // Ignorar filas vacías o filas de totales / pie de manifiesto (ej. NJ TOTAL, Shipping Method, Customer Account)
                 if ($rawModel === '' && $rawSerial === '') {
                     continue;
                 }
-                if (in_array(strtoupper($rawModel), ['TOTAL', 'SUBTOTAL', '-'], true)) {
+                if ($this->isFooterOrTotalRow($rawModel, $rawSerial)) {
                     continue;
                 }
 
                 $sheetHadRows = true;
                 $totalUnits++;
 
-                $rawGrade = $cols['grade'] !== null ? strtoupper($this->cellStr($worksheet, $cols['grade'], $row)) : '';
                 $grade = $this->normalizeGrade($rawGrade);
 
-                $details = $this->buildRowDetails($worksheet, $cols, $row);
+                $details = $this->buildRowDetails($worksheet, $cols, $row, $parsedDescDetails);
 
                 // Validar estado del serial
                 $serialStatus = 'NEW';
@@ -313,6 +347,7 @@ class BatchExcelImportService
         $cols = [
             'brand' => null,
             'model' => null,
+            'item_description' => null,
             'serial' => null,
             'grade' => null,
             'cpu' => null,
@@ -334,7 +369,15 @@ class BatchExcelImportService
                 $cols['brand'] = $c;
             } elseif ($cols['model'] === null && (in_array($title, ['MODEL', 'MODELO'], true) || (str_contains($title, 'MODEL') && ! str_contains($title, 'CPU')))) {
                 $cols['model'] = $c;
-            } elseif ($cols['serial'] === null && (str_contains($title, 'SERIAL') || str_contains($title, 'SERIE') || $title === 'S/N' || $title === 'SN')) {
+            } elseif ($cols['item_description'] === null && (in_array($title, ['ITEM DESCRIPTION', 'DESCRIPTION', 'DESCRIPCION', 'DESCRIPCIÓN'], true))) {
+                $cols['item_description'] = $c;
+            } elseif ($cols['serial'] === null && (
+                str_contains($title, 'SERIAL')
+                || str_contains($title, 'SERIE')
+                || $title === 'S/N'
+                || $title === 'SN'
+                || in_array($title, ['IMEI', 'IMEI1', 'IMEI 1', 'IMEI/SERIAL', 'SERIAL/IMEI'], true)
+            )) {
                 $cols['serial'] = $c;
             } elseif ($cols['grade'] === null && (in_array($title, ['GRADE', 'CAT', 'GRADO', 'CAT_GRADO'], true))) {
                 $cols['grade'] = $c;
@@ -358,9 +401,13 @@ class BatchExcelImportService
         return $cols;
     }
 
-    private function buildRowDetails($worksheet, array $cols, int $row): ?string
+    private function buildRowDetails($worksheet, array $cols, int $row, ?string $extraDetails = null): ?string
     {
         $parts = [];
+
+        if ($extraDetails !== null && $extraDetails !== '') {
+            $parts[] = $extraDetails;
+        }
 
         $cpu = $cols['cpu'] !== null ? $this->cellStr($worksheet, $cols['cpu'], $row) : '';
         $cpuModel = $cols['cpu_model'] !== null ? $this->cellStr($worksheet, $cols['cpu_model'], $row) : '';
@@ -394,11 +441,82 @@ class BatchExcelImportService
         return $parts !== [] ? implode(' | ', $parts) : null;
     }
 
+    /**
+     * Parsea descripciones de manifiestos de celulares / Phonecheck separadas por "/":
+     * ej. "Apple / iPhone 16 Pro Max / A3084 / 256GB / Black / GSM Unlocked / GSM Unlocked / B2-Stock"
+     */
+    private function parseItemDescription(string $raw): array
+    {
+        $segments = array_values(array_filter(
+            array_map('trim', explode('/', $raw)),
+            fn ($s) => $s !== '' && $s !== '--'
+        ));
+
+        if (count($segments) < 2) {
+            return ['brand' => '', 'model' => trim($raw), 'grade' => '', 'details' => null];
+        }
+
+        $brand = strtoupper($segments[0]);
+        $model = $segments[1];
+        $grade = '';
+        $detailTokens = [];
+
+        foreach (array_slice($segments, 2) as $seg) {
+            if (preg_match('/^([ABCD])\d*[\s\-]*STOCK$/i', $seg, $m)) {
+                $grade = strtoupper($m[1]);
+                $detailTokens[] = $seg;
+
+                continue;
+            }
+            if (! in_array($seg, $detailTokens, true)) {
+                $detailTokens[] = $seg;
+            }
+        }
+
+        return [
+            'brand' => $brand,
+            'model' => $model,
+            'grade' => $grade,
+            'details' => $detailTokens !== [] ? 'Ref. Excel: '.implode(' / ', $detailTokens) : null,
+        ];
+    }
+
+    private function isFooterOrTotalRow(string $rawModel, string $rawSerial): bool
+    {
+        $upper = strtoupper(trim($rawModel));
+        if (in_array($upper, ['TOTAL', 'SUBTOTAL', '-', 'GRAND TOTAL', 'MODEL', 'MODELO', 'ITEM DESCRIPTION'], true)) {
+            return true;
+        }
+
+        if (in_array(strtoupper(trim($rawSerial)), ['SERIAL#', 'SERIAL', 'SERIE', 'S/N', 'SN', 'IMEI'], true)) {
+            return true;
+        }
+
+        if ($rawSerial === '') {
+            foreach (['TOTAL', 'SHIPPING', 'CUSTOMER ACCOUNT', 'INVOICE', 'PACKING', 'SUBTOTAL'] as $kw) {
+                if (str_contains($upper, $kw)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private function cellStr($worksheet, int $colIndex, int $row): string
     {
         $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIndex);
+        $cell = $worksheet->getCell($colLetter.$row);
+        $raw = $cell->getValue();
 
-        return trim((string) $worksheet->getCell($colLetter.$row)->getValue());
+        // Evitar notación científica en IMEIs de 15 dígitos almacenados como número
+        if (is_int($raw) || (is_float($raw) && abs($raw) >= 1e9 && floor($raw) == $raw)) {
+            return number_format($raw, 0, '', '');
+        }
+
+        $formatted = $cell->getFormattedValue();
+
+        return trim((string) ($formatted ?? $raw ?? ''));
     }
 
     private function cleanModel(string $modelRaw, string $brandRaw): string
@@ -430,15 +548,16 @@ class BatchExcelImportService
 
         $targetUpper = strtoupper($cleanModel);
         $targetSlug = Str::slug($cleanModel);
+        $targetNorm = $this->normalizeForMatch($cleanModel);
         $brandUpper = strtoupper(trim($rawBrand));
 
-        // 1. Coincidencia exacta por nombre o slug (priorizando misma marca)
+        // 1. Coincidencia exacta por nombre, slug o versión normalizada de generaciones (ej. "(GEN2)" = "GEN 2", "(G6)" = "GEN 6")
         foreach ($dbProducts as $p) {
             $pName = strtoupper(trim($p->model_name));
             $pBrand = strtoupper(trim((string) $p->brand?->name));
             $sameBrand = $brandUpper === '' || $pBrand === '' || $pBrand === $brandUpper || str_contains($pBrand, $brandUpper);
 
-            if ($sameBrand && ($pName === $targetUpper || $p->slug === $targetSlug)) {
+            if ($sameBrand && ($pName === $targetUpper || $p->slug === $targetSlug || $this->normalizeForMatch($p->model_name) === $targetNorm)) {
                 return $p;
             }
         }
@@ -449,7 +568,7 @@ class BatchExcelImportService
             $pBrand = strtoupper(trim((string) $p->brand?->name));
             $sameBrand = $brandUpper === '' || $pBrand === '' || $pBrand === $brandUpper;
 
-            if ($sameBrand && ($pClean === $targetUpper || Str::slug($pClean) === $targetSlug)) {
+            if ($sameBrand && ($pClean === $targetUpper || Str::slug($pClean) === $targetSlug || $this->normalizeForMatch($pClean) === $targetNorm)) {
                 return $p;
             }
         }
@@ -466,5 +585,16 @@ class BatchExcelImportService
         }
 
         return null;
+    }
+
+    private function normalizeForMatch(string $name): string
+    {
+        $s = strtoupper(trim($name));
+        $s = str_replace(['(', ')', '-', '_'], ' ', $s);
+        $s = preg_replace('/\bG\s*(\d{1,2})\b/', 'GEN $1', $s);
+        $s = preg_replace('/\bGEN\s*(\d{1,2})\b/', 'GEN $1', $s);
+        $s = preg_replace('/\s+/', ' ', $s);
+
+        return trim($s);
     }
 }

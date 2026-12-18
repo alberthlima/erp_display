@@ -38,5 +38,6 @@ declare module 'vue-router/auto-routes' {
     'tipos-producto': RouteRecordInfo<'tipos-producto', '/tipos-producto', Record<never, never>, Record<never, never>>,
     'traspasos': RouteRecordInfo<'traspasos', '/traspasos', Record<never, never>, Record<never, never>>,
     'usuarios': RouteRecordInfo<'usuarios', '/usuarios', Record<never, never>, Record<never, never>>,
+    'ventas': RouteRecordInfo<'ventas', '/ventas', Record<never, never>, Record<never, never>>,
   }
 }

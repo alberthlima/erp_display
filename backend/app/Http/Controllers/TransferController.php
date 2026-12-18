@@ -14,8 +14,10 @@ class TransferController extends Controller
 {
     /**
      * Estados desde los que una unidad puede trasladarse entre sucursales.
+     * Incluye EN_TESTEO para despachar lotes recién llegados a sucursales con técnicos (ej. SCZ / CBBA)
+     * preservando su estado EN_TESTEO al recibirse en destino.
      */
-    private const AVAILABLE_STATUSES = ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'];
+    private const AVAILABLE_STATUSES = ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE', 'EN_TESTEO'];
 
     /**
      * Listado de traspasos entre almacenes/tiendas.

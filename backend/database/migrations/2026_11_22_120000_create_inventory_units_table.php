@@ -27,7 +27,7 @@ return new class extends Migration
             // Condición Cosmética / Grado Comercial
             $table->enum('condition_grade', ['A', 'B', 'C', 'D'])->default('A');
 
-            // Estados Oficiales de Ciclo de Vida (Mapeo de Colores de Vania)
+            // Estados Oficiales de Ciclo de Vida (Mapeo de Colores)
             $table->enum('status', [
                 'DISPONIBLE',               // Blanco - Listo para venta o traspaso
                 'DISPONIBLE_CON_DETALLE',    // Amarillo - Vendible con observación

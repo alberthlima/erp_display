@@ -27,8 +27,7 @@ class CatalogAuditExcelService
 
     public function __construct(
         private readonly InitialInventoryImportService $initialImporter,
-    ) {
-    }
+    ) {}
 
     /**
      * Genera el Excel de auditoría de Fichas Técnicas actuales en BD,
@@ -106,18 +105,18 @@ class CatalogAuditExcelService
             // Verificar claves fuera del schema de la categoría
             $specs = is_array($p->specs) ? $p->specs : [];
             $schemaKeys = array_column(
-                array_filter($p->category?->attributes_schema ?? [], fn ($f) => is_array($f) && isset($f['key'])),
+                array_filter($p->category?->attributes_schema ?? [], fn($f) => is_array($f) && isset($f['key'])),
                 'key'
             );
             $invalidKeys = array_diff(array_keys($specs), $schemaKeys);
             if (! empty($invalidKeys)) {
-                $criticos[] = 'Claves en specs fuera de plantilla: '.implode(', ', $invalidKeys);
+                $criticos[] = 'Claves en specs fuera de plantilla: ' . implode(', ', $invalidKeys);
             }
 
             // Posibles ambigüedades o modelos sin generación
             if (! empty($containedMap[$p->id])) {
                 $others = array_slice($containedMap[$p->id], 0, 4);
-                $revisar[] = 'Nombre genérico contenido en otro(s) modelo(s): '.implode(', ', $others);
+                $revisar[] = 'Nombre genérico contenido en otro(s) modelo(s): ' . implode(', ', $others);
             }
             if (preg_match('/\(gen\s*\d+\)/i', $model)) {
                 $revisar[] = 'Estandarizar formato de generación (ej. quitar paréntesis)';
@@ -225,9 +224,21 @@ class CatalogAuditExcelService
         $sheet->setAutoFilter("A1:{$lastCol}{$lastRow}");
         $sheet->freezePane('A2');
         $this->setColumnWidths($sheet, [
-            'A' => 13, 'B' => 26, 'C' => 14, 'D' => 22, 'E' => 30,
-            'F' => 12, 'G' => 14, 'H' => 15, 'I' => 11, 'J' => 11,
-            'K' => 18, 'L' => 54, 'M' => 28, 'N' => 22, 'O' => 24,
+            'A' => 13,
+            'B' => 26,
+            'C' => 14,
+            'D' => 22,
+            'E' => 30,
+            'F' => 12,
+            'G' => 14,
+            'H' => 15,
+            'I' => 11,
+            'J' => 11,
+            'K' => 18,
+            'L' => 54,
+            'M' => 28,
+            'N' => 22,
+            'O' => 24,
         ]);
 
         // Hoja 2: Resumen
@@ -280,15 +291,15 @@ class CatalogAuditExcelService
         $variantBuckets = [];
         $pricesByVariantGrade = [];
         foreach ($rows as $r) {
-            $vKey = ($r['product_id'] ?? 'NO_PROD').'::'.$r['variant_signature'];
+            $vKey = ($r['product_id'] ?? 'NO_PROD') . '::' . $r['variant_signature'];
             if (! isset($variantBuckets[$vKey])) {
                 $variantBuckets[$vKey] = [
                     'product_id' => $r['product_id'],
-                    'product_name' => $r['matched_product_name'] ?? ('[SIN FICHA] '.$r['model_raw']),
+                    'product_name' => $r['matched_product_name'] ?? ('[SIN FICHA] ' . $r['model_raw']),
                     'brand' => $r['brand_raw'],
                     'cpu' => $r['cpu'] ?? '',
                     'ram_gb' => $r['ram_gb'],
-                    'storage' => trim(($r['storage_capacity'] ?? '').' '.($r['storage_type'] ?? '')),
+                    'storage' => trim(($r['storage_capacity'] ?? '') . ' ' . ($r['storage_type'] ?? '')),
                     'gpu' => $r['gpu'] ?? '',
                     'units' => 0,
                     'prices_by_grade' => ['A' => [], 'B' => [], 'C' => [], 'D' => []],
@@ -298,7 +309,7 @@ class CatalogAuditExcelService
             $variantBuckets[$vKey]['units']++;
             if ($r['price'] !== null && $r['price'] > 0) {
                 $variantBuckets[$vKey]['prices_by_grade'][$r['grade']][] = (float) $r['price'];
-                $pgKey = $vKey.'::'.$r['grade'];
+                $pgKey = $vKey . '::' . $r['grade'];
                 $pricesByVariantGrade[$pgKey][] = (float) $r['price'];
             }
         }
@@ -310,13 +321,13 @@ class CatalogAuditExcelService
             if (! $vb['product_id']) {
                 continue;
             }
-            $core = $vb['product_id'].'::'.($vb['ram_gb'] ?? '0').'::'.strtoupper($vb['storage']);
+            $core = $vb['product_id'] . '::' . ($vb['ram_gb'] ?? '0') . '::' . strtoupper($vb['storage']);
             $groupedBySpecCore[$core][] = $vKey;
         }
         foreach ($groupedBySpecCore as $keys) {
             if (count($keys) > 1) {
                 foreach ($keys as $k) {
-                    $similarVariantAlert[$k] = 'Revisar: existen '.count($keys).' variantes con igual Modelo + RAM + Disco (posible diferencia de texto en CPU o GPU)';
+                    $similarVariantAlert[$k] = 'Revisar: existen ' . count($keys) . ' variantes con igual Modelo + RAM + Disco (posible diferencia de texto en CPU o GPU)';
                 }
             }
         }
@@ -328,11 +339,26 @@ class CatalogAuditExcelService
         $sheet1->setTitle('AUDITORIA_FILAS');
 
         $h1 = [
-            'HOJA', 'FILA', 'UBICACION_EXCEL', 'SUCURSAL_ERP',
-            'PRODUCT_ID', 'FICHA_ERP', 'MARCA_EXCEL', 'MODELO_EXCEL',
-            'CPU', 'RAM_GB', 'DISCO', 'GPU',
-            'SERIAL_LIMPIO', 'SERIAL_ALIAS', 'CAT', 'COLOR_RGB',
-            'ESTADO_ERP', 'PRECIO', 'NIVEL_ALERTA', 'DETALLE_OBSERVACION',
+            'HOJA',
+            'FILA',
+            'UBICACION_EXCEL',
+            'SUCURSAL_ERP',
+            'PRODUCT_ID',
+            'FICHA_ERP',
+            'MARCA_EXCEL',
+            'MODELO_EXCEL',
+            'CPU',
+            'RAM_GB',
+            'DISCO',
+            'GPU',
+            'SERIAL_LIMPIO',
+            'SERIAL_ALIAS',
+            'CAT',
+            'COLOR_RGB',
+            'ESTADO_ERP',
+            'PRECIO',
+            'NIVEL_ALERTA',
+            'DETALLE_OBSERVACION',
         ];
         $sheet1->fromArray($h1, null, 'A1');
         $this->styleHeaderRow($sheet1, 1, count($h1));
@@ -368,7 +394,7 @@ class CatalogAuditExcelService
                 $level = 'CRITICO';
             }
 
-            $storageText = trim(($r['storage_capacity'] ?? '').' '.($r['storage_type'] ?? ''));
+            $storageText = trim(($r['storage_capacity'] ?? '') . ' ' . ($r['storage_type'] ?? ''));
 
             $sheet1->fromArray([
                 $r['sheet'],
@@ -406,19 +432,45 @@ class CatalogAuditExcelService
         $sheet1->setAutoFilter("A1:{$lastCol1}{$lastRow1}");
         $sheet1->freezePane('A2');
         $this->setColumnWidths($sheet1, [
-            'A' => 10, 'B' => 7, 'C' => 16, 'D' => 20, 'E' => 12, 'F' => 28,
-            'G' => 13, 'H' => 24, 'I' => 18, 'J' => 9, 'K' => 16, 'L' => 16,
-            'M' => 18, 'N' => 18, 'O' => 6, 'P' => 11, 'Q' => 22, 'R' => 11,
-            'S' => 13, 'T' => 48,
+            'A' => 10,
+            'B' => 7,
+            'C' => 16,
+            'D' => 20,
+            'E' => 12,
+            'F' => 28,
+            'G' => 13,
+            'H' => 24,
+            'I' => 18,
+            'J' => 9,
+            'K' => 16,
+            'L' => 16,
+            'M' => 18,
+            'N' => 18,
+            'O' => 6,
+            'P' => 11,
+            'Q' => 22,
+            'R' => 11,
+            'S' => 13,
+            'T' => 48,
         ]);
 
         // === HOJA 2: AUDITORIA_VARIANTES ===
         $sheet2 = $spreadsheet->createSheet();
         $sheet2->setTitle('AUDITORIA_VARIANTES');
         $h2 = [
-            'PRODUCT_ID', 'FICHA_ERP', 'CPU', 'RAM_GB', 'DISCO', 'GPU',
-            'UNIDADES', 'PRECIO_CAT_A', 'PRECIO_CAT_B', 'PRECIO_CAT_C', 'PRECIO_CAT_D',
-            'NIVEL_ALERTA', 'OBSERVACION_VARIANTE',
+            'PRODUCT_ID',
+            'FICHA_ERP',
+            'CPU',
+            'RAM_GB',
+            'DISCO',
+            'GPU',
+            'UNIDADES',
+            'PRECIO_CAT_A',
+            'PRECIO_CAT_B',
+            'PRECIO_CAT_C',
+            'PRECIO_CAT_D',
+            'NIVEL_ALERTA',
+            'OBSERVACION_VARIANTE',
         ];
         $sheet2->fromArray($h2, null, 'A1');
         $this->styleHeaderRow($sheet2, 1, count($h2));
@@ -488,17 +540,38 @@ class CatalogAuditExcelService
         $sheet2->setAutoFilter("A1:{$lastCol2}{$lastRow2}");
         $sheet2->freezePane('A2');
         $this->setColumnWidths($sheet2, [
-            'A' => 12, 'B' => 30, 'C' => 20, 'D' => 10, 'E' => 18, 'F' => 18,
-            'G' => 11, 'H' => 16, 'I' => 16, 'J' => 16, 'K' => 16, 'L' => 13, 'M' => 54,
+            'A' => 12,
+            'B' => 30,
+            'C' => 20,
+            'D' => 10,
+            'E' => 18,
+            'F' => 18,
+            'G' => 11,
+            'H' => 16,
+            'I' => 16,
+            'J' => 16,
+            'K' => 16,
+            'L' => 13,
+            'M' => 54,
         ]);
 
         // === HOJA 3: PLANTILLA_STOCK_LIMPIO (re-importable directo con PRODUCT_ID) ===
         $sheet3 = $spreadsheet->createSheet();
         $sheet3->setTitle('I.G.');
         $h3 = [
-            'PRODUCT_ID', 'UBICACIÓN', 'MARCA', 'MODELO',
-            'PROCESADOR', 'RAM', 'DISCO', 'VIDEO',
-            'SERIAL', 'CAT.', 'DETALLES', 'PRECIO', 'ESTADO_ERP',
+            'PRODUCT_ID',
+            'UBICACIÓN',
+            'MARCA',
+            'MODELO',
+            'PROCESADOR',
+            'RAM',
+            'DISCO',
+            'VIDEO',
+            'SERIAL',
+            'CAT.',
+            'DETALLES',
+            'PRECIO',
+            'ESTADO_ERP',
         ];
         $sheet3->fromArray($h3, null, 'A1');
         $this->styleHeaderRow($sheet3, 1, count($h3));
@@ -508,14 +581,14 @@ class CatalogAuditExcelService
             if ($r['serial_state'] === 'DUPLICATE') {
                 continue;
             }
-            $storageText = trim(($r['storage_capacity'] ?? '').' '.($r['storage_type'] ?? ''));
+            $storageText = trim(($r['storage_capacity'] ?? '') . ' ' . ($r['storage_type'] ?? ''));
             $sheet3->fromArray([
                 $r['product_id'] ?? '',
                 $r['location_key'],
                 $r['brand_raw'],
                 $r['matched_product_name'] ?: $r['model_raw'],
                 $r['cpu'] ?? '',
-                $r['ram_gb'] ? $r['ram_gb'].'GB' : '',
+                $r['ram_gb'] ? $r['ram_gb'] . 'GB' : '',
                 $storageText,
                 $r['gpu'] ?? '',
                 $r['serial_alias'] ?: ($r['serial'] ?: 'SIN REGISTRO'),
@@ -532,9 +605,19 @@ class CatalogAuditExcelService
         $sheet3->setAutoFilter("A1:{$lastCol3}{$lastRow3}");
         $sheet3->freezePane('A2');
         $this->setColumnWidths($sheet3, [
-            'A' => 12, 'B' => 18, 'C' => 14, 'D' => 28,
-            'E' => 18, 'F' => 10, 'G' => 18, 'H' => 16,
-            'I' => 20, 'J' => 7, 'K' => 36, 'L' => 11, 'M' => 22,
+            'A' => 12,
+            'B' => 18,
+            'C' => 14,
+            'D' => 28,
+            'E' => 18,
+            'F' => 10,
+            'G' => 18,
+            'H' => 16,
+            'I' => 20,
+            'J' => 7,
+            'K' => 36,
+            'L' => 11,
+            'M' => 22,
         ]);
 
         $spreadsheet->setActiveSheetIndex(0);
@@ -575,8 +658,8 @@ class CatalogAuditExcelService
 
     /**
      * Toma el MISMO Excel General subido (conservando todas sus hojas, columnas y los colores
-     * de estado de Vania en DETALLES) y agrega 3 columnas de auditoría de Fichas Técnicas
-     * resaltando las filas observadas para que Vania pueda corregirlas directo en su archivo.
+     * de estado en DETALLES) y agrega 3 columnas de auditoría de Fichas Técnicas
+     * resaltando las filas observadas para que sea verificado.
      */
     public function annotateExcelGeneralForCatalogAudit(string $filePath): Spreadsheet
     {
@@ -690,7 +773,7 @@ class CatalogAuditExcelService
 
             $worksheet->setCellValue("{$fichaLetter}{$headerRow}", 'FICHA_ERP_DETECTADA');
             $worksheet->setCellValue("{$estadoLetter}{$headerRow}", 'ESTADO_AUDITORIA_FICHA');
-            $worksheet->setCellValue("{$obsLetter}{$headerRow}", 'OBSERVACION_PARA_VANIA');
+            $worksheet->setCellValue("{$obsLetter}{$headerRow}", 'OBSERVACIONES');
 
             $worksheet->getStyle("{$fichaLetter}{$headerRow}:{$obsLetter}{$headerRow}")->applyFromArray([
                 'font' => ['bold' => true, 'color' => ['rgb' => self::COLOR_HEADER_FG], 'size' => 10],
@@ -747,7 +830,7 @@ class CatalogAuditExcelService
                     : null;
 
                 if ($matchedProduct) {
-                    $fichaLabel = "#{$matchedProduct->id} ".trim(($matchedProduct->brand?->name ? $matchedProduct->brand->name.' ' : '').$matchedProduct->model_name);
+                    $fichaLabel = "#{$matchedProduct->id} " . trim(($matchedProduct->brand?->name ? $matchedProduct->brand->name . ' ' : '') . $matchedProduct->model_name);
 
                     if (! empty($ambiguousProductIds[$matchedProduct->id])) {
                         $variants = implode(', ', array_slice($ambiguousProductIds[$matchedProduct->id], 0, 3));
@@ -787,7 +870,7 @@ class CatalogAuditExcelService
                 ]);
 
                 // Si es CORREGIR o REVISAR, resaltar toda la fila original EXCEPTO la columna DETALLES
-                // para preservar el código de colores de estado de Vania.
+                // para preservar el código de colores de estado.
                 if (in_array($estado, ['CORREGIR', 'REVISAR'], true)) {
                     for ($c = 1; $c <= $maxColIndex; $c++) {
                         if ($detailsCol !== null && $c === $detailsCol) {
@@ -862,7 +945,7 @@ class CatalogAuditExcelService
         $legendStart = $sRow + 2;
         $summarySheet->fromArray([
             ['LEYENDA DE COLORES (los colores de estado en columna DETALLES se mantienen intactos)', ''],
-            ['CORREGIR (Rojo)', 'Vania debe revisar el equipo físico con su serial y corregir el MODELO o MARCA en la fila.'],
+            ['CORREGIR (Rojo)', 'Se debe revisar el equipo físico con su serial y corregir el MODELO o MARCA en la fila.'],
             ['REVISAR (Amarillo)', 'Confirmar generación/versión exacta del modelo o validar la unificación sugerida.'],
             ['NUEVO (Celeste)', 'Modelo limpio que aún no existe en el ERP; se creará al importar Fichas Técnicas.'],
             ['OK (Verde)', 'Coincide exactamente con una Ficha Técnica existente en el ERP.'],
@@ -875,7 +958,12 @@ class CatalogAuditExcelService
         $this->styleDataRow($summarySheet, $legendStart + 4, 2, self::COLOR_OK);
 
         $this->setColumnWidths($summarySheet, [
-            'A' => 24, 'B' => 22, 'C' => 22, 'D' => 20, 'E' => 16, 'F' => 16,
+            'A' => 24,
+            'B' => 22,
+            'C' => 22,
+            'D' => 20,
+            'E' => 16,
+            'F' => 16,
         ]);
 
         $spreadsheet->setActiveSheetIndex(0);
@@ -886,7 +974,7 @@ class CatalogAuditExcelService
     private function readCellPlain($worksheet, int $colIndex, int $row): string
     {
         $colLetter = Coordinate::stringFromColumnIndex($colIndex);
-        $val = $worksheet->getCell($colLetter.$row)->getValue();
+        $val = $worksheet->getCell($colLetter . $row)->getValue();
         if ($val instanceof RichText) {
             $val = $val->getPlainText();
         }
@@ -919,7 +1007,7 @@ class CatalogAuditExcelService
         $m = trim(preg_replace('/\s+/', ' ', $modelRaw));
         $b = trim($brandRaw);
         if ($b !== '') {
-            $m = preg_replace('/^'.preg_quote($b, '/').'[\s\-_]+/i', '', $m);
+            $m = preg_replace('/^' . preg_quote($b, '/') . '[\s\-_]+/i', '', $m);
         }
         $m = preg_replace('/\b(GEN|GENERACION|LATE|MID|EARLY|A)(\d+)/i', '$1 $2', $m);
 
@@ -934,7 +1022,7 @@ class CatalogAuditExcelService
         sort($tokens);
         $brandKey = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '', $brandRaw)));
 
-        return ($brandKey ?: 'GENERIC').'::'.implode(' ', $tokens);
+        return ($brandKey ?: 'GENERIC') . '::' . implode(' ', $tokens);
     }
 
     private function findProductMatch(string $cleanedModel, string $rawBrand, $dbProducts): ?Product

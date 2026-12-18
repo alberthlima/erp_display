@@ -22,6 +22,10 @@ class Transfer extends Model
         'shipped_at',
         'received_at',
         'notes',
+        'carrier_name',
+        'tracking_number',
+        'packages_count',
+        'shipping_notes',
     ];
 
     protected function casts(): array

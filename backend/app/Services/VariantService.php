@@ -21,7 +21,15 @@ class VariantService
 
         foreach (ProductVariant::COLUMN_KEYS as $key) {
             $value = $data[$key] ?? null;
-            $value = is_string($value) ? trim($value) : $value;
+            $value = is_string($value) ? trim(preg_replace('/\s+/', ' ', $value)) : $value;
+            if ($key === 'cpu' && is_string($value) && $value !== '') {
+                $value = $this->normalizeCpu($value);
+            }
+            if ($key === 'gpu' && is_string($value) && $value !== '') {
+                if (in_array(mb_strtolower($value), ['integrado', 'integrada'], true)) {
+                    $value = 'Integrada';
+                }
+            }
             $clean[$key] = ($value === '' || $value === null) ? null : $value;
         }
 
@@ -114,6 +122,19 @@ class VariantService
         }
 
         $variant->unsetRelation('prices');
+    }
+
+    /**
+     * Normaliza nomenclaturas equivalentes de CPU (ej. "Core i7 11va" -> "I7 11VA")
+     * para evitar variantes duplicadas por diferencias de escritura en testing.
+     */
+    private function normalizeCpu(string $cpu): string
+    {
+        if (preg_match('/^(?:intel\s+)?(?:core\s+)?(i[3579])\s+(\d{1,2}(?:ta|va|ma|da|ra|na|vo|mo|to)?)$/i', $cpu, $m)) {
+            return strtoupper($m[1].' '.$m[2]);
+        }
+
+        return $cpu;
     }
 
     /**

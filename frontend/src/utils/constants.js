@@ -86,13 +86,6 @@ export const PERMISOS = [
     ],
   },
   {
-    name: 'Control de Calidad',
-    permisos: [
-      { name: 'Listado', permiso: 'listar_testing' },
-      { name: 'Aprobar/Rechazar', permiso: 'aprobar_testing' },
-    ],
-  },
-  {
     name: 'Inventario Físico',
     permisos: [
       { name: 'Listado', permiso: 'listar_inventario' },
@@ -107,10 +100,31 @@ export const PERMISOS = [
     ],
   },
   {
-    name: 'Salidas y Ventas',
+    name: 'Ventas / POS',
+    permisos: [
+      { name: 'Listado y POS', permiso: 'listar_ventas' },
+      { name: 'Registrar Venta', permiso: 'registrar_ventas' },
+      { name: 'Anular Venta', permiso: 'anular_ventas' },
+    ],
+  },
+  {
+    name: 'Salidas Físicas',
     permisos: [
       { name: 'Listado', permiso: 'listar_salidas' },
       { name: 'Registrar', permiso: 'registrar_salidas' },
+    ],
+  },
+  {
+    name: 'Correcciones Definitivas (Gerencia)',
+    permisos: [
+      { name: 'Solicitar Corrección', permiso: 'solicitar_correcciones' },
+      { name: 'Autorizar / Ejecutar (Exclusivo Gerencia)', permiso: 'aprobar_correcciones' },
+    ],
+  },
+  {
+    name: 'Costos y Adquisiciones',
+    permisos: [
+      { name: 'Ver Costos de Compra', permiso: 'ver_costos' },
     ],
   },
   {

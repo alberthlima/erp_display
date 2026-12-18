@@ -7,6 +7,20 @@ export default [
   },
 
   // ==========================================
+  // VENTAS / POS
+  // ==========================================
+  {
+    heading: 'Ventas',
+    permissions: ['listar_ventas'],
+  },
+  {
+    title: 'Punto de Venta (POS)',
+    to: { name: 'ventas' },
+    permission: 'listar_ventas',
+    icon: { icon: 'ri-shopping-bag-3-line' },
+  },
+
+  // ==========================================
   // CATÁLOGO
   // ==========================================
   {
@@ -96,7 +110,7 @@ export default [
     icon: { icon: 'ri-store-2-line' },
   },
   {
-    title: 'Roles',
+    title: 'Roles y Permisos',
     to: { name: 'roles-permisos' },
     permission: 'listar_rol',
     icon: { icon: 'ri-shield-user-line' },
@@ -106,11 +120,5 @@ export default [
     to: { name: 'usuarios' },
     permission: 'listar_usuario',
     icon: { icon: 'ri-user-settings-line' },
-  },
-  {
-    title: 'Permisos',
-    to: { name: 'roles-permisos' },
-    permission: 'listar_rol',
-    icon: { icon: 'ri-lock-password-line' },
   },
 ]

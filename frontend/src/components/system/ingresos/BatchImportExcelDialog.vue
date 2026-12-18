@@ -374,7 +374,7 @@ const closeDialog = () => {
 
       <!-- PASO 2: REVISIÓN DE CANTIDAD CALCULADA Y HOMOLOGACIÓN DE FICHAS -->
       <template v-else>
-        <div class="d-flex flex-wrap align-center justify-space-between gap-3 mb-4">
+        <div class="d-flex flex-wrap align-center justify-space-between gap-3 mb-4 pe-10">
           <div>
             <h4 class="text-h5 font-weight-bold d-flex align-center gap-2 mb-1">
               <VIcon icon="ri-file-check-line" color="success" />
@@ -451,7 +451,7 @@ const closeDialog = () => {
                 <th style="width: 240px;">MODELO EN EXCEL</th>
                 <th style="min-width: 280px;">FICHA TÉCNICA DEL CATÁLOGO *</th>
                 <th class="text-center" style="width: 120px;">CANTIDAD</th>
-                <th class="text-center" style="width: 140px;">ACCIÓN</th>
+                <th class="text-center" style="width: 170px;">ACCIÓN</th>
               </tr>
             </thead>
             <tbody>
@@ -518,11 +518,12 @@ const closeDialog = () => {
                     mandatory
                     density="compact"
                     variant="outlined"
+                    class="flex-nowrap"
                   >
-                    <VBtn value="IMPORT" size="x-small" color="success">
+                    <VBtn value="IMPORT" size="small" color="success" class="px-3 text-none" min-width="76">
                       Importar
                     </VBtn>
-                    <VBtn value="SKIP" size="x-small" color="secondary">
+                    <VBtn value="SKIP" size="small" color="secondary" class="px-3 text-none" min-width="68">
                       Omitir
                     </VBtn>
                   </VBtnToggle>
