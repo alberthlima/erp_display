@@ -37,7 +37,11 @@ class BatchExcelImportService
         $sheetsProcessed = [];
         $seenInFile = [];
 
-        foreach ($spreadsheet->getSheetNames() as $sheetName) {
+        $allSheetNames = $spreadsheet->getSheetNames();
+        foreach ($allSheetNames as $sheetName) {
+            if (count($allSheetNames) > 1 && preg_match('/^(RESUMEN|SUMMARY|TOTALES?)/i', trim($sheetName))) {
+                continue;
+            }
             $worksheet = $spreadsheet->getSheetByName($sheetName);
             if (! $worksheet) {
                 continue;
@@ -109,8 +113,15 @@ class BatchExcelImportService
                     }
                 }
 
-                // Ignorar filas vacías o filas de totales / pie de manifiesto (ej. NJ TOTAL, Shipping Method, Customer Account)
+                // Ignorar filas vacías o filas de totales / pie de manifiesto (ej. NJ TOTAL, TOTAL DE EQUIPOS CON SERIE)
+                $colAText = strtoupper(trim($this->cellStr($worksheet, 1, $row)));
+                if (preg_match('/^(TOTAL|SUBTOTAL)\b/i', $colAText)) {
+                    continue;
+                }
                 if ($rawModel === '' && $rawSerial === '') {
+                    continue;
+                }
+                if ($rawModel === '' && is_numeric($rawSerial) && strlen($rawSerial) <= 5) {
                     continue;
                 }
                 if ($this->isFooterOrTotalRow($rawModel, $rawSerial)) {

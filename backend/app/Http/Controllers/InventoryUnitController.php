@@ -479,6 +479,8 @@ class InventoryUnitController extends Controller
             'cost' => $unit->cost,
             'is_approved' => (bool) $unit->is_approved,
             'tested_at' => $unit->tested_at?->format('d/m/Y H:i'),
+            'testing_started_at' => $unit->testing_started_at?->format('d/m/Y H:i:s'),
+            'testing_duration_seconds' => $unit->testing_duration_seconds,
             'approved_at' => $unit->approved_at?->format('d/m/Y H:i'),
 
             // Coberturas de garantía calculadas

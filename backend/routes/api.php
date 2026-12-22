@@ -4,6 +4,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BranchController;
 use App\Http\Controllers\BrandController;
 use App\Http\Controllers\CategoryController;
+use App\Http\Controllers\CorrectionRequestController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\InventoryBatchController;
 use App\Http\Controllers\InventoryExitController;
@@ -14,6 +15,7 @@ use App\Http\Controllers\ProductImportController;
 use App\Http\Controllers\ProductVariantController;
 use App\Http\Controllers\SaleController;
 use App\Http\Controllers\TransferController;
+use App\Http\Controllers\UnitPhotoController;
 use App\Http\Controllers\VariantPriceController;
 use App\Http\Controllers\WarrantyRuleController;
 use App\Http\Controllers\Roles\RoleController;
@@ -130,7 +132,9 @@ Route::middleware('auth:api')->group(function () {
     Route::get('inventory-units', [InventoryUnitController::class, 'index'])->middleware('permission:listar_inventario,api');
     Route::get('inventory-units/{inventory_unit}', [InventoryUnitController::class, 'show'])->middleware('permission:listar_inventario,api');
     Route::get('inventory-units/{inventory_unit}/movements', [InventoryUnitController::class, 'movements'])->middleware('permission:listar_inventario,api');
-    Route::patch('inventory-units/{inventory_unit}/serial', [InventoryUnitController::class, 'correctSerial'])->middleware('permission:editar_lotes,api');
+    Route::get('inventory-units/{inventory_unit}/photos', [UnitPhotoController::class, 'index'])->middleware('permission:listar_inventario|listar_testing,api');
+    Route::post('inventory-units/{inventory_unit}/photos', [UnitPhotoController::class, 'store'])->middleware('permission:registrar_testing|registrar_lotes|editar_lotes,api');
+    Route::patch('inventory-units/{inventory_unit}/serial', [InventoryUnitController::class, 'correctSerial'])->middleware('permission:aprobar_correcciones,api');
 
     // Lotes / ingresos de mercaderia
     Route::get('inventory-batches', [InventoryBatchController::class, 'index'])->middleware('permission:listar_lotes,api');
@@ -149,6 +153,7 @@ Route::middleware('auth:api')->group(function () {
     Route::post('transfers/{transfer}/ship', [TransferController::class, 'ship'])->middleware('permission:registrar_traspasos,api');
     Route::post('transfers/{transfer}/receive', [TransferController::class, 'receive'])->middleware('permission:recibir_traspasos,api');
     Route::post('transfers/{transfer}/cancel', [TransferController::class, 'cancel'])->middleware('permission:registrar_traspasos,api');
+    Route::patch('transfers/{transfer}/shipping', [TransferController::class, 'updateShipping'])->middleware('permission:registrar_traspasos|recibir_traspasos,api');
 
     // Salidas fisicas (ventas, bajas, donantes, garantias, uso interno)
     Route::get('inventory-exits', [InventoryExitController::class, 'index'])->middleware('permission:listar_salidas,api');
@@ -163,4 +168,10 @@ Route::middleware('auth:api')->group(function () {
     Route::post('sales', [SaleController::class, 'store'])->middleware('permission:registrar_ventas,api');
     Route::get('sales/{sale}', [SaleController::class, 'show'])->middleware('permission:listar_ventas,api');
     Route::post('sales/{sale}/cancel', [SaleController::class, 'cancel'])->middleware('permission:anular_ventas,api');
+
+    // Bandeja de Solicitudes de Correccion Definitiva (Autorizacion exclusiva Gerencia General)
+    Route::get('correction-requests', [CorrectionRequestController::class, 'index'])->middleware('permission:solicitar_correcciones|aprobar_correcciones,api');
+    Route::post('correction-requests', [CorrectionRequestController::class, 'store'])->middleware('permission:solicitar_correcciones|aprobar_correcciones,api');
+    Route::post('correction-requests/{correction_request}/approve', [CorrectionRequestController::class, 'approve'])->middleware('permission:aprobar_correcciones,api');
+    Route::post('correction-requests/{correction_request}/reject', [CorrectionRequestController::class, 'reject'])->middleware('permission:aprobar_correcciones,api');
 });

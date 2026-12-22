@@ -51,6 +51,71 @@ const onModelNameInput = (val) => {
   model_name.value = upper;
 };
 
+const buildSkuFromBrandAndModel = (model, brandId) => {
+  if (!model) return "";
+  const brand = availableBrands.value.find((b) => b.id === brandId);
+  const brandPrefix = brand
+    ? brand.name
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "")
+        .substring(0, 4) + "-"
+    : "";
+  const modelPart = model
+    .toUpperCase()
+    .trim()
+    .replace(/[^A-Z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return `${brandPrefix}${modelPart}`.substring(0, 50);
+};
+
+const buildSlugFromModel = (model) => {
+  if (!model) return "";
+  return model
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .substring(0, 180);
+};
+
+const regenerateSkuAndSlug = () => {
+  if (!model_name.value || !model_name.value.trim()) {
+    toast.showWarning(
+      "Escribe primero el nombre del modelo para regenerar SKU y Slug",
+      "Regenerar Código",
+    );
+    return;
+  }
+  sku_base.value = buildSkuFromBrandAndModel(model_name.value, brand_id.value);
+  slug.value = buildSlugFromModel(model_name.value);
+  toast.showSuccess(
+    `SKU (${sku_base.value}) y Slug (${slug.value}) actualizados desde el modelo.`,
+    "Códigos Regenerados",
+  );
+};
+
+const onSkuBaseInput = (val) => {
+  sku_base.value = val
+    ? val
+        .toUpperCase()
+        .replace(/[^A-Z0-9\-_]/g, "-")
+        .replace(/-{2,}/g, "-")
+        .substring(0, 50)
+    : "";
+};
+
+const onSlugInput = (val) => {
+  slug.value = val
+    ? val
+        .toLowerCase()
+        .replace(/[^a-z0-9-]/g, "-")
+        .replace(/-{2,}/g, "-")
+        .substring(0, 180)
+    : "";
+};
+
 // Galería de fotos (separada: existentes en servidor vs nuevas locales)
 const MAX_GALLERY_PHOTOS = 4;
 const existingGalleryUrls = ref([]);
@@ -540,7 +605,7 @@ const dialogVisibleUpdate = (val) => {
             </VCol>
 
             <!-- 2. Identificación del Modelo y Asistente IA -->
-            <VCol cols="12" sm="8">
+            <VCol cols="12">
               <VTextField
                 v-model="model_name"
                 label="Modelo Master (Único) *"
@@ -565,16 +630,40 @@ const dialogVisibleUpdate = (val) => {
               </VTextField>
             </VCol>
 
-            <VCol cols="12" sm="4">
+            <VCol cols="12" sm="6">
               <VTextField
                 :model-value="sku_base"
-                label="SKU Base (Autogenerado)"
-                readonly
-                variant="filled"
+                label="SKU Base"
                 density="compact"
                 prepend-inner-icon="ri-barcode-line"
-                hint="Código interno generado automáticamente"
+                hint="Editable o regenerable desde Marca + Modelo"
                 persistent-hint
+                @update:model-value="onSkuBaseInput"
+              >
+                <template #append-inner>
+                  <VBtn
+                    icon
+                    size="x-small"
+                    variant="text"
+                    color="primary"
+                    title="Regenerar SKU Base y Slug desde Marca y Modelo actual"
+                    @click="regenerateSkuAndSlug"
+                  >
+                    <VIcon icon="ri-refresh-line" size="18" />
+                  </VBtn>
+                </template>
+              </VTextField>
+            </VCol>
+
+            <VCol cols="12" sm="6">
+              <VTextField
+                :model-value="slug"
+                label="Slug (Identificador único)"
+                density="compact"
+                prepend-inner-icon="ri-link-m"
+                hint="Identificador URL / catálogo (se actualiza con 🔄)"
+                persistent-hint
+                @update:model-value="onSlugInput"
               />
             </VCol>
 

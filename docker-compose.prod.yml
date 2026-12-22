@@ -1,0 +1,45 @@
+services:
+  erp_backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: erp_display_backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      PHP_CLI_SERVER_WORKERS: 4
+    volumes:
+      - ./backend/storage:/var/www/html/storage
+    networks:
+      - erp_net
+      - postgres_net
+    command: >
+      sh -c "php artisan storage:link --force &&
+             php artisan config:cache &&
+             php artisan route:cache &&
+             php artisan serve --host=0.0.0.0 --port=8000"
+
+  erp_frontend:
+    build:
+      context: ./frontend
+      dockerfile: prod.Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    container_name: erp_display_frontend
+    restart: unless-stopped
+    depends_on:
+      - erp_backend
+    ports:
+      - "8080:80"
+    networks:
+      - erp_net
+
+networks:
+  erp_net:
+    driver: bridge
+  # IMPORTANTE: Reemplaza 'postgres_network_name' por el nombre real de la red Docker
+  # donde corre tu PostgreSQL en Contabo (revísalo con: docker network ls)
+  postgres_net:
+    external: true
+    name: ${POSTGRES_DOCKER_NETWORK:-docker-databases_default}

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Category;
+use App\Models\PriceAuditLog;
 use App\Models\Product;
 use App\Models\VariantPrice;
 use App\Services\VariantService;
@@ -54,9 +55,26 @@ class VariantPriceController extends Controller
         }
 
         DB::transaction(function () use ($product, $data, $currency) {
-            $product->variants()->whereIn('id', collect($data['prices'])->pluck('variant_id'))->get()
-                ->each(function ($variant) use ($data, $currency) {
+            $product->variants()->with('prices')->whereIn('id', collect($data['prices'])->pluck('variant_id'))->get()
+                ->each(function ($variant) use ($product, $data, $currency) {
                     $rows = collect($data['prices'])->where('variant_id', $variant->id)->values()->all();
+                    foreach ($rows as $row) {
+                        $rowCurrency = strtoupper((string) ($row['currency'] ?? $currency));
+                        $oldPrice = $variant->priceForGrade($row['grade'], $rowCurrency);
+                        $newPrice = round((float) $row['price'], 2);
+                        if ($oldPrice === null || abs((float) $oldPrice - $newPrice) > 0.001) {
+                            PriceAuditLog::create([
+                                'product_id' => $product->id,
+                                'variant_id' => $variant->id,
+                                'grade' => $row['grade'],
+                                'currency' => $rowCurrency,
+                                'old_price' => $oldPrice,
+                                'new_price' => $newPrice,
+                                'user_id' => auth()->id(),
+                                'reason' => 'Actualización de tarifario',
+                            ]);
+                        }
+                    }
                     $this->variants->syncPrices($variant, $rows, $currency);
                 });
         });
@@ -143,6 +161,23 @@ class VariantPriceController extends Controller
                     ),
                 ];
             }),
+            'recent_audit' => PriceAuditLog::query()
+                ->with(['user:id,name,surname', 'variant:id,sku'])
+                ->where('product_id', $product->id)
+                ->where('currency', $currency)
+                ->latest('id')
+                ->limit(15)
+                ->get()
+                ->map(fn (PriceAuditLog $log) => [
+                    'id' => $log->id,
+                    'variant_sku' => $log->variant?->sku,
+                    'grade' => $log->grade,
+                    'currency' => $log->currency,
+                    'old_price' => $log->old_price,
+                    'new_price' => $log->new_price,
+                    'user_name' => $log->user ? trim($log->user->name . ' ' . ($log->user->surname ?? '')) : 'Sistema',
+                    'created_at' => $log->created_at?->format('d/m/Y H:i'),
+                ]),
         ];
     }
 }

@@ -127,6 +127,11 @@ class TestingController extends Controller
             $unit ??= new InventoryUnit(['serial' => $serial]);
 
             $readyForSale = in_array($data['status'], ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'], true);
+            $startedAt = ! empty($data['testing_started_at'])
+                ? \Illuminate\Support\Carbon::parse($data['testing_started_at'])
+                : ($unit->testing_started_at ?? now());
+            $finishedAt = now();
+            $durationSeconds = max(1, (int) $startedAt->diffInSeconds($finishedAt));
 
             $unit->fill([
                 'product_id' => $product->id,
@@ -139,9 +144,12 @@ class TestingController extends Controller
                 'battery_health' => $data['battery_health'] ?? null,
                 'battery_cycles' => $data['battery_cycles'] ?? null,
                 'tested_by' => auth()->id(),
-                'tested_at' => now(),
+                'assigned_to' => $unit->assigned_to ?: auth()->id(),
+                'tested_at' => $finishedAt,
+                'testing_started_at' => $startedAt,
+                'testing_duration_seconds' => $durationSeconds,
                 'approved_by' => $readyForSale ? auth()->id() : null,
-                'approved_at' => $readyForSale ? now() : null,
+                'approved_at' => $readyForSale ? $finishedAt : null,
                 'is_approved' => $readyForSale,
             ]);
 

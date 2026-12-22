@@ -1,41 +1,34 @@
-# Use the official Node.js image as the base image
-FROM node:18 as builder
+# Build stage
+FROM node:20-alpine AS builder
 
-# Set the working directory in the container
 WORKDIR /app
 
-# Copy package.json and yarn.lock to the container
+ARG VITE_API_BASE_URL=/api
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+
 COPY package.json yarn.lock* package-lock.json* pnpm-lock.yaml* ./
 
-# Copy the rest of the application code
+RUN \
+  if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile; \
+  elif [ -f package-lock.json ]; then npm ci; \
+  elif [ -f yarn.lock ]; then yarn --frozen-lockfile; \
+  else npm install; \
+  fi
+
 COPY . .
 
 RUN \
-  if [ -f yarn.lock ]; then yarn --frozen-lockfile; \
-  elif [ -f package-lock.json ]; then npm i; \
-  elif [ -f pnpm-lock.yaml ]; then yarn global add pnpm && pnpm i --frozen-lockfile; \
-  else echo "Lockfile not found." && exit 1; \
-  fi
-
-# Build vue.js based on the preferred package manager
-RUN \
-  if [ -f yarn.lock ]; then yarn build; \
+  if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm run build; \
   elif [ -f package-lock.json ]; then npm run build; \
-  elif [ -f pnpm-lock.yaml ]; then pnpm run build; \
   else yarn build; \
   fi
 
-# Use Nginx as the production server
+# Production stage
 FROM nginx:stable-alpine
 
-# Copy the custom Nginx configuration file
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-
-# Copy the built Vue.js files to the Nginx web server directory
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Expose port 80 for Nginx
 EXPOSE 80
 
-# Start Nginx when the container runs
 CMD ["nginx", "-g", "daemon off;"]

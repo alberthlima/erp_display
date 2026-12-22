@@ -61,6 +61,7 @@ class InitialInventoryImportService
         $totalDuplicateSerials = 0;
         $totalMissingSerials = 0;
         $totalSlashAliases = 0;
+        $totalSkippedExited = 0;
 
         foreach ($spreadsheet->getSheetNames() as $sheetName) {
             $worksheet = $spreadsheet->getSheetByName($sheetName);
@@ -131,6 +132,22 @@ class InitialInventoryImportService
                 $rawLocation = $cols['location'] !== null ? $this->cellStr($worksheet, $cols['location'], $row) : '';
                 $rawStatusOverride = $cols['status_override'] !== null ? strtoupper(trim($this->cellStr($worksheet, $cols['status_override'], $row))) : '';
                 $colATag = strtoupper(trim($this->cellStr($worksheet, 1, $row)));
+
+                // Omitir automáticamente filas ya vendidas o salidas por garantía en hojas de stock activo
+                if ($this->isExitedRowStatus($rawStatusOverride)) {
+                    $totalSkippedExited++;
+                    if (count($sampleWarnings) < 60) {
+                        $sampleWarnings[] = [
+                            'type' => 'SKIPPED_EXITED',
+                            'sheet' => $sheetName,
+                            'row' => $row,
+                            'model' => $rawModel,
+                            'serial' => $rawSerial ?: '(vacío)',
+                            'message' => "Fila omitida automáticamente por estado '{$rawStatusOverride}' (equipo ya salido)",
+                        ];
+                    }
+                    continue;
+                }
 
                 // Color de fondo en columna DETALLES (mapeo oficial de colores de estados)
                 $cellColorRgb = $cols['details'] !== null
@@ -437,6 +454,7 @@ class InitialInventoryImportService
                 'total_duplicate_serials' => $totalDuplicateSerials,
                 'total_missing_serials' => $totalMissingSerials,
                 'total_slash_aliases' => $totalSlashAliases,
+                'total_skipped_exited' => $totalSkippedExited,
                 'total_model_groups' => count($groupList),
                 'total_variant_groups' => count($variantList),
                 'possible_duplicate_variants' => count(array_filter($variantList, fn($v) => $v['possible_duplicate'])),
@@ -932,6 +950,15 @@ class InitialInventoryImportService
         return $dbBranches->firstWhere('type', 'warehouse') ?? $dbBranches->first();
     }
 
+    private function isExitedRowStatus(string $raw): bool
+    {
+        if ($raw === '') {
+            return false;
+        }
+
+        return (bool) preg_match('/^(VENDID[OA]S?|S\.\s*GARANT[IÍ]A|SALIDA\s*(DE\s*|POR\s*)?GARANT[IÍ]A|BAJA|DEVUELT[OA])$/iu', $raw);
+    }
+
     private function normalizeExplicitStatus(string $raw): ?string
     {
         $allowed = [
@@ -1018,8 +1045,9 @@ class InitialInventoryImportService
      */
     private function parseSerial(string $raw): array
     {
-        // Tomar primera línea si viene con salto de línea
+        // Tomar primera línea si viene con salto de línea y limpiar puntuación final accidental (ej. "1BW97H2.")
         $firstLine = trim(preg_split('/\r\n|\r|\n/', $raw)[0] ?? '');
+        $firstLine = rtrim($firstLine, " \t.,;:");
         $upper = strtoupper(preg_replace('/\s+/', ' ', $firstLine));
 
         $invalidLiterals = [
@@ -1377,6 +1405,22 @@ class InitialInventoryImportService
                 $rawLocation = $cols['location'] !== null ? $this->cellStr($worksheet, $cols['location'], $row) : '';
                 $rawStatusOverride = $cols['status_override'] !== null ? strtoupper(trim($this->cellStr($worksheet, $cols['status_override'], $row))) : '';
                 $colATag = strtoupper(trim($this->cellStr($worksheet, 1, $row)));
+
+                // Omitir automáticamente filas ya vendidas o salidas por garantía en hojas de stock activo
+                if ($this->isExitedRowStatus($rawStatusOverride)) {
+                    $totalSkippedExited++;
+                    if (count($sampleWarnings) < 60) {
+                        $sampleWarnings[] = [
+                            'type' => 'SKIPPED_EXITED',
+                            'sheet' => $sheetName,
+                            'row' => $row,
+                            'model' => $rawModel,
+                            'serial' => $rawSerial ?: '(vacío)',
+                            'message' => "Fila omitida automáticamente por estado '{$rawStatusOverride}' (equipo ya salido)",
+                        ];
+                    }
+                    continue;
+                }
 
                 $cellColorRgb = $cols['details'] !== null
                     ? $this->getCellFillRgb($worksheet, $cols['details'], $row)

@@ -65,6 +65,10 @@ class TransferController extends Controller
             'unit_ids' => ['required', 'array', 'min:1'],
             'unit_ids.*' => ['required', 'integer', 'exists:inventory_units,id'],
             'notes' => ['sometimes', 'nullable', 'string'],
+            'carrier_name' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'tracking_number' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'packages_count' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:999'],
+            'shipping_notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'dispatch_now' => ['sometimes', 'boolean'],
         ]);
 
@@ -89,6 +93,10 @@ class TransferController extends Controller
                 'status' => $dispatchNow ? 'EN_TRANSITO' : 'BORRADOR',
                 'shipped_at' => $dispatchNow ? now() : null,
                 'notes' => $data['notes'] ?? null,
+                'carrier_name' => $data['carrier_name'] ?? null,
+                'tracking_number' => $data['tracking_number'] ?? null,
+                'packages_count' => $data['packages_count'] ?? null,
+                'shipping_notes' => $data['shipping_notes'] ?? null,
             ]);
 
             foreach ($units as $unit) {
@@ -124,6 +132,26 @@ class TransferController extends Controller
                 'data' => $transfer,
             ], 201);
         });
+    }
+
+    /**
+     * Actualizar datos de transporte / guía de despacho (Vania / Isabel).
+     */
+    public function updateShipping(Request $request, Transfer $transfer): JsonResponse
+    {
+        $data = $request->validate([
+            'carrier_name' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'tracking_number' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'packages_count' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:999'],
+            'shipping_notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
+        ]);
+
+        $transfer->update($data);
+
+        return response()->json([
+            'message' => 'Datos de envío y guía actualizados correctamente.',
+            'data' => $transfer->fresh(['fromBranch', 'toBranch', 'creator', 'receiver', 'items.inventoryUnit.product.brand']),
+        ]);
     }
 
     /**

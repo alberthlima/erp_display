@@ -48,6 +48,7 @@ class ProcessTestingRequest extends FormRequest
             'details' => ['nullable', 'string'],
             'battery_health' => ['nullable', 'integer', 'min:0', 'max:100'],
             'battery_cycles' => ['nullable', 'integer', 'min:0'],
+            'testing_started_at' => ['nullable', 'date'],
         ], $this->variantRules($category));
     }
 }

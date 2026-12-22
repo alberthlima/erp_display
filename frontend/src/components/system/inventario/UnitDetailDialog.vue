@@ -44,14 +44,76 @@ const canApprove = computed(() => {
   );
 });
 
-const canCorrectSerial = computed(() => {
+const canApproveCorrections = computed(() => {
   const user = currentUser.value;
   if (!user) return false;
   return (
     user.role?.name === "Super-Admin" ||
-    (user.permissions || []).includes("editar_lotes")
+    user.role?.name === "Gerencia General" ||
+    (user.permissions || []).includes("aprobar_correcciones")
   );
 });
+
+const canRequestCorrections = computed(() => {
+  const user = currentUser.value;
+  if (!user) return false;
+  return (user.permissions || []).includes("solicitar_correcciones");
+});
+
+const canCorrectSerial = computed(
+  () => canApproveCorrections.value || canRequestCorrections.value,
+);
+
+const formatDuration = (seconds) => {
+  if (!seconds || seconds <= 0) return "N/A";
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+};
+
+const unitPhotos = ref([]);
+const isUploadingPhoto = ref(false);
+const photoInputRef = ref(null);
+
+const loadUnitPhotos = async () => {
+  if (!props.unit?.id) return;
+  try {
+    const res = await $api(`/inventory-units/${props.unit.id}/photos`, { method: "GET" });
+    unitPhotos.value = Array.isArray(res?.data) ? res.data : [];
+  } catch {
+    unitPhotos.value = [];
+  }
+};
+
+const handlePhotoUpload = async (event) => {
+  const file = event?.target?.files?.[0];
+  if (!file || !props.unit?.id) return;
+  try {
+    isUploadingPhoto.value = true;
+    const fd = new FormData();
+    fd.append("photo", file);
+    fd.append("stage", "TESTEO");
+    await $api(`/inventory-units/${props.unit.id}/photos`, {
+      method: "POST",
+      body: fd,
+    });
+    toast.showSuccess("Fotografía adjuntada al equipo", "Foto Guardada");
+    await loadUnitPhotos();
+  } catch (error) {
+    toast.showError(error?._data?.message || "No se pudo subir la fotografía", "Error");
+  } finally {
+    isUploadingPhoto.value = false;
+    if (event?.target) event.target.value = "";
+  }
+};
+
+watch(
+  () => [props.isDialogVisible, props.unit?.id],
+  ([open, id]) => {
+    if (open && id) loadUnitPhotos();
+  },
+  { immediate: true },
+);
 
 const openCorrectSerialDialog = () => {
   newSerialInput.value = "";
@@ -66,22 +128,39 @@ const submitSerialCorrection = async () => {
   }
   try {
     isCorrectingSerial.value = true;
-    const response = await $api(`/inventory-units/${props.unit.id}/serial`, {
-      method: "PATCH",
-      body: {
-        new_serial: newSerialInput.value.trim().toUpperCase(),
-        reason: serialReasonInput.value.trim(),
-        save_old_as_alias: saveOldAsAlias.value,
-      },
-    });
-    toast.showSuccess(response?.message || "Serial corregido correctamente", "Corrección Auditada");
-    correctSerialDialog.value = false;
-    emit("unitUpdated", response?.data || null);
-    if (typeof loadMovements === "function") {
-      loadMovements();
+    if (canApproveCorrections.value) {
+      const response = await $api(`/inventory-units/${props.unit.id}/serial`, {
+        method: "PATCH",
+        body: {
+          new_serial: newSerialInput.value.trim().toUpperCase(),
+          reason: serialReasonInput.value.trim(),
+          save_old_as_alias: saveOldAsAlias.value,
+        },
+      });
+      toast.showSuccess(response?.message || "Serial corregido correctamente", "Corrección Auditada");
+      correctSerialDialog.value = false;
+      emit("unitUpdated", response?.data || null);
+      if (typeof loadAuditHistory === "function") {
+        loadAuditHistory();
+      }
+    } else {
+      const response = await $api("/correction-requests", {
+        method: "POST",
+        body: {
+          type: "CORRECCION_SERIAL",
+          inventory_unit_id: props.unit.id,
+          new_value: newSerialInput.value.trim().toUpperCase(),
+          reason: serialReasonInput.value.trim(),
+        },
+      });
+      toast.showSuccess(
+        response?.message || "Solicitud enviada a Gerencia General para autorización",
+        "Solicitud Enviada",
+      );
+      correctSerialDialog.value = false;
     }
   } catch (error) {
-    toast.showError(error?._data?.message || "No se pudo corregir el serial", "Error");
+    toast.showError(error?._data?.message || "No se pudo procesar la corrección", "Error");
   } finally {
     isCorrectingSerial.value = false;
   }
@@ -461,11 +540,11 @@ const getMovementBadge = (type) => {
             v-if="canCorrectSerial"
             size="small"
             variant="tonal"
-            color="info"
+            :color="canApproveCorrections ? 'info' : 'warning'"
             @click="openCorrectSerialDialog"
           >
             <VIcon icon="ri-edit-2-line" size="16" class="me-1 flex-shrink-0" />
-            Corregir Serial
+            {{ canApproveCorrections ? 'Corregir Serial' : 'Solicitar Corrección' }}
           </VBtn>
 
           <VChip
@@ -1009,9 +1088,16 @@ const getMovementBadge = (type) => {
                 <p class="text-body-2 mb-1">
                   <strong>Email:</strong> {{ unit.tester?.email || "N/A" }}
                 </p>
-                <p class="text-body-2 mb-0">
+                <p class="text-body-2 mb-1">
                   <strong>Fecha de Testeo:</strong>
                   {{ unit.tested_at || "Pendiente" }}
+                </p>
+                <p v-if="unit.testing_started_at || unit.testing_duration_seconds" class="text-body-2 mb-0">
+                  <strong>Tiempo Individual:</strong>
+                  {{ formatDuration(unit.testing_duration_seconds) }}
+                  <span v-if="unit.testing_started_at" class="text-caption text-medium-emphasis">
+                    (Inicio: {{ unit.testing_started_at }})
+                  </span>
                 </p>
               </VCard>
             </VCol>
@@ -1136,6 +1222,62 @@ const getMovementBadge = (type) => {
                     </tr>
                   </tbody>
                 </VTable>
+              </VCard>
+            </VCol>
+
+            <!-- Fotografías de Respaldo (Recepción / Testeo) -->
+            <VCol cols="12">
+              <VCard variant="outlined" class="pa-4">
+                <div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-3">
+                  <h6 class="text-subtitle-1 font-weight-bold d-flex align-center mb-0">
+                    <VIcon icon="ri-camera-line" class="me-2 text-info" />
+                    Fotografías de Respaldo ({{ unitPhotos.length }})
+                  </h6>
+                  <div>
+                    <input
+                      ref="photoInputRef"
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      class="d-none"
+                      @change="handlePhotoUpload"
+                    />
+                    <VBtn
+                      size="small"
+                      variant="tonal"
+                      color="info"
+                      :loading="isUploadingPhoto"
+                      @click="photoInputRef?.click()"
+                    >
+                      <VIcon icon="ri-upload-2-line" size="16" class="me-1" />
+                      Adjuntar Foto
+                    </VBtn>
+                  </div>
+                </div>
+                <div v-if="unitPhotos.length === 0" class="text-caption text-medium-emphasis">
+                  Aún no se adjuntaron fotografías de respaldo para este equipo.
+                </div>
+                <div v-else class="d-flex flex-wrap gap-3">
+                  <a
+                    v-for="ph in unitPhotos"
+                    :key="ph.id"
+                    :href="ph.url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="text-decoration-none"
+                  >
+                    <VImg
+                      :src="ph.url"
+                      width="96"
+                      height="96"
+                      cover
+                      class="rounded border"
+                    />
+                    <div class="text-caption text-center text-medium-emphasis mt-1">
+                      {{ ph.stage }}
+                    </div>
+                  </a>
+                </div>
               </VCard>
             </VCol>
 

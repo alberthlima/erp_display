@@ -406,6 +406,7 @@ const submitTest = async () => {
         details: form.value.details,
         battery_health: form.value.battery_health,
         battery_cycles: form.value.battery_cycles,
+        testing_started_at: testingStartedAt.value,
       },
       onResponse({ response }) {
         if (response.status === 200) {
@@ -452,7 +453,51 @@ const refreshStats = async () => {
   }
 };
 
+const testingStartedAt = ref(null);
+const elapsedSeconds = ref(0);
+let elapsedInterval = null;
+
+const elapsedLabel = computed(() => {
+  const m = String(Math.floor(elapsedSeconds.value / 60)).padStart(2, "0");
+  const s = String(elapsedSeconds.value % 60).padStart(2, "0");
+  return `${m}:${s}`;
+});
+
+const startUnitTimer = () => {
+  testingStartedAt.value = new Date().toISOString();
+  elapsedSeconds.value = 0;
+  if (elapsedInterval) clearInterval(elapsedInterval);
+  elapsedInterval = setInterval(() => {
+    elapsedSeconds.value += 1;
+  }, 1000);
+};
+
+const stopUnitTimer = () => {
+  if (elapsedInterval) {
+    clearInterval(elapsedInterval);
+    elapsedInterval = null;
+  }
+  testingStartedAt.value = null;
+  elapsedSeconds.value = 0;
+};
+
+watch(
+  () => form.value.serial,
+  (val, oldVal) => {
+    if (val && val !== oldVal) {
+      startUnitTimer();
+    } else if (!val) {
+      stopUnitTimer();
+    }
+  },
+);
+
+onUnmounted(() => {
+  if (elapsedInterval) clearInterval(elapsedInterval);
+});
+
 const resetFormForNextScan = () => {
+  stopUnitTimer();
   serialInput.value = "";
   form.value.serial = "";
   serialSuggestions.value = [];
@@ -718,6 +763,16 @@ onMounted(() => {
                 class="font-weight-bold"
                 >{{ form.serial }}</VChip
               >
+              <VChip
+                v-if="testingStartedAt"
+                size="small"
+                color="info"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <VIcon icon="ri-timer-line" size="14" class="me-1" />
+                Tiempo: {{ elapsedLabel }}
+              </VChip>
             </div>
 
             <!-- Alerta anti-error de dedo cuando el serial NO existe exacto -->
