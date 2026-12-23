@@ -116,7 +116,9 @@ const update = async() => {
 
 onMounted(() => {
   name.value = props.roleSelected.name;
-  permissions.value = props.roleSelected.permissions_pluck;
+  permissions.value = Array.isArray(props.roleSelected.permissions_pluck)
+    ? [...props.roleSelected.permissions_pluck]
+    : [];
 })
 
 const onFormSubmit = () => {
@@ -227,16 +229,15 @@ const dialogVisibleUpdate = val => {
                       <td class="pa-4">
                         <div class="d-flex flex-wrap gap-2">
                            <VCheckbox
-                            v-model="permissions"
                             v-for="(permiso,index2) in item.permisos"
                             :key="index2"
+                            :model-value="permissions.includes(permiso.permiso)"
                             :label="permiso.name"
-                            :value="permiso.permiso"
                             :disabled="isPermissionDisabled(item, permiso)"
                             density="compact"
                             hide-details
                             color="primary"
-                            @click="AddEditPermission(item, permiso)"
+                            @update:model-value="AddEditPermission(item, permiso)"
                           />
                         </div>
                       </td>

@@ -1,7 +1,13 @@
 // Validadores personalizados en español para reutilizar en toda la aplicación
 
 export const requiredValidator = value => {
-  if (!value || value.length === 0)
+  if (
+    value === null
+    || value === undefined
+    || value === ''
+    || (typeof value === 'string' && value.trim().length === 0)
+    || (Array.isArray(value) && value.length === 0)
+  )
     return 'Este campo es obligatorio'
   return true
 }
@@ -28,7 +34,7 @@ export const passwordValidator = value => {
 }
 
 export const selectValidator = value => {
-  if (!value || value === null || value === undefined)
+  if (value === null || value === undefined || value === '')
     return 'Por favor selecciona una opción'
   return true
 }

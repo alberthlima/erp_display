@@ -84,21 +84,22 @@
             Roles y Permisos
           </VCardTitle>
           <VCardText>
-            <VRow class="justify-space-between">
-              <VCol cols="3">
+            <VRow class="justify-space-between align-center">
+              <VCol cols="12" sm="5">
                 <VTextField
                   placeholder="Buscar Rol"
                   density="compact"
-                  class="me-3"
                   prepend-inner-icon="ri-search-line"
+                  clearable
                   v-model="buscar"
                   @keyup.enter="list()"
+                  @click:clear="buscar = ''; list()"
                 />
               </VCol>
-              <VCol cols="2" class="text-end">
-                <VBtn color="success" @click="isRolAddDialog = !isRolAddDialog">
+              <VCol cols="12" sm="4" class="text-sm-end">
+                <VBtn color="success" block :class="$vuetify.display.smAndUp ? 'w-auto' : ''" @click="isRolAddDialog = !isRolAddDialog">
                   <VIcon
-                    end
+                    start
                     icon="ri-add-circle-fill"
                   />
                   Agregar Rol

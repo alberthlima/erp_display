@@ -18,10 +18,12 @@ const form = ref({
 
 const route = useRoute()
 const router = useRouter()
+const isSubmitting = ref(false)
 
 const login = async() => {
-  if (!validateForm()) return
-  
+  if (isSubmitting.value || !validateForm()) return
+  isSubmitting.value = true
+
   try {
     const resp = await $api('auth/login', {
       method: 'POST',
@@ -50,7 +52,7 @@ const login = async() => {
     // Manejar diferentes tipos de errores
     if (error.response) {
       const status = error.response.status;
-      const errorData = error.response.data;
+      const errorData = error.response._data || error.data || {};
       
       switch (status) {
         case 401:
@@ -113,6 +115,8 @@ const login = async() => {
         'Error'
       );
     }
+  } finally {
+    isSubmitting.value = false
   }
 }
 
@@ -175,7 +179,7 @@ const authV2LoginIllustration = useGenerateImageVariant(authV2LoginIllustrationL
       <VCard
         flat
         :max-width="500"
-        class="mt-12 mt-sm-0 pa-5 pa-lg-7"
+        class="w-100 mt-12 mt-sm-0 pa-5 pa-lg-7"
       >
 
       <RouterLink to="/" class="auth-brand-link">
@@ -226,6 +230,8 @@ const authV2LoginIllustration = useGenerateImageVariant(authV2LoginIllustrationL
                   class="my-2"
                   block
                   type="submit"
+                  :loading="isSubmitting"
+                  :disabled="isSubmitting"
                 >
                   Acceder
                 </VBtn>

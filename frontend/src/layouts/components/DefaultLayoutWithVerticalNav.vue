@@ -45,47 +45,30 @@ watch([
 const NavItemsValidated = ref([]);
 
 onMounted(() => {
-  let user = localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')) : null;
-  if(user){
-    //traer la lista de permisos del usuario autenticado
-    let permissions = Array.isArray(user.permissions) ? user.permissions : [];
-    navItems.forEach((nav) => {
-      if(user.role?.name == "Super-Admin"){
+  const user = getStoredUser()
+  if (user) {
+    const permissions = Array.isArray(user.permissions) ? user.permissions : []
+    const fullAccess = isFullAccessRole(user.role?.name)
+    navItems.forEach(nav => {
+      if (fullAccess) {
         NavItemsValidated.value.push(nav)
-      }else{
-        //los navs que tengan el permiso all puede ver por cualquier usuario
-        if(nav.permission == "all"){
+      } else {
+        if (nav.permission === 'all') {
           NavItemsValidated.value.push(nav)
         }
-        if(nav.heading){
-          let headingFilter = nav.permissions.filter((permission) => {
-            if(permissions.includes(permission)){
-              return true;
-            }
-            return false;
-          });
-          if(headingFilter.length > 0){
-            NavItemsValidated.value.push(nav);
+        if (nav.heading) {
+          const headingFilter = nav.permissions.filter(permission => permissions.includes(permission))
+          if (headingFilter.length > 0) {
+            NavItemsValidated.value.push(nav)
           }
         }
-        //los navs que tengan children se deben filtrar para ver a cual opcion se tiene permiso permiso
-        if(nav.children){
-          let navTemp = nav;
-          let newChildren = nav.children.filter((subnav) => {
-            if(permissions.includes(subnav.permission)){
-              return true;
-            }
-            return false;
-          })
-          if(newChildren.length > 0){
-            navTemp.children = newChildren;
-            NavItemsValidated.value.push(navTemp);
+        if (nav.children) {
+          const newChildren = nav.children.filter(subnav => permissions.includes(subnav.permission))
+          if (newChildren.length > 0) {
+            NavItemsValidated.value.push({ ...nav, children: newChildren })
           }
-        }else{
-          //verificar si los permisos del usuario autenti cado tiene el permiso del nav
-          if(permissions.includes(nav.permission)){
-            NavItemsValidated.value.push(nav);
-          }
+        } else if (permissions.includes(nav.permission)) {
+          NavItemsValidated.value.push(nav)
         }
       }
     })

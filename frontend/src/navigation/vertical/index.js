@@ -89,12 +89,6 @@ export default [
     permission: 'listar_salidas',
     icon: { icon: 'ri-logout-box-r-line' },
   },
-  {
-    title: 'Correcciones',
-    to: { name: 'correcciones' },
-    permission: 'solicitar_correcciones',
-    icon: { icon: 'ri-shield-keyhole-line' },
-  },
 
   // ==========================================
   // CONFIGURACIÓN

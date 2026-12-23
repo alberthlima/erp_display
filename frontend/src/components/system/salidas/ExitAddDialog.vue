@@ -101,10 +101,30 @@ watch(() => props.isDialogVisible, (val) => {
   }
 })
 
-const onScanSerial = () => {
+const onScanSerial = async () => {
   if (!serialSearch.value) return
   const clean = serialSearch.value.trim().toUpperCase()
-  const match = availableUnits.value.find(u => u.serial?.toUpperCase() === clean || u.serial_tapa?.toUpperCase() === clean)
+  let match = availableUnits.value.find(
+    u => u.serial?.toUpperCase() === clean || u.serial_tapa?.toUpperCase() === clean || u.serial_alias?.toUpperCase() === clean,
+  )
+
+  if (!match && branchId.value) {
+    try {
+      const resp = await $api(`/inventory-units?branch_id=${branchId.value}&search=${encodeURIComponent(clean)}&per_page=20`, { method: 'GET' })
+      const remoteList = resp.data?.data || []
+      const eligible = remoteList.find(u => {
+        const matchesSerial = u.serial?.toUpperCase() === clean || u.serial_tapa?.toUpperCase() === clean || u.serial_alias?.toUpperCase() === clean
+        if (!matchesSerial) return false
+        if (['VENTA', 'CAMBIO_GARANTIA'].includes(type.value))
+          return ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'].includes(u.status) && u.is_approved
+        return !['EN_TRANSITO', 'VENDIDO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'].includes(u.status)
+      })
+      if (eligible) match = eligible
+    } catch (e) {
+      console.error('Error buscando serial remoto:', e)
+    }
+  }
+
   if (match) {
     if (!selectedUnits.value.some(u => u.id === match.id)) {
       selectedUnits.value.push({
@@ -146,6 +166,11 @@ const onFormReset = () => {
 const storeExit = async () => {
   if (!code.value || !branchId.value) {
     toast.showError('Complete los campos obligatorios', 'Validación')
+    return
+  }
+
+  if (['VENTA', 'CAMBIO_GARANTIA'].includes(type.value) && !clientName.value?.trim()) {
+    toast.showError('Ingrese el nombre o razón social del cliente', 'Validación')
     return
   }
 
@@ -194,16 +219,22 @@ const storeExit = async () => {
   <VDialog
     :model-value="isDialogVisible"
     max-width="900"
+    :fullscreen="$vuetify.display.xs"
+    scrollable
     persistent
     @update:model-value="val => emit('update:isDialogVisible', val)"
   >
     <DialogCloseBtn
+      v-if="!$vuetify.display.xs"
       variant="text"
       size="default"
       @click="onFormReset"
     />
 
-    <VCard class="pa-sm-11 pa-3">
+    <VCard class="pa-sm-11 pa-4">
+      <div v-if="$vuetify.display.xs" class="d-flex justify-end mb-2">
+        <VBtn icon="ri-close-line" variant="text" size="small" @click="onFormReset" />
+      </div>
       <div class="text-center mb-6">
         <VIcon
           icon="ri-logout-box-r-line"
@@ -256,6 +287,7 @@ const storeExit = async () => {
               <VTextField
                 v-model="clientName"
                 label="Nombre / Razón Social del Cliente *"
+                :rules="[requiredValidator]"
                 placeholder="Ej: Carlos Mendoza"
                 prepend-inner-icon="ri-user-line"
               />

@@ -1,27 +1,20 @@
-import { canNavigate } from '@layouts/plugins/casl'
+import { isTokenExpired } from '@/utils/api'
+import { getStoredUser, isFullAccessRole } from '@/composables/usePermissions'
 
 export const setupGuards = router => {
-  // 👉 router.beforeEach
-  // Docs: https://router.vuejs.org/guide/advanced/navigation-guards.html#global-before-guards
   router.beforeEach(to => {
-    /*
-         * If it's a public route, continue navigation. This kind of pages are allowed to visited by login & non-login users. Basically, without any restrictions.
-         * Examples of public routes are, 404, under maintenance, etc.
-         */
     if (to.meta.public)
       return
 
-    /**
-         * Check if user is logged in by checking if token & user data exists in local storage
-         * Feel free to update this logic to suit your needs
-         */
-    const isLoggedIn = localStorage.getItem("token") && localStorage.getItem("user"); //!!(useCookie('userData').value && useCookie('accessToken').value)
+    const token = localStorage.getItem('token')
+    const USER = getStoredUser()
+    const isLoggedIn = Boolean(token && USER && !isTokenExpired(token))
 
-    /*
-          If user is logged in and is trying to access login like page, redirect to home
-          else allow visiting the page
-          (WARN: Don't allow executing further by return statement because next code will check for permissions)
-         */
+    if ((token || localStorage.getItem('user')) && !isLoggedIn) {
+      localStorage.removeItem('token')
+      localStorage.removeItem('user')
+    }
+
     if (to.meta.unauthenticatedOnly) {
       if (isLoggedIn)
         return '/'
@@ -30,7 +23,6 @@ export const setupGuards = router => {
     }
 
     if (!isLoggedIn && to.matched.length) {
-      /* eslint-disable indent */
       return {
         name: 'login',
         query: {
@@ -38,21 +30,12 @@ export const setupGuards = router => {
           to: to.fullPath !== '/' ? to.path : undefined,
         },
       }
-      /* eslint-enable indent */
     }
 
-    let USER = null
-    try {
-      USER = localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')) : null
-    } catch {
-      USER = null
-    }
-
-    if (USER && USER.role?.name !== 'Super-Admin') {
+    if (USER && !isFullAccessRole(USER.role?.name)) {
       const permissions = Array.isArray(USER.permissions) ? USER.permissions : []
       const requiredPermission = to.meta.permission
 
-      // Permitir páginas raíz sin permiso explícito ('all' o home '/')
       if (!requiredPermission || requiredPermission === 'all' || permissions.includes(requiredPermission)) {
         return true
       }

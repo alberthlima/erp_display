@@ -69,6 +69,8 @@ onMounted(() => {
   list();
 });
 
+const { hasPermission } = usePermissions();
+
 definePage({
   meta: {
     permission: "listar_sucursal",
@@ -105,7 +107,7 @@ definePage({
               </VCol>
 
               <!-- Botón Agregar Sucursal -->
-              <VCol cols="12" sm="4" class="text-sm-end">
+              <VCol v-if="hasPermission('registrar_sucursal')" cols="12" sm="4" class="text-sm-end">
                 <VBtn color="success" @click="isBranchAddDialog = true">
                   <VIcon start icon="ri-add-circle-fill" />
                   Nueva Sucursal
@@ -224,6 +226,7 @@ definePage({
             <template #item.action="{ item }">
               <div class="d-flex gap-1">
                 <IconBtn
+                  v-if="hasPermission('editar_sucursal')"
                   size="small"
                   color="info"
                   variant="tonal"
@@ -232,6 +235,7 @@ definePage({
                   <VIcon icon="ri-pencil-line" size="20" />
                 </IconBtn>
                 <IconBtn
+                  v-if="hasPermission('eliminar_sucursal')"
                   size="small"
                   color="error"
                   variant="tonal"

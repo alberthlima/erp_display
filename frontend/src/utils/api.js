@@ -21,7 +21,7 @@ function parseJwt(token) {
   }
 }
 
-function isTokenExpired(token) {
+export function isTokenExpired(token) {
   const decodedToken = parseJwt(token)
   if (!decodedToken || !decodedToken.exp) {
     return true
@@ -94,6 +94,16 @@ export const $api = ofetch.create({
     // Si el servidor responde 401 Unauthorized (token revocado o expirado)
     if (!isAuthRoute && response?.status === 401) {
       handleSessionExpired()
+    } else if (!isAuthRoute && response?.status === 403) {
+      try {
+        const toast = useMaterializeToast()
+        toast.showError(
+          response?._data?.message || 'No cuentas con permisos suficientes para realizar esta acción.',
+          'Acceso Restringido',
+        )
+      } catch (e) {
+        console.warn('Toast 403 no disponible:', e)
+      }
     }
   },
 })

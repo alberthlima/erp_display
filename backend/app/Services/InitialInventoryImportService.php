@@ -916,14 +916,16 @@ class InitialInventoryImportService
 
         $hint = $hints[$upper] ?? null;
         if ($hint !== null) {
-            foreach ($dbBranches as $b) {
-                if (in_array(strtoupper((string) $b->code), $hint['codes'], true)) {
-                    return $b;
+            foreach ($hint['codes'] as $code) {
+                foreach ($dbBranches as $b) {
+                    if (strtoupper((string) $b->code) === $code) {
+                        return $b;
+                    }
                 }
             }
-            foreach ($dbBranches as $b) {
-                $bName = strtoupper((string) $b->name);
-                foreach ($hint['names'] as $needle) {
+            foreach ($hint['names'] as $needle) {
+                foreach ($dbBranches as $b) {
+                    $bName = strtoupper((string) $b->name);
                     if (str_contains($bName, $needle)) {
                         return $b;
                     }

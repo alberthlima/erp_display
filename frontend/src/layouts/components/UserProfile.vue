@@ -4,15 +4,9 @@ import avatar1 from '@images/avatars/avatar-1.png'
 
 const userProfileList = [
   { type: 'divider' },
-  {
-    type: 'navItem',
-    icon: 'ri-question-line',
-    title: 'FAQ',
-    href: '#',
-  },
 ]
 
-const user = localStorage.getItem("user") ? JSON.parse(localStorage.getItem("user")) : null;
+const user = getStoredUser()
 const router = useRouter();
 
 //funcion logout

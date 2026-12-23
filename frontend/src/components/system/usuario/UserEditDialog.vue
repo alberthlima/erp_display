@@ -160,14 +160,14 @@ onUnmounted(() => {
             color="primary"
             class="mb-3"
           />
-          <h4 class="text-h4 font-weight-bold mb-tualizar2">
-            Ac Usuario: {{ userSelected.full_name }}
+          <h4 class="text-h5 text-sm-h4 font-weight-bold mb-2">
+            Actualizar Usuario: {{ userSelected.full_name }}
           </h4>
         </div>
 
         <VForm class="mt-6" @submit.prevent="update">
           <VRow>
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 v-model="name"
                 placeholder="Ej: Pepe"
@@ -176,7 +176,7 @@ onUnmounted(() => {
               />
             </VCol>
 
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 v-model="surname"
                 placeholder="Ej: Perez"
@@ -185,7 +185,7 @@ onUnmounted(() => {
               />
             </VCol>
 
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 v-model="email"
                 placeholder="Ej: pepe@gmail.com"
@@ -194,7 +194,7 @@ onUnmounted(() => {
               />
             </VCol>
 
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 v-model="password"
                 label="Password (Dejar vacío para no cambiar)"
@@ -208,7 +208,7 @@ onUnmounted(() => {
               />
             </VCol>
 
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VSelect
                 v-model="role_id"
                 label="Rol"
@@ -219,7 +219,7 @@ onUnmounted(() => {
               />
             </VCol>
 
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VSelect
                 v-model="state"
                 label="Estado"
@@ -239,7 +239,7 @@ onUnmounted(() => {
               />
             </VCol>
 
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VFileInput
                 v-model="avatar"
                 label="Cambiar Avatar"
@@ -249,7 +249,7 @@ onUnmounted(() => {
               />
             </VCol>
 
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <div v-if="previewUrl" class="mt-4 text-center">
                 <VImg
                   :src="previewUrl"

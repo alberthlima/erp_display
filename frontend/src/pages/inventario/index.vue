@@ -371,6 +371,8 @@ const exportInventoryExcel = async () => {
   }
 };
 
+const { hasPermission } = usePermissions();
+
 // Copiar serial
 const copySerial = (text) => {
   navigator.clipboard.writeText(text);
@@ -431,11 +433,12 @@ definePage({
           </VBtn>
 
           <VBtn
+            v-if="hasPermission('registrar_lotes')"
             color="success"
             prepend-icon="ri-file-excel-2-line"
             @click="isInitialImportDialogVisible = true"
           >
-            Cargar Inventario Inicial (Excel General)
+            {{ $vuetify.display.xs ? 'Importar Excel Inicial' : 'Cargar Inventario Inicial (Excel General)' }}
           </VBtn>
 
           <VBtn
@@ -543,7 +546,11 @@ definePage({
             prepend-inner-icon="ri-barcode-line"
             clearable
             @keyup.enter="onBarcodeScan"
-            @click:clear="onBarcodeScan"
+            @click:clear="
+              search = '';
+              currentPage = 1;
+              fetchInventory();
+            "
           >
             <template #append-inner>
               <VTooltip
@@ -871,7 +878,7 @@ definePage({
 
       <!-- PAGINACIÓN -->
       <VDivider />
-      <div class="d-flex align-center justify-space-between px-4 py-3">
+      <div class="d-flex flex-wrap align-center justify-center justify-sm-space-between gap-2 px-4 py-3">
         <span class="text-caption text-medium-emphasis">
           Total: {{ totalRecords }} unidades serializadas registradas
         </span>
@@ -879,7 +886,7 @@ definePage({
         <VPagination
           v-model="currentPage"
           :length="Math.ceil(totalRecords / perPage) || 1"
-          :total-visible="5"
+          :total-visible="$vuetify.display.xs ? 3 : 5"
           density="compact"
           @update:model-value="fetchInventory"
         />

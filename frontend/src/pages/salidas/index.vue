@@ -104,6 +104,9 @@ onMounted(async () => {
   ])
 })
 
+const { hasPermission } = usePermissions()
+const canCreateExit = computed(() => hasPermission('registrar_salidas'))
+
 definePage({
   meta: {
     permission: 'listar_salidas',
@@ -126,7 +129,7 @@ definePage({
           </p>
         </div>
 
-        <div class="d-flex gap-2">
+        <div v-if="canCreateExit" class="d-flex gap-2">
           <VBtn
             color="primary"
             prepend-icon="ri-add-line"
@@ -148,8 +151,8 @@ definePage({
             density="compact"
             prepend-inner-icon="ri-search-line"
             clearable
-            @keyup.enter="fetchExits"
-            @click:clear="fetchExits"
+            @keyup.enter="currentPage = 1; fetchExits()"
+            @click:clear="search = ''; currentPage = 1; fetchExits()"
           />
         </VCol>
 
@@ -258,7 +261,7 @@ definePage({
         <!-- Monto Total -->
         <template #item.total_amount="{ item }">
           <span class="font-weight-bold text-body-2 text-primary">
-            {{ Number(item.total_amount).toLocaleString('es-BO') }} Bs.
+            {{ item.branch?.currency === 'PEN' ? 'S/' : 'Bs.' }} {{ Number(item.total_amount).toLocaleString('es-BO') }}
           </span>
         </template>
 
@@ -283,7 +286,7 @@ definePage({
 
       <!-- PAGINACIÓN -->
       <VDivider />
-      <div class="d-flex align-center justify-space-between px-4 py-3">
+      <div class="d-flex flex-wrap align-center justify-center justify-sm-space-between gap-2 px-4 py-3">
         <span class="text-caption text-medium-emphasis">
           Total: {{ totalRecords }} salidas registradas
         </span>
@@ -291,7 +294,7 @@ definePage({
         <VPagination
           v-model="currentPage"
           :length="Math.ceil(totalRecords / perPage) || 1"
-          :total-visible="5"
+          :total-visible="$vuetify.display.xs ? 3 : 5"
           density="compact"
           @update:model-value="fetchExits"
         />

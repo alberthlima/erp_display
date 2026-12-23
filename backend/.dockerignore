@@ -6,3 +6,8 @@
 /.git
 public/storage
 storage/*.key
+storage/app/public/*
+storage/logs/*.log
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*

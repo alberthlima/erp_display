@@ -1,5 +1,6 @@
 import { setupLayouts } from 'virtual:generated-layouts'
 import { createRouter, createWebHistory } from 'vue-router/auto'
+import { isTokenExpired } from '@/utils/api'
 import { setupGuards } from './guards'
 
 function recursiveLayouts(route) {
@@ -26,8 +27,9 @@ const router = createRouter({
       {
         name: 'index',
         redirect: to => {
-          const userData = localStorage.getItem("user"); //useCookie('userData')
-          if (userData)
+          const token = localStorage.getItem('token')
+          const userData = localStorage.getItem('user')
+          if (token && userData && !isTokenExpired(token))
             return { name: 'dashboard' }
 
           return { name: 'login', query: to.query }

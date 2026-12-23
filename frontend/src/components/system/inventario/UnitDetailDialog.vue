@@ -54,11 +54,11 @@ const canApproveCorrections = computed(() => {
   );
 });
 
-const canRequestCorrections = computed(() => {
-  const user = currentUser.value;
-  if (!user) return false;
-  return (user.permissions || []).includes("solicitar_correcciones");
-});
+const canRequestCorrections = computed(() => false);
+const { hasAnyPermission } = usePermissions();
+const canUploadPhotos = computed(() =>
+  hasAnyPermission(["registrar_testing", "registrar_lotes", "editar_lotes"]),
+);
 
 const canCorrectSerial = computed(
   () => canApproveCorrections.value || canRequestCorrections.value,
@@ -1147,7 +1147,7 @@ const getMovementBadge = (type) => {
 
             <VCol cols="12">
               <VCard variant="tonal" color="secondary" class="pa-3">
-                <div class="d-flex align-center justify-space-between">
+                <div class="d-flex flex-wrap align-center justify-space-between gap-2">
                   <div>
                     <span class="text-caption font-weight-bold d-block"
                       >Ubicación y Almacén Actual</span
@@ -1233,7 +1233,7 @@ const getMovementBadge = (type) => {
                     <VIcon icon="ri-camera-line" class="me-2 text-info" />
                     Fotografías de Respaldo ({{ unitPhotos.length }})
                   </h6>
-                  <div>
+                  <div v-if="canUploadPhotos">
                     <input
                       ref="photoInputRef"
                       type="file"

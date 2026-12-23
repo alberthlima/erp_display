@@ -116,13 +116,15 @@ const close = () => {
   <VDialog
     :model-value="props.isDrawerVisible"
     max-width="1050"
+    :fullscreen="$vuetify.display.xs"
+    scrollable
     @update:model-value="close"
   >
     <VCard class="pa-4 pa-sm-6">
       <DialogCloseBtn variant="text" size="default" @click="close" />
 
       <!-- Encabezado del Modelo Master -->
-      <VCardTitle class="d-flex flex-wrap align-center justify-space-between gap-3 pb-2 pe-10">
+      <VCardTitle class="d-flex flex-wrap align-center justify-space-between gap-3 pb-2 pe-10" style="white-space: normal;">
         <div class="d-flex align-center gap-3">
           <VAvatar
             rounded
@@ -134,7 +136,7 @@ const close = () => {
             <VIcon v-else icon="ri-price-tag-3-line" size="28" />
           </VAvatar>
           <div>
-            <h4 class="text-h5 font-weight-bold mb-0">Tarifario de Precios: {{ props.product.model_name }}</h4>
+            <h4 class="text-h6 text-sm-h5 font-weight-bold mb-0">Tarifario: {{ props.product.model_name }}</h4>
             <div class="d-flex flex-wrap gap-2 align-center mt-1">
               <VChip size="x-small" color="primary" variant="flat">{{ props.product.brand?.name }}</VChip>
               <VChip size="x-small" color="secondary" variant="tonal">{{ props.product.category?.name }}</VChip>

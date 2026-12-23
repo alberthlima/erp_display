@@ -149,19 +149,19 @@ const confirmCancelSale = async () => {
     scrollable
   >
     <VCard v-if="sale" class="receipt-card">
-      <VCardTitle class="d-flex align-center justify-space-between pa-4 bg-primary text-white">
-        <div class="d-flex align-center gap-2">
-          <VIcon icon="ri-receipt-line" size="22" />
-          <div>
-            <div class="text-subtitle-1 font-weight-bold text-white">
+      <VCardTitle class="d-flex align-center justify-space-between gap-2 pa-4 bg-primary text-white">
+        <div class="d-flex align-center gap-2" style="min-width: 0; flex: 1;">
+          <VIcon icon="ri-receipt-line" size="22" class="flex-shrink-0" />
+          <div style="min-width: 0;">
+            <div class="text-subtitle-1 font-weight-bold text-white text-truncate">
               {{ sale.code }}
             </div>
-            <div class="text-caption text-white" style="opacity: 0.85;">
+            <div class="text-caption text-white text-truncate" style="opacity: 0.85;">
               {{ sale.branch?.name }} • {{ formatDate(sale.created_at) }}
             </div>
           </div>
         </div>
-        <div class="d-flex align-center gap-2">
+        <div class="d-flex align-center gap-1 flex-shrink-0">
           <VChip
             size="small"
             :color="sale.status === 'COMPLETADO' ? 'success' : 'error'"

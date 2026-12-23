@@ -123,6 +123,9 @@ onMounted(() => {
   list()
 })
 
+const { hasPermission } = usePermissions()
+const canManageWarranties = computed(() => hasPermission('gestionar_garantias'))
+
 definePage({
   meta: {
     permission: 'listar_garantias',
@@ -135,18 +138,18 @@ definePage({
     <VRow>
       <VCol cols="12">
         <VCard>
-          <VCardTitle class="d-flex flex-wrap align-center justify-space-between gap-3">
+          <VCardTitle class="d-flex flex-wrap align-center justify-space-between gap-3" style="white-space: normal;">
             <div class="d-flex align-center gap-2">
-              <VIcon icon="ri-shield-check-line" size="26" color="primary" />
+              <VIcon icon="ri-shield-check-line" size="26" color="primary" class="flex-shrink-0" />
               <div>
-                <span class="text-h5 font-weight-bold">Reglas y Políticas de Garantía</span>
+                <span class="text-h6 text-sm-h5 font-weight-bold">Reglas y Políticas de Garantía</span>
                 <div class="text-caption text-medium-emphasis">
                   Matriz automatizada por tipo de equipo, condición CAT, umbral de precio y excepciones de lote.
                 </div>
               </div>
             </div>
 
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap gap-2">
               <VBtn
                 variant="outlined"
                 color="info"
@@ -156,6 +159,7 @@ definePage({
                 {{ isSimulatorOpen ? 'Ocultar Simulador' : 'Simular Garantía' }}
               </VBtn>
               <VBtn
+                v-if="canManageWarranties"
                 color="primary"
                 prepend-icon="ri-add-line"
                 @click="isAddDialogVisible = true"
@@ -400,7 +404,7 @@ definePage({
 
               <!-- Acciones -->
               <template #[`item.action`]="{ item }">
-                <div class="d-flex gap-1">
+                <div v-if="canManageWarranties" class="d-flex gap-1">
                   <VBtn
                     icon
                     size="x-small"

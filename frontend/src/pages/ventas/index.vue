@@ -8,19 +8,11 @@ definePage({
 })
 
 const toast = useMaterializeToast()
+const { hasPermission } = usePermissions()
 
-// Permisos del usuario
-const userPermissions = computed(() => {
-  try {
-    const raw = localStorage.getItem('user')
-    const parsed = raw ? JSON.parse(raw) : null
-    return Array.isArray(parsed?.permissions) ? parsed.permissions : []
-  } catch {
-    return []
-  }
-})
-const canSell = computed(() => userPermissions.value.includes('registrar_ventas'))
-const canCancelSale = computed(() => userPermissions.value.includes('anular_ventas'))
+// Permisos del usuario (Super-Admin y Gerencia General tienen acceso total)
+const canSell = computed(() => hasPermission('registrar_ventas'))
+const canCancelSale = computed(() => hasPermission('anular_ventas'))
 
 // Tabs principales: 'pos' | 'historial'
 const activeTab = ref('pos')
@@ -294,6 +286,11 @@ const submitSale = async () => {
   if (!canSell.value) return
   if (cart.value.length === 0) {
     toast.warning('Agrega al menos un equipo al carrito')
+    return
+  }
+  const missingPriceItem = cart.value.find(item => !Number.isFinite(Number(item.sale_price)) || Number(item.sale_price) <= 0)
+  if (missingPriceItem) {
+    toast.warning(`Ingresa un precio mayor a 0 para ${missingPriceItem.product?.model_name || missingPriceItem.serial}`)
     return
   }
   if (cartDiscount.value > cartSubtotal.value) {
@@ -1083,10 +1080,11 @@ onMounted(async () => {
     <VDialog
       v-model="isMobileCheckoutOpen"
       fullscreen
+      scrollable
       transition="dialog-bottom-transition"
     >
-      <VCard>
-        <VToolbar color="primary" density="comfortable">
+      <VCard class="d-flex flex-column" style="height: 100dvh;">
+        <VToolbar color="primary" density="comfortable" class="flex-grow-0">
           <VBtn icon="ri-arrow-left-line" color="white" @click="isMobileCheckoutOpen = false" />
           <VToolbarTitle class="text-white font-weight-bold">
             Finalizar Venta ({{ cart.length }})
@@ -1096,7 +1094,7 @@ onMounted(async () => {
           </VBtn>
         </VToolbar>
 
-        <VCardText class="pa-4 pb-16">
+        <VCardText class="pa-4 flex-grow-1" style="overflow-y: auto;">
           <!-- Ítems -->
           <div class="text-subtitle-2 font-weight-bold mb-2">Equipos en carrito</div>
           <div class="d-flex flex-column gap-2 mb-4">
@@ -1217,17 +1215,17 @@ onMounted(async () => {
         </VCardText>
 
         <VDivider />
-        <VCardActions class="pa-3 bg-surface">
+        <VCardActions class="pa-3 bg-surface flex-grow-0">
           <VBtn
             block
             color="success"
-            size="x-large"
+            size="large"
             prepend-icon="ri-check-double-line"
             :loading="isSubmittingSale"
             :disabled="cart.length === 0 || !canSell"
             @click="submitSale"
           >
-            Confirmar Venta • {{ formatMoney(cartTotal) }}
+            Confirmar • {{ formatMoney(cartTotal) }}
           </VBtn>
         </VCardActions>
       </VCard>

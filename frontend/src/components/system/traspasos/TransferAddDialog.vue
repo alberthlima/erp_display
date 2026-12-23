@@ -174,16 +174,22 @@ const storeTransfer = async () => {
   <VDialog
     :model-value="isDialogVisible"
     max-width="850"
+    :fullscreen="$vuetify.display.xs"
+    scrollable
     persistent
     @update:model-value="val => emit('update:isDialogVisible', val)"
   >
     <DialogCloseBtn
+      v-if="!$vuetify.display.xs"
       variant="text"
       size="default"
       @click="onFormReset"
     />
 
-    <VCard class="pa-sm-11 pa-3">
+    <VCard class="pa-sm-11 pa-4">
+      <div v-if="$vuetify.display.xs" class="d-flex justify-end mb-2">
+        <VBtn icon="ri-close-line" variant="text" size="small" @click="onFormReset" />
+      </div>
       <div class="text-center mb-6">
         <VIcon
           icon="ri-truck-line"
@@ -238,7 +244,7 @@ const storeTransfer = async () => {
           <!-- Escaneo Rápido de Serial para añadir al traspaso -->
           <VCol cols="12">
             <VCard variant="outlined" class="pa-3">
-              <div class="d-flex align-center justify-space-between mb-2">
+              <div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-2">
                 <span class="text-subtitle-2 font-weight-bold d-flex align-center">
                   <VIcon icon="ri-qr-scan-2-line" class="me-1 text-primary" />
                   Pistolear o Seleccionar Equipos Disponibles ({{ availableUnits.length }} en origen)

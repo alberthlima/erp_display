@@ -153,6 +153,8 @@ onMounted(() => {
   loadDependencies();
 });
 
+const { hasPermission } = usePermissions();
+
 definePage({
   meta: {
     permission: "listar_ficha_tecnica",
@@ -223,9 +225,10 @@ definePage({
               </VCol>
 
               <VCol
+                v-if="hasPermission('registrar_ficha_tecnica')"
                 cols="12"
                 sm="5"
-                class="text-sm-end d-flex justify-sm-end gap-2"
+                class="text-sm-end d-flex flex-wrap justify-sm-end gap-2"
               >
                 <VBtn
                   color="primary"
@@ -405,6 +408,7 @@ definePage({
                     <VIcon icon="ri-image-line" size="18" />
                   </VBtn>
                   <VBtn
+                    v-if="hasPermission('editar_ficha_tecnica')"
                     icon
                     size="x-small"
                     color="primary"
@@ -415,6 +419,7 @@ definePage({
                     <VIcon icon="ri-edit-line" size="18" />
                   </VBtn>
                   <VBtn
+                    v-if="hasPermission('eliminar_ficha_tecnica')"
                     icon
                     size="x-small"
                     color="error"

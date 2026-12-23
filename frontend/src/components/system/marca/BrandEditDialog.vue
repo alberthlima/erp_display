@@ -180,7 +180,7 @@ onUnmounted(() => {
         <VForm @submit.prevent="update">
           <VRow>
             <!-- Nombre -->
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 :model-value="name"
                 label="Nombre de la Marca *"
@@ -192,7 +192,7 @@ onUnmounted(() => {
             </VCol>
 
             <!-- Slug -->
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 :model-value="slug"
                 label="Slug (Autocompletado)"

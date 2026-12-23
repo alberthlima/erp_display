@@ -185,6 +185,10 @@ onMounted(() => {
   loadDependencies();
 });
 
+const { hasPermission } = usePermissions();
+const canRegisterBatches = computed(() => hasPermission("registrar_lotes"));
+const canEditBatches = computed(() => hasPermission("editar_lotes"));
+
 definePage({
   meta: {
     permission: "listar_lotes",
@@ -215,7 +219,7 @@ definePage({
           </p>
         </div>
 
-        <div class="d-flex flex-wrap gap-2">
+        <div v-if="canRegisterBatches" class="d-flex flex-wrap gap-2">
           <VBtn
             color="success"
             prepend-icon="ri-file-excel-2-line"
@@ -419,6 +423,7 @@ definePage({
             </VTooltip>
 
             <VTooltip
+              v-if="canRegisterBatches"
               :text="
                 item.status === 'FINALIZADO'
                   ? 'Lote finalizado'
@@ -438,7 +443,7 @@ definePage({
               </template>
             </VTooltip>
 
-            <VTooltip text="Editar / Cambiar Estado">
+            <VTooltip v-if="canEditBatches" text="Editar / Cambiar Estado">
               <template #activator="{ props: tProps }">
                 <VBtn
                   v-bind="tProps"
@@ -452,6 +457,7 @@ definePage({
             </VTooltip>
 
             <VTooltip
+              v-if="canEditBatches"
               :text="
                 (item.units_count ?? item.received_quantity) > 0
                   ? 'No eliminable: tiene seriales'

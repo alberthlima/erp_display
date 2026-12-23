@@ -244,6 +244,7 @@ const loadDependencies = async () => {
     if (statsRes.stats) {
       stats.value = statsRes.stats;
       recentUnits.value = statsRes.recent || [];
+      pendingQueue.value = statsRes.pending_queue || [];
     }
   } catch (error) {
     console.error("Error cargando dependencias de testing:", error);
@@ -662,16 +663,16 @@ onMounted(() => {
     <!-- 2. Mesa de Testeo Rápido (15 segundos) -->
     <VRow>
       <VCol cols="12" lg="8">
-        <VCard class="pa-4 pa-sm-6">
-          <VCardTitle class="d-flex align-center justify-space-between pb-3">
+        <VCard class="pa-3 pa-sm-6">
+          <VCardTitle class="d-flex flex-wrap align-center justify-space-between gap-2 pb-3 px-0" style="white-space: normal;">
             <div class="d-flex align-center gap-2">
-              <VIcon icon="ri-scan-2-line" size="28" color="primary" />
-              <span class="text-h5 font-weight-bold"
-                >Mesa de Testeo Rápido (Registro Directo)</span
+              <VIcon icon="ri-scan-2-line" size="26" color="primary" class="flex-shrink-0" />
+              <span class="text-h6 text-sm-h5 font-weight-bold"
+                >Mesa de Testeo Rápido</span
               >
             </div>
             <VChip size="small" color="primary" variant="outlined">
-              15 segundos por equipo
+              15 seg / equipo
             </VChip>
           </VCardTitle>
 
@@ -680,7 +681,7 @@ onMounted(() => {
             <VTextField
               id="barcode-scan-input"
               v-model="serialInput"
-              placeholder="ESCANEAR O ESCRIBIR SERIAL (3+ caracteres para ver coincidencias)... [Enter]"
+              placeholder="ESCANEAR O ESCRIBIR SERIAL (3+ chars)... [Enter]"
               density="comfortable"
               prepend-inner-icon="ri-barcode-line"
               clearable
@@ -691,8 +692,13 @@ onMounted(() => {
               @click:clear="clearSerialState"
             >
               <template #append-inner>
-                <VBtn size="small" color="primary" @click="searchSerial">
-                  Buscar / Cargar
+                <VBtn
+                  size="small"
+                  color="primary"
+                  :icon="$vuetify.display.xs ? 'ri-search-line' : undefined"
+                  @click="searchSerial"
+                >
+                  <template v-if="!$vuetify.display.xs">Buscar / Cargar</template>
                 </VBtn>
               </template>
             </VTextField>
@@ -750,7 +756,7 @@ onMounted(() => {
             <!-- Estado del serial seleccionado -->
             <div
               v-if="form.serial && serialStatus === 'found'"
-              class="mt-2 d-flex align-center gap-2"
+              class="mt-2 d-flex flex-wrap align-center gap-2"
             >
               <VIcon icon="ri-checkbox-circle-fill" color="success" size="18" />
               <span class="text-caption text-medium-emphasis"
@@ -909,7 +915,7 @@ onMounted(() => {
                               : "Sin especificar"
                           }}</strong></span
                         >
-                        <div class="d-flex gap-1">
+                        <div class="d-flex flex-wrap gap-1">
                           <VBtn
                             v-for="ram in commonRams"
                             :key="ram"
@@ -1108,10 +1114,10 @@ onMounted(() => {
                     !form.serial ||
                     (serialStatus !== 'found' && !confirmNewSerial)
                   "
-                  class="text-h6 font-weight-bold py-3"
+                  class="text-subtitle-1 text-sm-h6 font-weight-bold py-3"
                 >
-                  <VIcon start icon="ri-check-line" size="24" />
-                  GUARDAR EQUIPO Y CONTINUAR (Enter)
+                  <VIcon start icon="ri-check-line" size="22" />
+                  {{ $vuetify.display.xs ? 'GUARDAR Y CONTINUAR' : 'GUARDAR EQUIPO Y CONTINUAR (Enter)' }}
                 </VBtn>
               </VCol>
             </VRow>

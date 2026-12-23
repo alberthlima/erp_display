@@ -114,6 +114,9 @@ onMounted(async () => {
   ])
 })
 
+const { hasPermission } = usePermissions()
+const canCreateTransfer = computed(() => hasPermission('registrar_traspasos'))
+
 definePage({
   meta: {
     permission: 'listar_traspasos',
@@ -136,7 +139,7 @@ definePage({
           </p>
         </div>
 
-        <div class="d-flex gap-2">
+        <div v-if="canCreateTransfer" class="d-flex gap-2">
           <VBtn
             color="primary"
             prepend-icon="ri-add-line"
@@ -291,7 +294,7 @@ definePage({
 
       <!-- PAGINACIÓN -->
       <VDivider />
-      <div class="d-flex align-center justify-space-between px-4 py-3">
+      <div class="d-flex flex-wrap align-center justify-center justify-sm-space-between gap-2 px-4 py-3">
         <span class="text-caption text-medium-emphasis">
           Total: {{ totalRecords }} traspasos registrados
         </span>
@@ -299,7 +302,7 @@ definePage({
         <VPagination
           v-model="currentPage"
           :length="Math.ceil(totalRecords / perPage) || 1"
-          :total-visible="5"
+          :total-visible="$vuetify.display.xs ? 3 : 5"
           density="compact"
           @update:model-value="fetchTransfers"
         />

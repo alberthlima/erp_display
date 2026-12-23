@@ -71,6 +71,8 @@ onMounted(() => {
   list();
 });
 
+const { hasPermission } = usePermissions();
+
 definePage({
   meta: {
     permission: "listar_marca",
@@ -108,7 +110,7 @@ definePage({
                   "
                 />
               </VCol>
-              <VCol cols="12" sm="3" class="text-sm-end">
+              <VCol v-if="hasPermission('registrar_marca')" cols="12" sm="3" class="text-sm-end">
                 <VBtn color="success" @click="isBrandAddDialog = true">
                   <VIcon start icon="ri-add-circle-fill" />
                   Agregar Marca
@@ -178,6 +180,7 @@ definePage({
             <template #[`item.action`]="{ item }">
               <div class="d-flex gap-1">
                 <VBtn
+                  v-if="hasPermission('editar_marca')"
                   icon
                   size="x-small"
                   color="info"
@@ -187,6 +190,7 @@ definePage({
                   <VIcon icon="ri-pencil-line" size="18" />
                 </VBtn>
                 <VBtn
+                  v-if="hasPermission('eliminar_marca')"
                   icon
                   size="x-small"
                   color="error"

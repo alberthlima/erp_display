@@ -1,4 +1,5 @@
 <script setup>
+const { hasPermission } = usePermissions()
 const isLoading = ref(false)
 const stats = ref({
   inventory: {
@@ -163,9 +164,20 @@ definePage({
 
     <!-- ACCESOS RÁPIDOS A MÓDULOS OPERATIVOS -->
     <VCard class="mb-4 pa-4">
-      <span class="text-subtitle-2 font-weight-bold d-block mb-3 text-medium-emphasis">ACCESOS RÁPIDOS FASE I:</span>
-      <div class="d-flex flex-wrap gap-3">
+      <span class="text-subtitle-2 font-weight-bold d-block mb-3 text-medium-emphasis">ACCESOS RÁPIDOS:</span>
+      <div class="d-flex flex-wrap gap-2 gap-sm-3">
         <VBtn
+          v-if="hasPermission('listar_ventas')"
+          color="success"
+          variant="flat"
+          prepend-icon="ri-shopping-bag-3-line"
+          to="/ventas"
+        >
+          Punto de Venta (POS)
+        </VBtn>
+
+        <VBtn
+          v-if="hasPermission('listar_inventario')"
           color="primary"
           variant="outlined"
           prepend-icon="ri-barcode-box-line"
@@ -175,6 +187,7 @@ definePage({
         </VBtn>
 
         <VBtn
+          v-if="hasPermission('listar_testing')"
           color="info"
           variant="outlined"
           prepend-icon="ri-check-double-line"
@@ -184,6 +197,7 @@ definePage({
         </VBtn>
 
         <VBtn
+          v-if="hasPermission('listar_lotes')"
           color="success"
           variant="outlined"
           prepend-icon="ri-inbox-archive-line"
@@ -193,6 +207,7 @@ definePage({
         </VBtn>
 
         <VBtn
+          v-if="hasPermission('listar_traspasos')"
           color="purple"
           variant="outlined"
           prepend-icon="ri-truck-line"
@@ -202,15 +217,17 @@ definePage({
         </VBtn>
 
         <VBtn
+          v-if="hasPermission('listar_salidas')"
           color="warning"
           variant="outlined"
           prepend-icon="ri-logout-box-r-line"
           to="/salidas"
         >
-          Salidas Físicas / Ventas
+          Salidas Físicas
         </VBtn>
 
         <VBtn
+          v-if="hasPermission('listar_garantias')"
           color="secondary"
           variant="outlined"
           prepend-icon="ri-shield-check-line"

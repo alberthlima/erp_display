@@ -171,7 +171,7 @@ onUnmounted(() => {
         >
           <VRow>
             <!-- 👉 campo Name -->
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 v-model="name"
                 placeholder="Ej: Pepe"
@@ -181,7 +181,7 @@ onUnmounted(() => {
             </VCol>
 
             <!-- 👉 campo Surname -->
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 v-model="surname"
                 placeholder="Ej: Perez"
@@ -191,7 +191,7 @@ onUnmounted(() => {
             </VCol>
 
             <!-- 👉 campo Email -->
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 v-model="email"
                 placeholder="Ej: pepe@gmail.com"
@@ -201,7 +201,7 @@ onUnmounted(() => {
             </VCol>
 
             <!-- 👉 campo Password -->
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VTextField
                 v-model="password"
                 label="Password"
@@ -227,7 +227,7 @@ onUnmounted(() => {
             </VCol>
 
             <!-- 👉 campo Avatar -->
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <VFileInput
                 v-model="avatar"
                 label="Avatar"
@@ -238,7 +238,7 @@ onUnmounted(() => {
             </VCol>
 
             <!-- 👉 campo precisualizar Avatar -->
-            <VCol cols="6">
+            <VCol cols="12" sm="6">
               <div v-if="previewUrl" class="mt-4 text-center">
                 <VImg
                   :src="previewUrl"

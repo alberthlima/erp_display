@@ -67,6 +67,8 @@ onMounted(() => {
   list();
 });
 
+const { hasPermission } = usePermissions();
+
 definePage({
   meta: {
     permission: "listar_almacen",
@@ -107,7 +109,7 @@ definePage({
               </VCol>
 
               <!-- Botón Agregar Almacén -->
-              <VCol cols="12" sm="4" class="text-sm-end">
+              <VCol v-if="hasPermission('registrar_almacen')" cols="12" sm="4" class="text-sm-end">
                 <VBtn color="success" @click="isWarehouseAddDialog = true">
                   <VIcon start icon="ri-add-circle-fill" />
                   Nuevo Almacén
@@ -193,6 +195,7 @@ definePage({
             <template #item.action="{ item }">
               <div class="d-flex gap-1">
                 <IconBtn
+                  v-if="hasPermission('editar_almacen')"
                   size="small"
                   color="info"
                   variant="tonal"
@@ -201,6 +204,7 @@ definePage({
                   <VIcon icon="ri-pencil-line" size="20" />
                 </IconBtn>
                 <IconBtn
+                  v-if="hasPermission('eliminar_almacen')"
                   size="small"
                   color="error"
                   variant="tonal"

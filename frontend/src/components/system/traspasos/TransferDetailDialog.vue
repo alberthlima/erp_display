@@ -140,22 +140,15 @@ const shipTransfer = async () => {
     loadTransfer()
   } catch (error) {
     console.error(error)
+    toast.showError(error?._data?.message || 'Error al despachar el traspaso', 'Error')
   } finally {
     isActionLoading.value = false
   }
 }
 
-const userPermissions = computed(() => {
-  try {
-    const raw = localStorage.getItem('user')
-    const parsed = raw ? JSON.parse(raw) : null
-    return Array.isArray(parsed?.permissions) ? parsed.permissions : []
-  } catch {
-    return []
-  }
-})
-const canManageTransfers = computed(() => userPermissions.value.includes('registrar_traspasos'))
-const canReceiveTransfers = computed(() => userPermissions.value.includes('recibir_traspasos'))
+const { hasPermission } = usePermissions()
+const canManageTransfers = computed(() => hasPermission('registrar_traspasos'))
+const canReceiveTransfers = computed(() => hasPermission('recibir_traspasos'))
 
 const receiveTransfer = async () => {
   try {
@@ -192,15 +185,26 @@ const cancelTransfer = async () => {
   <VDialog
     :model-value="isDialogVisible"
     max-width="850"
+    :fullscreen="$vuetify.display.xs"
+    scrollable
     @update:model-value="val => emit('update:isDialogVisible', val)"
   >
     <DialogCloseBtn
+      v-if="!$vuetify.display.xs"
       variant="text"
       size="default"
       @click="emit('update:isDialogVisible', false)"
     />
 
-    <VCard v-if="transfer" class="pa-sm-8 pa-4">
+    <VCard v-if="isLoading" class="pa-8 text-center">
+      <VProgressCircular indeterminate color="primary" class="mb-3" />
+      <div class="text-body-2 text-medium-emphasis">Cargando detalle del traspaso...</div>
+    </VCard>
+
+    <VCard v-else-if="transfer" class="pa-sm-8 pa-4">
+      <div v-if="$vuetify.display.xs" class="d-flex justify-end mb-2">
+        <VBtn icon="ri-close-line" variant="text" size="small" @click="emit('update:isDialogVisible', false)" />
+      </div>
       <div class="text-center mb-6">
         <VIcon
           icon="ri-truck-line"

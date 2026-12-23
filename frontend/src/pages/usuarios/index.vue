@@ -84,11 +84,14 @@
     user_delete.value = item;
   }
 
+  const { hasPermission } = usePermissions();
+
   const avatarText = value => {
-    const names = value.split(" ");
+    if (!value || typeof value !== "string") return "";
+    const names = value.trim().split(/\s+/);
     let initials = "";
     names.forEach((name) => {
-      initials += name.charAt(0).toUpperCase();
+      if (name) initials += name.charAt(0).toUpperCase();
     });
     return initials;
   };
@@ -119,21 +122,22 @@
             Gestion de Usuarios
           </VCardTitle>
           <VCardText>
-            <VRow class="justify-space-between">
-              <VCol cols="3">
+            <VRow class="justify-space-between align-center">
+              <VCol cols="12" sm="5">
                 <VTextField
                   placeholder="Buscar Usuario"
                   density="compact"
-                  class="me-3"
                   prepend-inner-icon="ri-search-line"
+                  clearable
                   v-model="buscar"
                   @keyup.enter="list()"
+                  @click:clear="buscar = ''; list()"
                 />
               </VCol>
-              <VCol cols="2" class="text-end">
-                <VBtn color="success" @click="isUserAddDialog = !isUserAddDialog">
+              <VCol v-if="hasPermission('registrar_usuario')" cols="12" sm="4" class="text-sm-end">
+                <VBtn color="success" block :class="$vuetify.display.smAndUp ? 'w-auto' : ''" @click="isUserAddDialog = !isUserAddDialog">
                   <VIcon
-                    end
+                    start
                     icon="ri-add-circle-fill"
                   />
                   Agregar Usuario
@@ -188,7 +192,7 @@
               <span class="text-h6">{{ item.email }}</span>
             </template>
             <template #item.role="{ item }">
-              <span class="text-h6">{{ item.role.name }}</span>
+              <span class="text-h6">{{ item.role?.name || '-' }}</span>
             </template>
             <template #item.state="{ item }">
               <VChip
@@ -203,6 +207,7 @@
             <template #item.action="{ item }">
               <div class="d-flex gap-1">
                 <IconBtn
+                  v-if="hasPermission('editar_usuario')"
                   size="small"
                   color="info"
                   variant="tonal"
@@ -211,6 +216,7 @@
                   <VIcon icon="ri-pencil-line"  size="25" />
                 </IconBtn>
                 <IconBtn
+                  v-if="hasPermission('eliminar_usuario')"
                   size="small"
                   color="error"
                   variant="tonal"

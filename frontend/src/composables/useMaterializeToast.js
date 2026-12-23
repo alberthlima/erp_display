@@ -229,6 +229,12 @@ export const useMaterializeToast = () => {
     showError,
     showWarning,
     showInfo,
+
+    // Alias compatibles
+    success: showSuccess,
+    error: showError,
+    warning: showWarning,
+    info: showInfo,
     
     // Métodos especiales
     showFromLaravel,

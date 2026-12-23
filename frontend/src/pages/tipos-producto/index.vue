@@ -75,6 +75,8 @@ onMounted(() => {
   list();
 });
 
+const { hasPermission } = usePermissions();
+
 definePage({
   meta: {
     permission: "listar_categoria",
@@ -108,7 +110,7 @@ definePage({
                   "
                 />
               </VCol>
-              <VCol cols="12" sm="3" class="text-sm-end">
+              <VCol v-if="hasPermission('registrar_categoria')" cols="12" sm="3" class="text-sm-end">
                 <VBtn color="success" @click="isCategoryAddDialog = true">
                   <VIcon start icon="ri-add-circle-fill" />
                   Nuevo Tipo de Producto
@@ -181,8 +183,8 @@ definePage({
                         item.attributes_schema?.length ? 'primary' : 'secondary'
                       "
                       variant="tonal"
-                      class="cursor-pointer"
-                      @click="editItem(item)"
+                      :class="hasPermission('editar_categoria') ? 'cursor-pointer' : ''"
+                      @click="hasPermission('editar_categoria') && editItem(item)"
                     >
                       <VIcon start icon="ri-list-settings-line" size="14" />
                       {{ item.attributes_schema?.length || 0 }}
@@ -243,6 +245,7 @@ definePage({
               <template #[`item.action`]="{ item }">
                 <div class="d-flex gap-1">
                   <VBtn
+                    v-if="hasPermission('editar_categoria')"
                     icon
                     size="x-small"
                     color="primary"
@@ -252,6 +255,7 @@ definePage({
                     <VIcon icon="ri-edit-line" size="18" />
                   </VBtn>
                   <VBtn
+                    v-if="hasPermission('eliminar_categoria')"
                     icon
                     size="x-small"
                     color="error"
