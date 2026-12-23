@@ -39,7 +39,15 @@ class TestingController extends Controller
             ->where('serial', $serial)
             ->orWhere('serial_tapa', $serial)
             ->orWhere('serial_alias', $serial)
-            ->with(['product.brand', 'product.category', 'variant.prices', 'branch'])
+            ->with([
+                'product.brand',
+                'product.category',
+                'variant.prices',
+                'branch',
+                'batch',
+                'photos',
+                'movements' => fn ($q) => $q->with('user:id,name,surname')->latest('id')->limit(8),
+            ])
             ->first();
 
         if (! $unit) {
@@ -107,11 +115,41 @@ class TestingController extends Controller
             $grade = strtoupper($data['condition_grade']);
 
             $unit = InventoryUnit::where('serial', $serial)->first();
+            $serialReplacedFrom = null;
+            $modelChangedFrom = null;
+            $claimedFromBranch = null;
 
-            if ($unit && $unit->product_id !== $product->id) {
-                throw ValidationException::withMessages([
-                    'serial' => 'El serial ya esta registrado para otro modelo. Verifique el serial o el modelo master.',
-                ]);
+            // Si no existe con el serial nuevo pero se indicó reemplazar una unidad errónea del manifiesto
+            if (! $unit && ! empty($data['replace_unit_id'])) {
+                $targetUnit = InventoryUnit::with(['product', 'branch'])->findOrFail($data['replace_unit_id']);
+                if (! in_array($targetUnit->status, ['EN_TESTEO', 'EN_ESPERA_REPUESTO'], true)) {
+                    throw ValidationException::withMessages([
+                        'replace_unit_id' => "Solo se puede reemplazar el serial de unidades EN_TESTEO o EN_ESPERA_REPUESTO (actual: {$targetUnit->status}).",
+                    ]);
+                }
+
+                $serialReplacedFrom = strtoupper(trim((string) $targetUnit->serial));
+                $existingAliases = array_filter(array_map('trim', explode(' / ', (string) $targetUnit->serial_alias)));
+                if ($serialReplacedFrom !== '' && ! in_array($serialReplacedFrom, $existingAliases, true)) {
+                    $existingAliases[] = $serialReplacedFrom;
+                }
+                $targetUnit->serial_alias = mb_substr(implode(' / ', $existingAliases), 0, 250);
+                $targetUnit->serial = $serial;
+                $unit = $targetUnit;
+            }
+
+            if ($unit && (int) $unit->product_id !== (int) $product->id) {
+                $canChangeModel = ! empty($data['allow_model_change'])
+                    && in_array($unit->status, ['EN_TESTEO', 'EN_ESPERA_REPUESTO'], true);
+
+                if (! $canChangeModel) {
+                    throw ValidationException::withMessages([
+                        'serial' => 'El serial ya esta registrado para otro modelo. Marca la confirmación de cambio de modelo respecto al manifiesto si el equipo físico difiere.',
+                    ]);
+                }
+
+                $oldProd = Product::find($unit->product_id);
+                $modelChangedFrom = $oldProd?->model_name ?? "ID {$unit->product_id}";
             }
 
             if ($unit && in_array($unit->status, self::RE_TEST_BLOCKED_STATUSES, true)) {
@@ -123,6 +161,21 @@ class TestingController extends Controller
             $isNew = ! $unit;
             $previousStatus = $unit ? $unit->status : 'EN_TESTEO';
             $previousGrade = $unit ? $unit->condition_grade : null;
+            $previousBranchId = $unit ? $unit->branch_id : null;
+
+            if ($unit && $previousBranchId && (int) $previousBranchId !== (int) $branchId && $previousStatus === 'EN_TESTEO') {
+                $oldBranch = Branch::find($previousBranchId);
+                $newBranch = Branch::find($branchId);
+                $claimedFromBranch = [
+                    'from_id' => $previousBranchId,
+                    'from_label' => $oldBranch?->code ?? $oldBranch?->name ?? "ID {$previousBranchId}",
+                    'to_label' => $newBranch?->code ?? $newBranch?->name ?? "ID {$branchId}",
+                ];
+            }
+
+            $unit?->loadMissing('variant');
+            $previousVariantLabel = $unit?->variant ? $this->variants->label($unit->variant) : 'Sin specs';
+            $previousDetails = trim((string) ($unit?->details ?? ''));
 
             $unit ??= new InventoryUnit(['serial' => $serial]);
 
@@ -156,6 +209,45 @@ class TestingController extends Controller
             $unit->save();
 
             $movementService = app(\App\Services\StockMovementService::class);
+            if ($serialReplacedFrom !== null) {
+                $movementService->recordMovement(
+                    unit: $unit,
+                    movementType: 'CORRECCION_SERIAL_TESTEO',
+                    toStatus: $unit->status,
+                    fromStatus: $previousStatus,
+                    fromBranchId: $previousBranchId ?? $branchId,
+                    toBranchId: $branchId,
+                    userId: auth()->id(),
+                    notes: "Serial manifiesto {$serialReplacedFrom} reemplazado por {$serial} en mesa de testeo"
+                );
+            }
+
+            if ($modelChangedFrom !== null) {
+                $movementService->recordMovement(
+                    unit: $unit,
+                    movementType: 'CORRECCION_MODELO_TESTEO',
+                    toStatus: $unit->status,
+                    fromStatus: $previousStatus,
+                    fromBranchId: $previousBranchId ?? $branchId,
+                    toBranchId: $branchId,
+                    userId: auth()->id(),
+                    notes: "Modelo manifiesto ({$modelChangedFrom}) corregido a ({$product->model_name}) en mesa de testeo"
+                );
+            }
+
+            if ($claimedFromBranch !== null) {
+                $movementService->recordMovement(
+                    unit: $unit,
+                    movementType: 'RECLAMO_TESTEO_SUCURSAL',
+                    toStatus: $unit->status,
+                    fromStatus: $previousStatus,
+                    fromBranchId: $claimedFromBranch['from_id'],
+                    toBranchId: $branchId,
+                    userId: auth()->id(),
+                    notes: "Reclamo automático en testeo: {$claimedFromBranch['from_label']} → {$claimedFromBranch['to_label']}"
+                );
+            }
+
             if (! $isNew && $previousGrade && $previousGrade !== $grade) {
                 $movementService->recordGradeChange(
                     unit: $unit,
@@ -163,6 +255,31 @@ class TestingController extends Controller
                     previousGrade: $previousGrade,
                     reason: 'Actualización en testeo técnico'
                 );
+            }
+
+            $newVariantLabel = $this->variants->label($variant);
+            $newDetails = trim((string) ($data['details'] ?? ''));
+
+            if (! $isNew) {
+                $noteParts = [];
+                if ($previousVariantLabel !== $newVariantLabel) {
+                    $noteParts[] = "Hardware: {$previousVariantLabel} → {$newVariantLabel}";
+                }
+                if ($previousGrade && $previousGrade !== $grade) {
+                    $noteParts[] = "CAT: {$previousGrade} → {$grade}";
+                }
+                if ($newDetails !== '') {
+                    $noteParts[] = "Obs.: {$newDetails}";
+                }
+                if ($previousDetails !== '' && $previousDetails !== $newDetails) {
+                    $noteParts[] = "Obs. anterior: {$previousDetails}";
+                }
+                $movementNotes = count($noteParts) > 0
+                    ? implode(' | ', $noteParts)
+                    : 'Re-testeo técnico procesado';
+            } else {
+                $movementNotes = "Hardware: {$newVariantLabel} | CAT: {$grade}"
+                    . ($newDetails !== '' ? " | Obs.: {$newDetails}" : '');
             }
 
             $movementService->recordMovement(
@@ -173,13 +290,22 @@ class TestingController extends Controller
                 fromBranchId: $unit->branch_id,
                 toBranchId: $unit->branch_id,
                 userId: auth()->id(),
-                notes: $data['details'] ?? 'Testeo técnico procesado'
+                notes: $movementNotes
             );
 
-            $unit->load(['product.brand', 'product.category', 'variant.prices', 'branch', 'tester']);
+            $unit->load([
+                'product.brand',
+                'product.category',
+                'variant.prices',
+                'branch',
+                'batch',
+                'photos',
+                'tester',
+                'movements' => fn ($q) => $q->with('user:id,name,surname')->latest('id')->limit(8),
+            ]);
 
             return response()->json([
-                'message' => 'Equipo procesado e ingresado al inventario correctamente. Queda pendiente de aprobacion de calidad.',
+                'message' => 'Equipo procesado e ingresado al inventario correctamente.',
                 'data' => $this->unitData($unit),
                 'variant_created' => $variantCreated,
             ], 200);
@@ -266,10 +392,12 @@ class TestingController extends Controller
     }
 
     /**
-     * Métricas rápidas de la mesa de testeo del día actual.
+     * Métricas rápidas de la mesa de testeo del día actual (filtrable por almacén y lote).
      */
-    public function stats(): JsonResponse
+    public function stats(Request $request): JsonResponse
     {
+        $branchId = $request->query('branch_id');
+        $batchId = $request->query('batch_id');
         $today = now()->startOfDay();
 
         $testedToday = InventoryUnit::where('tested_at', '>=', $today)->count();
@@ -290,19 +418,31 @@ class TestingController extends Controller
 
         $recentUnits = InventoryUnit::query()
             ->whereNotNull('tested_at')
-            ->with(['product.brand', 'product.category', 'variant.prices', 'branch'])
+            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
+            ->when($batchId, fn ($q) => $q->where('batch_id', $batchId))
+            ->with(['product.brand', 'product.category', 'variant.prices', 'branch', 'batch', 'photos'])
             ->latest('tested_at')
             ->limit(15)
             ->get()
             ->map(fn ($u) => $this->unitData($u));
 
+        $pendingLimit = ($branchId || $batchId) ? 100 : 40;
         $pendingQueue = InventoryUnit::query()
             ->where('status', 'EN_TESTEO')
-            ->with(['product.brand', 'product.category', 'variant.prices', 'branch'])
+            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
+            ->when($batchId, fn ($q) => $q->where('batch_id', $batchId))
+            ->with(['product.brand', 'product.category', 'variant.prices', 'branch', 'batch', 'photos'])
             ->latest('id')
-            ->limit(25)
+            ->limit($pendingLimit)
             ->get()
             ->map(fn ($u) => $this->unitData($u));
+
+        $activeBatches = \App\Models\InventoryBatch::query()
+            ->whereHas('units', fn ($q) => $q->where('status', 'EN_TESTEO'))
+            ->withCount(['units as pending_count' => fn ($q) => $q->where('status', 'EN_TESTEO')])
+            ->latest('id')
+            ->limit(30)
+            ->get(['id', 'code', 'supplier', 'branch_id']);
 
         return response()->json([
             'stats' => [
@@ -314,6 +454,7 @@ class TestingController extends Controller
             ],
             'recent' => $recentUnits,
             'pending_queue' => $pendingQueue,
+            'active_batches' => $activeBatches,
         ]);
     }
 
@@ -362,6 +503,30 @@ class TestingController extends Controller
                 'name' => $unit->branch->name,
                 'city' => $unit->branch->city,
             ] : null,
+            'batch_id' => $unit->batch_id,
+            'batch_code' => $unit->relationLoaded('batch') ? $unit->batch?->code : null,
+            'photos' => $unit->relationLoaded('photos')
+                ? $unit->photos->map(fn ($p) => [
+                    'id' => $p->id,
+                    'url' => $p->url,
+                    'stage' => $p->stage,
+                    'caption' => $p->caption,
+                    'created_at' => $p->created_at?->format('d/m/Y H:i'),
+                ])->values()->all()
+                : [],
+            'history' => $unit->relationLoaded('movements')
+                ? $unit->movements->map(fn ($m) => [
+                    'id' => $m->id,
+                    'movement_type' => $m->movement_type,
+                    'from_status' => $m->from_status,
+                    'to_status' => $m->to_status,
+                    'notes' => $m->notes,
+                    'user' => $m->relationLoaded('user') && $m->user
+                        ? (trim(($m->user->name ?? '').' '.($m->user->surname ?? '')) ?: 'Sistema')
+                        : 'Sistema',
+                    'created_at' => $m->created_at?->format('d/m/Y H:i'),
+                ])->values()->all()
+                : [],
         ];
     }
 }

@@ -16,6 +16,8 @@ const toast = useMaterializeToast()
 const isLoading = ref(false)
 const isFinalizing = ref(false)
 const batchDetail = ref(null)
+const reconciliation = ref(null)
+const showDiscrepancies = ref(false)
 const serialSearch = ref('')
 
 const unitStatusColor = status => {
@@ -58,6 +60,7 @@ const loadDetail = async () => {
     isLoading.value = true
     const res = await $api(`/inventory-batches/${props.batchId}`, { method: 'GET' })
     batchDetail.value = res?.data || null
+    reconciliation.value = res?.reconciliation || null
   } catch (error) {
     console.error('Error cargando detalle del lote:', error)
     toast.showError(error?._data?.message || 'No se pudo cargar el detalle del lote', 'Error')
@@ -105,10 +108,15 @@ const close = () => {
   <VDialog
     :model-value="isDialogVisible"
     max-width="960"
+    :fullscreen="$vuetify.display.xs"
+    scrollable
     @update:model-value="val => { if (!val) close() }"
   >
     <VCard class="pa-sm-8 pa-4">
-      <DialogCloseBtn variant="text" size="default" @click="close" />
+      <DialogCloseBtn v-if="!$vuetify.display.xs" variant="text" size="default" @click="close" />
+      <div v-if="$vuetify.display.xs" class="d-flex justify-end mb-2">
+        <VBtn icon="ri-close-line" variant="text" size="small" @click="close" />
+      </div>
 
       <div v-if="isLoading" class="text-center py-10">
         <VProgressCircular indeterminate color="primary" />
@@ -168,31 +176,100 @@ const close = () => {
           </div>
         </div>
 
-        <!-- Resumen KPI -->
-        <VRow class="mb-4">
-          <VCol cols="6" sm="4">
-            <VCard variant="tonal" color="primary" class="pa-3 text-center">
-              <div class="text-caption">Total Equipos</div>
-              <div class="text-h6 font-weight-bold">{{ batchDetail.units?.length || batchDetail.received_quantity || 0 }}</div>
+        <!-- Resumen KPI + Conciliación del Lote -->
+        <VRow dense class="mb-4">
+          <VCol cols="6" sm="2">
+            <VCard variant="tonal" color="primary" class="pa-2 text-center">
+              <div class="text-caption">Esperados</div>
+              <div class="text-h6 font-weight-bold">{{ reconciliation?.expected ?? batchDetail.expected_quantity ?? batchDetail.units?.length ?? 0 }}</div>
             </VCard>
           </VCol>
-          <VCol cols="6" sm="4">
-            <VCard variant="tonal" color="warning" class="pa-3 text-center">
-              <div class="text-caption">Pendientes de Testeo</div>
+          <VCol cols="6" sm="2">
+            <VCard variant="tonal" color="success" class="pa-2 text-center">
+              <div class="text-caption">Testeados</div>
+              <div class="text-h6 font-weight-bold">{{ reconciliation?.tested_ok ?? 0 }}</div>
+            </VCard>
+          </VCol>
+          <VCol cols="6" sm="2">
+            <VCard variant="tonal" color="warning" class="pa-2 text-center">
+              <div class="text-caption">Pendientes</div>
               <div class="text-h6 font-weight-bold">
-                {{ (batchDetail.units || []).filter(u => u.status === 'EN_TESTEO').length }}
+                {{ reconciliation?.pending_testing ?? (batchDetail.units || []).filter(u => u.status === 'EN_TESTEO').length }}
               </div>
             </VCard>
           </VCol>
-          <VCol cols="12" sm="4">
-            <VCard variant="tonal" color="secondary" class="pa-3 text-center">
-              <div class="text-caption">Fecha Recepción</div>
-              <div class="text-body-1 font-weight-bold mt-1">
-                {{ batchDetail.received_at ? new Date(batchDetail.received_at).toLocaleDateString('es-BO') : 'N/A' }}
-              </div>
+          <VCol cols="6" sm="3">
+            <VCard
+              variant="tonal"
+              :color="(reconciliation?.model_corrections_count || 0) > 0 ? 'info' : 'secondary'"
+              class="pa-2 text-center cursor-pointer"
+              @click="showDiscrepancies = !showDiscrepancies"
+            >
+              <div class="text-caption">Modelos Corregidos</div>
+              <div class="text-h6 font-weight-bold">{{ reconciliation?.model_corrections_count ?? 0 }}</div>
+            </VCard>
+          </VCol>
+          <VCol cols="12" sm="3">
+            <VCard
+              variant="tonal"
+              :color="(reconciliation?.serial_corrections_count || 0) > 0 ? 'error' : 'secondary'"
+              class="pa-2 text-center cursor-pointer"
+              @click="showDiscrepancies = !showDiscrepancies"
+            >
+              <div class="text-caption">Seriales Corregidos</div>
+              <div class="text-h6 font-weight-bold">{{ reconciliation?.serial_corrections_count ?? 0 }}</div>
             </VCard>
           </VCol>
         </VRow>
+
+        <!-- Panel de Discrepancias de Conciliación -->
+        <VCard
+          v-if="reconciliation && (reconciliation.model_corrections_count > 0 || reconciliation.serial_corrections_count > 0)"
+          variant="outlined"
+          color="warning"
+          class="mb-4 pa-3"
+        >
+          <div class="d-flex flex-wrap align-center justify-space-between gap-2">
+            <div class="text-subtitle-2 font-weight-bold d-flex align-center">
+              <VIcon icon="ri-error-warning-line" class="me-1 text-warning" />
+              Discrepancias detectadas en testeo ({{ reconciliation.model_corrections_count + reconciliation.serial_corrections_count }})
+            </div>
+            <VBtn size="x-small" variant="tonal" color="warning" @click="showDiscrepancies = !showDiscrepancies">
+              {{ showDiscrepancies ? 'Ocultar' : 'Ver Detalle' }}
+            </VBtn>
+          </div>
+          <VExpandTransition>
+            <div v-if="showDiscrepancies" class="mt-2">
+              <VTable density="compact" class="text-caption">
+                <thead>
+                  <tr>
+                    <th>Tipo</th>
+                    <th>Serial Actual</th>
+                    <th>Detalle</th>
+                    <th>Tester</th>
+                    <th>Fecha</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(d, idx) in reconciliation.serial_corrections" :key="'s-' + idx">
+                    <td><VChip size="x-small" color="error" variant="tonal">Serial</VChip></td>
+                    <td class="font-weight-bold">{{ d.serial }}</td>
+                    <td>{{ d.notes }}</td>
+                    <td>{{ d.user }}</td>
+                    <td>{{ d.created_at }}</td>
+                  </tr>
+                  <tr v-for="(d, idx) in reconciliation.model_corrections" :key="'m-' + idx">
+                    <td><VChip size="x-small" color="info" variant="tonal">Modelo</VChip></td>
+                    <td class="font-weight-bold">{{ d.serial }}</td>
+                    <td>{{ d.notes }}</td>
+                    <td>{{ d.user }}</td>
+                    <td>{{ d.created_at }}</td>
+                  </tr>
+                </tbody>
+              </VTable>
+            </div>
+          </VExpandTransition>
+        </VCard>
 
         <VAlert
           v-if="batchDetail.notes"

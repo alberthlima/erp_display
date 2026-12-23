@@ -98,8 +98,56 @@ class InventoryBatchController extends Controller
             'units.branch',
         ])->loadCount('units');
 
+        $unitIds = $inventory_batch->units->pluck('id')->all();
+        $unitMap = $inventory_batch->units->keyBy('id');
+
+        $discrepancyMovements = empty($unitIds)
+            ? collect()
+            : \App\Models\StockMovement::query()
+                ->whereIn('inventory_unit_id', $unitIds)
+                ->whereIn('movement_type', ['CORRECCION_MODELO_TESTEO', 'CORRECCION_SERIAL_TESTEO', 'RECLAMO_TESTEO_SUCURSAL'])
+                ->with('user:id,name,surname')
+                ->latest('id')
+                ->get();
+
+        $modelCorrections = $discrepancyMovements
+            ->where('movement_type', 'CORRECCION_MODELO_TESTEO')
+            ->map(fn ($m) => [
+                'unit_id' => $m->inventory_unit_id,
+                'serial' => $unitMap->get($m->inventory_unit_id)?->serial,
+                'notes' => $m->notes,
+                'user' => trim(($m->user?->name ?? '').' '.($m->user?->surname ?? '')) ?: 'Sistema',
+                'created_at' => $m->created_at?->format('d/m/Y H:i'),
+            ])->values()->all();
+
+        $serialCorrections = $discrepancyMovements
+            ->where('movement_type', 'CORRECCION_SERIAL_TESTEO')
+            ->map(fn ($m) => [
+                'unit_id' => $m->inventory_unit_id,
+                'serial' => $unitMap->get($m->inventory_unit_id)?->serial,
+                'serial_alias' => $unitMap->get($m->inventory_unit_id)?->serial_alias,
+                'notes' => $m->notes,
+                'user' => trim(($m->user?->name ?? '').' '.($m->user?->surname ?? '')) ?: 'Sistema',
+                'created_at' => $m->created_at?->format('d/m/Y H:i'),
+            ])->values()->all();
+
+        $branchClaimsCount = $discrepancyMovements->where('movement_type', 'RECLAMO_TESTEO_SUCURSAL')->count();
+        $pendingTesting = $inventory_batch->units->where('status', 'EN_TESTEO')->count();
+        $totalUnits = $inventory_batch->units->count();
+
         return response()->json([
             'data' => $inventory_batch,
+            'reconciliation' => [
+                'expected' => $inventory_batch->expected_quantity ?: $totalUnits,
+                'total_units' => $totalUnits,
+                'pending_testing' => $pendingTesting,
+                'tested_ok' => $totalUnits - $pendingTesting,
+                'model_corrections_count' => count($modelCorrections),
+                'model_corrections' => $modelCorrections,
+                'serial_corrections_count' => count($serialCorrections),
+                'serial_corrections' => $serialCorrections,
+                'branch_claims_count' => $branchClaimsCount,
+            ],
         ]);
     }
 

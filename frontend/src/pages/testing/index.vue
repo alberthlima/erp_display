@@ -25,9 +25,161 @@ const stats = ref({
 });
 const recentUnits = ref([]);
 const pendingQueue = ref([]);
+const activeBatches = ref([]);
+const queueBranchFilter = ref(null);
+const queueBatchFilter = ref(null);
 const rightTab = ref("pending");
 const modelVariants = ref([]);
 const isLoadingModelVariants = ref(false);
+
+// Conciliación de modelo / serial y fotos de evidencia
+const loadedUnitProductId = ref(null);
+const loadedUnitModelName = ref("");
+const loadedUnitStatus = ref("");
+const loadedUnitBranchName = ref("");
+const allowModelChange = ref(false);
+const serialResolutionMode = ref("new"); // 'new' | 'replace'
+const replaceUnitId = ref(null);
+
+const photoCaption = ref("BIOS / Serial");
+const photoCaptionOptions = ["BIOS / Serial", "Características", "Upgrade / Mejora", "Detalle Físico"];
+const queuedPhotos = ref([]); // { file, previewUrl, caption }
+const loadedUnitPhotos = ref([]);
+const loadedUnitHistory = ref([]);
+const showUnitHistory = ref(false);
+const cameraInputRef = ref(null);
+const galleryInputRef = ref(null);
+const isUploadingPhotos = ref(false);
+
+const isModelMismatch = computed(() => {
+  return (
+    serialStatus.value === "found" &&
+    loadedUnitProductId.value &&
+    form.value.product_id &&
+    Number(form.value.product_id) !== Number(loadedUnitProductId.value)
+  );
+});
+
+const compressImageFile = (file, maxDim = 1600, quality = 0.8) =>
+  new Promise((resolve) => {
+    if (!file || !file.type?.startsWith("image/")) {
+      resolve(file);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const cleanName = (file.name || "evidencia.jpg").replace(/\.[^.]+$/, "") + ".jpg";
+            resolve(new File([blob], cleanName, { type: "image/jpeg" }));
+          },
+          "image/jpeg",
+          quality,
+        );
+      };
+      img.onerror = () => resolve(file);
+      img.src = e.target.result;
+    };
+    reader.onerror = () => resolve(file);
+    reader.readAsDataURL(file);
+  });
+
+const onPhotoFilesSelected = async (event) => {
+  const files = Array.from(event.target?.files || []);
+  event.target.value = "";
+  if (!files.length) return;
+  for (const raw of files) {
+    const compressed = await compressImageFile(raw);
+    const previewUrl = URL.createObjectURL(compressed);
+    queuedPhotos.value.push({
+      file: compressed,
+      previewUrl,
+      caption: photoCaption.value,
+    });
+  }
+  toast.showInfo(`${files.length} foto(s) lista(s) para subir al guardar`, "Evidencia Adjunta");
+};
+
+const removeQueuedPhoto = (idx) => {
+  const item = queuedPhotos.value[idx];
+  if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  queuedPhotos.value.splice(idx, 1);
+};
+
+const clearQueuedPhotos = () => {
+  queuedPhotos.value.forEach((p) => {
+    if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+  });
+  queuedPhotos.value = [];
+};
+
+const uploadQueuedPhotos = async (unitId) => {
+  if (!unitId || queuedPhotos.value.length === 0) return;
+  isUploadingPhotos.value = true;
+  let uploaded = 0;
+  try {
+    for (const item of queuedPhotos.value) {
+      const fd = new FormData();
+      fd.append("photo", item.file);
+      fd.append("stage", "TESTEO");
+      fd.append("caption", item.caption || "BIOS / Serial");
+      await $api(`/inventory-units/${unitId}/photos`, {
+        method: "POST",
+        body: fd,
+      });
+      uploaded++;
+    }
+    if (uploaded > 0) {
+      toast.showSuccess(`${uploaded} foto(s) de evidencia guardada(s)`, "Fotos Subidas");
+    }
+  } catch (err) {
+    console.error("Error subiendo fotos:", err);
+    toast.showWarning("Equipo guardado, pero falló la subida de alguna foto. Reintenta desde Stock por Serial.", "Aviso Fotos");
+  } finally {
+    isUploadingPhotos.value = false;
+    clearQueuedPhotos();
+  }
+};
+
+const onReplaceUnitSelected = (unitId) => {
+  const u = pendingQueue.value.find((x) => x.id === unitId);
+  if (u?.product?.id) {
+    form.value.product_id = u.product.id;
+  }
+};
+
+const saveBranchPreference = (branchId) => {
+  try {
+    if (branchId) localStorage.setItem("erp_testing_branch_id", String(branchId));
+  } catch {
+    // ignore storage errors
+  }
+};
 
 const loadModelVariants = async (productId) => {
   if (!productId) {
@@ -233,9 +385,23 @@ const loadDependencies = async () => {
           ? rawBranches
           : [];
 
-    // Asignar por defecto Almacén Calatayud DEP-C
+    // Restaurar almacén preferido del tester (ej. DEP-SCZ para Santa Cruz) o usar DEP-C / primero
+    let savedBranchId = null;
+    try {
+      const rawSaved = localStorage.getItem("erp_testing_branch_id");
+      if (rawSaved) savedBranchId = Number(rawSaved);
+    } catch {
+      savedBranchId = null;
+    }
+
+    const savedBranch = savedBranchId
+      ? list_branches.value.find((b) => Number(b.id) === savedBranchId)
+      : null;
     const depC = list_branches.value.find((b) => b.code === "DEP-C");
-    if (depC) {
+    if (savedBranch) {
+      form.value.branch_id = savedBranch.id;
+      queueBranchFilter.value = savedBranch.id;
+    } else if (depC) {
       form.value.branch_id = depC.id;
     } else if (list_branches.value.length > 0) {
       form.value.branch_id = list_branches.value[0].id;
@@ -245,6 +411,11 @@ const loadDependencies = async () => {
       stats.value = statsRes.stats;
       recentUnits.value = statsRes.recent || [];
       pendingQueue.value = statsRes.pending_queue || [];
+      activeBatches.value = statsRes.active_batches || [];
+    }
+
+    if (queueBranchFilter.value) {
+      await refreshStats();
     }
   } catch (error) {
     console.error("Error cargando dependencias de testing:", error);
@@ -258,7 +429,21 @@ const selectUnitForTesting = (unit, showToast = true) => {
   serialInput.value = unit.serial;
   form.value.serial = unit.serial;
   form.value.product_id = unit.product?.id || null;
-  form.value.branch_id = unit.branch?.id || form.value.branch_id;
+  loadedUnitProductId.value = unit.product?.id || null;
+  loadedUnitModelName.value = unit.product?.model_name || "";
+  loadedUnitStatus.value = unit.status || "";
+  loadedUnitBranchName.value = unit.branch?.code || unit.branch?.name || "";
+  loadedUnitPhotos.value = Array.isArray(unit.photos) ? unit.photos : [];
+  loadedUnitHistory.value = Array.isArray(unit.history) ? unit.history : [];
+  showUnitHistory.value = false;
+  allowModelChange.value = false;
+  serialResolutionMode.value = "new";
+  replaceUnitId.value = null;
+  // Mantener almacén de trabajo del tester (ej. DEP-SCZ) si ya tiene uno elegido;
+  // así cuando un tester de Santa Cruz escanea un equipo EN_TESTEO de La Paz, lo reclama automáticamente.
+  if (!form.value.branch_id) {
+    form.value.branch_id = unit.branch?.id || null;
+  }
   form.value.condition_grade = unit.condition_grade || "A";
   form.value.status =
     unit.status === "EN_TESTEO" ? "DISPONIBLE" : unit.status || "DISPONIBLE";
@@ -273,6 +458,10 @@ const selectUnitForTesting = (unit, showToast = true) => {
     form.value.storage_type = unit.variant.storage_type || null;
     form.value.gpu = unit.variant.gpu || "Integrada";
   } else {
+    form.value.cpu = null;
+    form.value.ram_gb = null;
+    form.value.storage_capacity = null;
+    form.value.storage_type = null;
     form.value.gpu = "Integrada";
   }
   serialSuggestions.value = [];
@@ -295,6 +484,16 @@ const clearSerialState = () => {
   serialSuggestions.value = [];
   serialStatus.value = "idle";
   confirmNewSerial.value = false;
+  loadedUnitProductId.value = null;
+  loadedUnitModelName.value = "";
+  loadedUnitStatus.value = "";
+  loadedUnitBranchName.value = "";
+  loadedUnitPhotos.value = [];
+  loadedUnitHistory.value = [];
+  showUnitHistory.value = false;
+  allowModelChange.value = false;
+  serialResolutionMode.value = "new";
+  replaceUnitId.value = null;
 };
 
 // Búsqueda inteligente en vivo (debounce) al tipear 3+ caracteres para evitar errores de dedo
@@ -388,54 +587,77 @@ const submitTest = async () => {
     return;
   }
 
+  if (isModelMismatch.value && !allowModelChange.value) {
+    toast.showWarning(
+      "Confirma el cambio de modelo respecto al manifiesto antes de guardar.",
+      "Modelo Diferente",
+    );
+    return;
+  }
+
+  if (
+    serialStatus.value !== "found" &&
+    serialResolutionMode.value === "replace" &&
+    !replaceUnitId.value
+  ) {
+    toast.showWarning(
+      "Selecciona el serial erróneo del manifiesto que deseas reemplazar.",
+      "Reemplazo de Serial",
+    );
+    return;
+  }
+
   try {
     isSubmitting.value = true;
-    const response = await $api("/testing/process", {
+    const payload = {
+      serial: form.value.serial,
+      product_id: form.value.product_id,
+      branch_id: form.value.branch_id,
+      condition_grade: form.value.condition_grade,
+      status: form.value.status,
+      cpu: form.value.cpu,
+      ram_gb: form.value.ram_gb,
+      storage_capacity: form.value.storage_capacity,
+      storage_type: form.value.storage_type,
+      gpu: form.value.gpu,
+      defects: form.value.defects,
+      details: form.value.details,
+      battery_health: form.value.battery_health,
+      battery_cycles: form.value.battery_cycles,
+      testing_started_at: testingStartedAt.value,
+      allow_model_change: isModelMismatch.value ? allowModelChange.value : false,
+      replace_unit_id:
+        serialStatus.value !== "found" && serialResolutionMode.value === "replace"
+          ? replaceUnitId.value
+          : null,
+    };
+
+    const res = await $api("/testing/process", {
       method: "POST",
-      body: {
-        serial: form.value.serial,
-        product_id: form.value.product_id,
-        branch_id: form.value.branch_id,
-        condition_grade: form.value.condition_grade,
-        status: form.value.status,
-        cpu: form.value.cpu,
-        ram_gb: form.value.ram_gb,
-        storage_capacity: form.value.storage_capacity,
-        storage_type: form.value.storage_type,
-        gpu: form.value.gpu,
-        defects: form.value.defects,
-        details: form.value.details,
-        battery_health: form.value.battery_health,
-        battery_cycles: form.value.battery_cycles,
-        testing_started_at: testingStartedAt.value,
-      },
-      onResponse({ response }) {
-        if (response.status === 200) {
-          const variantMsg = response._data.variant_created
-            ? " (Nueva variante técnica creada al vuelo)"
-            : " (Variante existente vinculada)";
-
-          toast.showSuccess(
-            response._data.message + variantMsg,
-            "Equipo Ingresado",
-          );
-
-          // Refrescar métricas y lista reciente
-          refreshStats();
-
-          // Limpiar formulario y enfocar input para el siguiente equipo
-          resetFormForNextScan();
-        } else {
-          toast.showError(
-            response._data.message || "Error al procesar testeo",
-            "Error",
-          );
-        }
-      },
+      body: payload,
     });
+
+    const variantMsg = res.variant_created
+      ? " (Nueva variante técnica creada al vuelo)"
+      : " (Variante existente vinculada)";
+
+    toast.showSuccess(
+      (res.message || "Equipo procesado correctamente.") + variantMsg,
+      "Equipo Ingresado",
+    );
+
+    if (res?.data?.id && queuedPhotos.value.length > 0) {
+      await uploadQueuedPhotos(res.data.id);
+    }
+
+    await refreshStats();
+    resetFormForNextScan();
   } catch (error) {
     console.error(error);
-    toast.showError("Error de conexión al procesar testeo", "Error");
+    toast.showError(
+      error?._data?.message || "Error al procesar testeo",
+      "Error",
+    );
   } finally {
     isSubmitting.value = false;
   }
@@ -443,16 +665,32 @@ const submitTest = async () => {
 
 const refreshStats = async () => {
   try {
-    const statsRes = await $api("/testing/stats", { method: "GET" });
+    const params = new URLSearchParams();
+    if (queueBranchFilter.value) params.append("branch_id", String(queueBranchFilter.value));
+    if (queueBatchFilter.value) params.append("batch_id", String(queueBatchFilter.value));
+    const qs = params.toString();
+    const statsRes = await $api(`/testing/stats${qs ? `?${qs}` : ""}`, { method: "GET" });
     if (statsRes.stats) {
       stats.value = statsRes.stats;
       recentUnits.value = statsRes.recent || [];
       pendingQueue.value = statsRes.pending_queue || [];
+      activeBatches.value = statsRes.active_batches || [];
     }
   } catch (e) {
     console.error(e);
   }
 };
+
+watch([queueBranchFilter, queueBatchFilter], () => {
+  refreshStats();
+});
+
+watch(
+  () => form.value.branch_id,
+  (val) => {
+    saveBranchPreference(val);
+  },
+);
 
 const testingStartedAt = ref(null);
 const elapsedSeconds = ref(0);
@@ -504,6 +742,17 @@ const resetFormForNextScan = () => {
   serialSuggestions.value = [];
   serialStatus.value = "idle";
   confirmNewSerial.value = false;
+  loadedUnitProductId.value = null;
+  loadedUnitModelName.value = "";
+  loadedUnitStatus.value = "";
+  loadedUnitBranchName.value = "";
+  loadedUnitPhotos.value = [];
+  loadedUnitHistory.value = [];
+  showUnitHistory.value = false;
+  allowModelChange.value = false;
+  serialResolutionMode.value = "new";
+  replaceUnitId.value = null;
+  clearQueuedPhotos();
   form.value.defects = [];
   form.value.details = "";
   form.value.status = "DISPONIBLE";
@@ -781,6 +1030,48 @@ onMounted(() => {
               </VChip>
             </div>
 
+            <!-- Historial previo del equipo (testeos / upgrades / movimientos) -->
+            <div
+              v-if="serialStatus === 'found' && loadedUnitHistory.length > 0"
+              class="mt-2"
+            >
+              <VBtn
+                size="x-small"
+                variant="tonal"
+                color="secondary"
+                :prepend-icon="showUnitHistory ? 'ri-arrow-up-s-line' : 'ri-history-line'"
+                class="text-none"
+                @click="showUnitHistory = !showUnitHistory"
+              >
+                {{ showUnitHistory ? 'Ocultar' : 'Ver' }} historial previo ({{ loadedUnitHistory.length }})
+              </VBtn>
+              <VExpandTransition>
+                <VCard
+                  v-if="showUnitHistory"
+                  variant="outlined"
+                  class="mt-2 pa-2"
+                  style="max-height: 200px; overflow-y: auto;"
+                >
+                  <div
+                    v-for="h in loadedUnitHistory"
+                    :key="h.id"
+                    class="py-1 px-1 border-b text-caption"
+                  >
+                    <div class="d-flex flex-wrap align-center justify-space-between gap-1">
+                      <span class="font-weight-bold text-primary">{{ h.movement_type }}</span>
+                      <span class="text-medium-emphasis">{{ h.created_at }} • {{ h.user }}</span>
+                    </div>
+                    <div class="text-medium-emphasis">
+                      {{ h.from_status }} → {{ h.to_status }}
+                    </div>
+                    <div v-if="h.notes" class="mt-1">
+                      {{ h.notes }}
+                    </div>
+                  </div>
+                </VCard>
+              </VExpandTransition>
+            </div>
+
             <!-- Alerta anti-error de dedo cuando el serial NO existe exacto -->
             <VAlert
               v-else-if="
@@ -792,23 +1083,76 @@ onMounted(() => {
               density="compact"
               class="mt-3"
             >
-              <div class="text-caption font-weight-bold mb-1">
+              <div class="text-caption font-weight-bold mb-2">
                 <template v-if="serialStatus === 'partial'">
                   El serial exacto "{{ form.serial }}" no existe, pero hay
                   {{ serialSuggestions.length }} coincidencia(s) arriba.
-                  Selecciona el equipo correcto para evitar duplicados.
+                  Selecciona el equipo correcto o reemplaza el serial erróneo.
                 </template>
                 <template v-else>
-                  El serial "{{ form.serial }}" no figura en ningún lote de
-                  pre-carga. Verifica que no sea un error de dedo.
+                  El serial "{{ form.serial }}" no figura en pre-carga. ¿Es un equipo nuevo o un serial erróneo del manifiesto?
                 </template>
               </div>
+
+              <VBtnToggle
+                v-model="serialResolutionMode"
+                mandatory
+                density="compact"
+                variant="outlined"
+                class="mb-2 flex-wrap"
+              >
+                <VBtn value="new" size="x-small" color="warning" class="text-none">
+                  Serial nuevo fuera de lote
+                </VBtn>
+                <VBtn value="replace" size="x-small" color="primary" class="text-none">
+                  Reemplazar serial del manifiesto
+                </VBtn>
+              </VBtnToggle>
+
               <VCheckbox
+                v-if="serialResolutionMode === 'new'"
                 v-model="confirmNewSerial"
                 label="Confirmar que es un serial nuevo fuera de lote (verificado físicamente)"
                 density="compact"
                 hide-details
                 color="warning"
+              />
+
+              <div v-else class="mt-1">
+                <VAutocomplete
+                  v-model="replaceUnitId"
+                  :items="pendingQueue"
+                  :item-title="u => `${u.serial} — ${u.product?.model_name || ''}${u.batch_code ? ' (' + u.batch_code + ')' : ''}`"
+                  item-value="id"
+                  label="Selecciona el serial erróneo de la cola EN_TESTEO *"
+                  density="compact"
+                  hide-details
+                  clearable
+                  @update:model-value="onReplaceUnitSelected"
+                />
+                <div class="text-caption mt-1 text-medium-emphasis">
+                  El serial antiguo se guardará automáticamente como <strong>Alias</strong> y no se duplicará el equipo en el lote.
+                </div>
+              </div>
+            </VAlert>
+
+            <!-- Aviso de cambio de modelo respecto al manifiesto -->
+            <VAlert
+              v-if="isModelMismatch"
+              type="info"
+              variant="tonal"
+              density="compact"
+              class="mt-3"
+            >
+              <div class="text-caption font-weight-bold mb-1">
+                Modelo distinto al manifiesto: venía como <strong>{{ loadedUnitModelName }}</strong>.
+              </div>
+              <VCheckbox
+                v-model="allowModelChange"
+                label="Confirmar cambio de modelo físico real (quedará auditado en Trazabilidad)"
+                density="compact"
+                hide-details
+                color="info"
               />
             </VAlert>
           </div>
@@ -1101,6 +1445,112 @@ onMounted(() => {
                 />
               </VCol>
 
+              <!-- Evidencia Fotográfica (BIOS / Características / Serial) -->
+              <VCol cols="12">
+                <VCard variant="outlined" class="pa-3">
+                  <div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-2">
+                    <span class="text-subtitle-2 font-weight-bold d-flex align-center">
+                      <VIcon icon="ri-camera-line" class="me-1 text-primary" />
+                      Evidencia Fotográfica (BIOS / Serial / Características)
+                    </span>
+                    <VChip v-if="queuedPhotos.length > 0" size="x-small" color="info" variant="tonal">
+                      {{ queuedPhotos.length }} por subir
+                    </VChip>
+                  </div>
+
+                  <div class="d-flex flex-wrap align-center gap-2">
+                    <VSelect
+                      v-model="photoCaption"
+                      :items="photoCaptionOptions"
+                      label="Tipo de foto"
+                      density="compact"
+                      hide-details
+                      style="max-width: 190px; min-width: 150px;"
+                    />
+                    <input
+                      ref="cameraInputRef"
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      class="d-none"
+                      @change="onPhotoFilesSelected"
+                    >
+                    <input
+                      ref="galleryInputRef"
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      class="d-none"
+                      @change="onPhotoFilesSelected"
+                    >
+                    <VBtn
+                      size="small"
+                      color="primary"
+                      variant="tonal"
+                      prepend-icon="ri-camera-3-line"
+                      @click="cameraInputRef?.click()"
+                    >
+                      Tomar Foto
+                    </VBtn>
+                    <VBtn
+                      size="small"
+                      color="secondary"
+                      variant="outlined"
+                      prepend-icon="ri-image-add-line"
+                      @click="galleryInputRef?.click()"
+                    >
+                      Galería
+                    </VBtn>
+                  </div>
+
+                  <!-- Fotos nuevas en cola -->
+                  <div v-if="queuedPhotos.length > 0" class="d-flex flex-wrap gap-2 mt-3">
+                    <div
+                      v-for="(p, idx) in queuedPhotos"
+                      :key="p.previewUrl"
+                      class="position-relative border rounded pa-1"
+                      style="width: 92px;"
+                    >
+                      <VImg :src="p.previewUrl" height="68" cover class="rounded" />
+                      <div class="text-caption text-truncate mt-1" style="font-size: 10px;">
+                        {{ p.caption }}
+                      </div>
+                      <VBtn
+                        icon="ri-close-line"
+                        size="x-small"
+                        color="error"
+                        variant="flat"
+                        style="position: absolute; top: -6px; right: -6px; width: 20px; height: 20px;"
+                        @click="removeQueuedPhoto(idx)"
+                      />
+                    </div>
+                  </div>
+
+                  <!-- Fotos existentes de la unidad -->
+                  <div v-if="loadedUnitPhotos.length > 0" class="mt-3">
+                    <div class="text-caption text-medium-emphasis mb-1">
+                      Fotos ya guardadas ({{ loadedUnitPhotos.length }}):
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                      <a
+                        v-for="ep in loadedUnitPhotos"
+                        :key="ep.id"
+                        :href="ep.url"
+                        target="_blank"
+                        rel="noopener"
+                        class="border rounded pa-1 text-decoration-none"
+                        style="width: 82px;"
+                      >
+                        <VImg :src="ep.url" height="58" cover class="rounded" />
+                        <div class="text-caption text-truncate mt-1" style="font-size: 10px;">
+                          {{ ep.caption || ep.stage }}
+                        </div>
+                      </a>
+                    </div>
+                  </div>
+                </VCard>
+              </VCol>
+
               <!-- Botón Gigante de Acción -->
               <VCol cols="12" class="pt-2">
                 <VBtn
@@ -1108,11 +1558,14 @@ onMounted(() => {
                   color="success"
                   size="large"
                   type="submit"
-                  :loading="isSubmitting"
+                  :loading="isSubmitting || isUploadingPhotos"
                   :disabled="
                     isSubmitting ||
+                    isUploadingPhotos ||
                     !form.serial ||
-                    (serialStatus !== 'found' && !confirmNewSerial)
+                    (isModelMismatch && !allowModelChange) ||
+                    (serialStatus !== 'found' && serialResolutionMode === 'new' && !confirmNewSerial) ||
+                    (serialStatus !== 'found' && serialResolutionMode === 'replace' && !replaceUnitId)
                   "
                   class="text-subtitle-1 text-sm-h6 font-weight-bold py-3"
                 >
@@ -1143,6 +1596,33 @@ onMounted(() => {
           </div>
 
           <VDivider class="mb-2" />
+
+          <!-- Filtros de Cola (Independencia Santa Cruz / La Paz y por Lote) -->
+          <div v-if="rightTab === 'pending'" class="d-flex flex-column gap-2 mb-3">
+            <VSelect
+              v-model="queueBranchFilter"
+              :items="list_branches"
+              item-title="name"
+              item-value="id"
+              label="Filtrar cola por Almacén"
+              density="compact"
+              clearable
+              hide-details
+              prepend-inner-icon="ri-store-2-line"
+            />
+            <VSelect
+              v-if="activeBatches.length > 0"
+              v-model="queueBatchFilter"
+              :items="activeBatches"
+              :item-title="b => `${b.code} (${b.pending_count} pend.)${b.supplier ? ' — ' + b.supplier : ''}`"
+              item-value="id"
+              label="Filtrar cola por Lote"
+              density="compact"
+              clearable
+              hide-details
+              prepend-inner-icon="ri-inbox-archive-line"
+            />
+          </div>
 
           <!-- TAB 1: COLA EN_TESTEO (1 clic para cargar) -->
           <template v-if="rightTab === 'pending'">

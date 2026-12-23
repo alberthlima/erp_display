@@ -41,6 +41,117 @@ const remoteProducts = ref([])
 const isSearchingProducts = ref(false)
 let searchTimer = null
 
+// Creación rápida de Ficha Técnica inline (sin salir de Ingresos)
+const brands = ref([])
+const categories = ref([])
+const isQuickCreateOpen = ref(false)
+const quickCreateGroup = ref(null)
+const quickCreateForm = ref({
+  brand_id: null,
+  category_id: null,
+  model_name: '',
+})
+const isCreatingProduct = ref(false)
+const isGeneratingAi = ref(false)
+
+const loadCatalogDeps = async () => {
+  try {
+    const [brandsRes, catsRes] = await Promise.all([
+      brands.value.length ? Promise.resolve(null) : $api('/brands?per_page=100', { method: 'GET' }),
+      categories.value.length ? Promise.resolve(null) : $api('/categories?per_page=100', { method: 'GET' }),
+    ])
+    if (brandsRes) {
+      const bRaw = brandsRes.data
+      brands.value = Array.isArray(bRaw?.data) ? bRaw.data : (Array.isArray(bRaw) ? bRaw : [])
+    }
+    if (catsRes) {
+      const cRaw = catsRes.data
+      categories.value = Array.isArray(cRaw?.data) ? cRaw.data : (Array.isArray(cRaw) ? cRaw : [])
+    }
+  } catch (error) {
+    console.error('Error cargando marcas/categorías:', error)
+  }
+}
+
+const openQuickCreate = async group => {
+  await loadCatalogDeps()
+  quickCreateGroup.value = group
+  const rawBrand = String(group.brand_raw || '').trim().toUpperCase()
+  const matchedBrand = rawBrand
+    ? brands.value.find(b => String(b.name || '').trim().toUpperCase() === rawBrand)
+    : null
+  quickCreateForm.value = {
+    brand_id: matchedBrand?.id || null,
+    category_id: categories.value[0]?.id || null,
+    model_name: String(group.model_raw || '').trim().toUpperCase(),
+  }
+  isQuickCreateOpen.value = true
+}
+
+const generateQuickAi = async () => {
+  if (!quickCreateForm.value.model_name?.trim() || !quickCreateForm.value.brand_id || !quickCreateForm.value.category_id) {
+    toast.showWarning('Selecciona Marca, Tipo y escribe el Modelo antes de usar IA', 'Validación')
+    return
+  }
+  try {
+    isGeneratingAi.value = true
+    const res = await $api('/products/ai-suggest', {
+      method: 'POST',
+      body: {
+        model_name: quickCreateForm.value.model_name.trim().toUpperCase(),
+        brand_id: quickCreateForm.value.brand_id,
+        category_id: quickCreateForm.value.category_id,
+      },
+    })
+    if (res?.data?.model_exists === false) {
+      toast.showWarning('Modelo no encontrado por IA — puedes crearlo manualmente', 'IA')
+      return
+    }
+    if (res?.data?.canonical_model) {
+      quickCreateForm.value.model_name = String(res.data.canonical_model).toUpperCase()
+    }
+    toast.showSuccess('Modelo verificado por IA', 'IA')
+  } catch (error) {
+    toast.showError(error?._data?.message || 'IA no disponible por el momento', 'Error IA')
+  } finally {
+    isGeneratingAi.value = false
+  }
+}
+
+const saveQuickProduct = async () => {
+  const { brand_id, category_id, model_name } = quickCreateForm.value
+  if (!brand_id || !category_id || !model_name?.trim()) {
+    toast.showWarning('Completa Marca, Tipo de Producto y Modelo Master', 'Validación')
+    return
+  }
+  try {
+    isCreatingProduct.value = true
+    const res = await $api('/products', {
+      method: 'POST',
+      body: {
+        brand_id,
+        category_id,
+        model_name: model_name.trim().toUpperCase(),
+        is_active: true,
+      },
+    })
+    const created = res?.data
+    if (created?.id) {
+      remoteProducts.value.unshift(created)
+      if (quickCreateGroup.value) {
+        quickCreateGroup.value.product_id = created.id
+        quickCreateGroup.value.matched_product_name = created.model_name
+      }
+      toast.showSuccess(`Ficha "${created.model_name}" creada y vinculada al grupo`, 'Ficha Creada')
+      isQuickCreateOpen.value = false
+    }
+  } catch (error) {
+    toast.showError(error?._data?.message || 'No se pudo crear la ficha técnica', 'Error')
+  } finally {
+    isCreatingProduct.value = false
+  }
+}
+
 const availableProducts = computed(() => {
   const map = new Map()
   ;(props.products || []).forEach(p => map.set(p.id, p))
@@ -256,6 +367,8 @@ const closeDialog = () => {
   <VDialog
     :model-value="isDialogVisible"
     :width="$vuetify.display.smAndDown ? '96vw' : (currentStep === 1 ? 680 : '82vw')"
+    :fullscreen="$vuetify.display.xs"
+    scrollable
     persistent
     @update:model-value="val => { if (!val) closeDialog() }"
   >
@@ -356,7 +469,7 @@ const closeDialog = () => {
           </VCol>
         </VRow>
 
-        <div class="d-flex justify-end gap-3 mt-6">
+        <div class="d-flex flex-wrap justify-end gap-3 mt-6">
           <VBtn variant="outlined" color="secondary" @click="closeDialog">
             Cancelar
           </VBtn>
@@ -481,28 +594,42 @@ const closeDialog = () => {
                 </td>
 
                 <td class="py-2">
-                  <VAutocomplete
-                    v-model="group.product_id"
-                    :items="availableProducts"
-                    :loading="isSearchingProducts"
-                    item-title="model_name"
-                    item-value="id"
-                    placeholder="Buscar Ficha Técnica..."
-                    density="compact"
-                    variant="outlined"
-                    hide-details
-                    no-filter
-                    clearable
-                    @update:search="onProductSearch"
-                  >
-                    <template #item="{ props: itemProps, item }">
-                      <VListItem v-bind="itemProps" :subtitle="item.raw.brand?.name || ''">
-                        <template #title>
-                          <span class="font-weight-bold">{{ item.raw.model_name }}</span>
-                        </template>
-                      </VListItem>
-                    </template>
-                  </VAutocomplete>
+                  <div class="d-flex align-center gap-2">
+                    <VAutocomplete
+                      v-model="group.product_id"
+                      :items="availableProducts"
+                      :loading="isSearchingProducts"
+                      item-title="model_name"
+                      item-value="id"
+                      placeholder="Buscar Ficha Técnica..."
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      no-filter
+                      clearable
+                      style="min-width: 220px;"
+                      @update:search="onProductSearch"
+                    >
+                      <template #item="{ props: itemProps, item }">
+                        <VListItem v-bind="itemProps" :subtitle="item.raw.brand?.name || ''">
+                          <template #title>
+                            <span class="font-weight-bold">{{ item.raw.model_name }}</span>
+                          </template>
+                        </VListItem>
+                      </template>
+                    </VAutocomplete>
+                    <VBtn
+                      v-if="!group.product_id"
+                      size="small"
+                      color="primary"
+                      variant="tonal"
+                      prepend-icon="ri-add-line"
+                      class="flex-shrink-0 text-none"
+                      @click="openQuickCreate(group)"
+                    >
+                      Crear
+                    </VBtn>
+                  </div>
                 </td>
 
                 <td class="text-center">
@@ -542,7 +669,7 @@ const closeDialog = () => {
             </span>
           </div>
 
-          <div class="d-flex gap-3">
+          <div class="d-flex flex-wrap gap-3">
             <VBtn variant="outlined" color="secondary" @click="closeDialog">
               Cancelar
             </VBtn>
@@ -558,6 +685,74 @@ const closeDialog = () => {
           </div>
         </div>
       </template>
+    </VCard>
+  </VDialog>
+
+  <!-- Mini-modal: Crear Ficha Técnica rápida sin salir del Staging -->
+  <VDialog v-model="isQuickCreateOpen" max-width="520" :fullscreen="$vuetify.display.xs">
+    <VCard class="pa-4 pa-sm-6">
+      <div class="d-flex align-center justify-space-between mb-4">
+        <div class="d-flex align-center gap-2">
+          <VIcon icon="ri-file-add-line" color="primary" size="24" />
+          <h5 class="text-h6 font-weight-bold mb-0">Crear Ficha Técnica Rápida</h5>
+        </div>
+        <VBtn icon="ri-close-line" variant="text" size="small" @click="isQuickCreateOpen = false" />
+      </div>
+
+      <VRow dense>
+        <VCol cols="12" sm="6">
+          <VAutocomplete
+            v-model="quickCreateForm.brand_id"
+            :items="brands"
+            item-title="name"
+            item-value="id"
+            label="Marca *"
+            density="compact"
+            clearable
+          />
+        </VCol>
+        <VCol cols="12" sm="6">
+          <VAutocomplete
+            v-model="quickCreateForm.category_id"
+            :items="categories"
+            item-title="name"
+            item-value="id"
+            label="Tipo de Producto *"
+            density="compact"
+            clearable
+          />
+        </VCol>
+        <VCol cols="12">
+          <VTextField
+            v-model="quickCreateForm.model_name"
+            label="Modelo Master *"
+            density="compact"
+            placeholder="Ej: OPTIPLEX 7070 MICRO"
+            @update:model-value="v => { quickCreateForm.model_name = (v || '').toUpperCase() }"
+          />
+        </VCol>
+        <VCol cols="12">
+          <VBtn
+            size="small"
+            color="info"
+            variant="tonal"
+            prepend-icon="ri-magic-line"
+            :loading="isGeneratingAi"
+            @click="generateQuickAi"
+          >
+            Validar / Sugerir con IA
+          </VBtn>
+        </VCol>
+      </VRow>
+
+      <div class="d-flex flex-wrap justify-end gap-2 mt-5">
+        <VBtn variant="outlined" color="secondary" @click="isQuickCreateOpen = false">
+          Cancelar
+        </VBtn>
+        <VBtn color="success" :loading="isCreatingProduct" @click="saveQuickProduct">
+          Crear y Vincular
+        </VBtn>
+      </div>
     </VCard>
   </VDialog>
 </template>

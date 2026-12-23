@@ -310,12 +310,13 @@ class InventoryUnitController extends Controller
         return $request->validate([
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
+            'batch_id' => ['sometimes', 'nullable', 'integer', 'exists:inventory_batches,id'],
             'category_id' => ['sometimes', 'nullable', 'integer', 'exists:categories,id'],
             'brand_id' => ['sometimes', 'nullable', 'integer', 'exists:brands,id'],
             'product_id' => ['sometimes', 'nullable', 'integer', 'exists:products,id'],
             'status' => ['sometimes', 'nullable', 'string'],
             'condition_grade' => ['sometimes', 'nullable', 'string', 'in:A,B,C+,C,D'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:500'],
         ]);
     }
 
@@ -335,6 +336,7 @@ class InventoryUnitController extends Controller
                 });
             })
             ->when(! empty($filters['branch_id']), fn($q) => $q->where('branch_id', $filters['branch_id']))
+            ->when(! empty($filters['batch_id']), fn($q) => $q->where('batch_id', $filters['batch_id']))
             ->when(! empty($filters['product_id']), fn($q) => $q->where('product_id', $filters['product_id']))
             ->when(! empty($filters['category_id']), fn($q) => $q->whereHas('product', fn($p) => $p->where('category_id', $filters['category_id'])))
             ->when(! empty($filters['brand_id']), fn($q) => $q->whereHas('product', fn($p) => $p->where('brand_id', $filters['brand_id'])))

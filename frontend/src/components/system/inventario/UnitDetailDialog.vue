@@ -451,6 +451,24 @@ const getMovementBadge = (type) => {
         color: "pink",
         icon: "ri-cpu-line",
       };
+    case "CORRECCION_MODELO_TESTEO":
+      return {
+        text: "Corrección de Modelo (Testeo)",
+        color: "info",
+        icon: "ri-edit-box-line",
+      };
+    case "CORRECCION_SERIAL_TESTEO":
+      return {
+        text: "Corrección de Serial (Testeo)",
+        color: "error",
+        icon: "ri-barcode-box-line",
+      };
+    case "RECLAMO_TESTEO_SUCURSAL":
+      return {
+        text: "Reclamo en Testeo (Sucursal)",
+        color: "purple",
+        icon: "ri-map-pin-user-line",
+      };
     case "CORRECCION_SERIAL":
       return {
         text: "Corrección de Serial",
@@ -1273,8 +1291,16 @@ const getMovementBadge = (type) => {
                       cover
                       class="rounded border"
                     />
-                    <div class="text-caption text-center text-medium-emphasis mt-1">
-                      {{ ph.stage }}
+                    <div class="text-caption text-center mt-1" style="max-width: 112px;">
+                      <div class="font-weight-bold text-truncate">
+                        {{ ph.caption || ph.stage }}
+                      </div>
+                      <div v-if="ph.created_at" class="text-medium-emphasis" style="font-size: 10px;">
+                        {{ formatDate(ph.created_at) }}
+                      </div>
+                      <div v-if="ph.uploader?.name" class="text-medium-emphasis text-truncate" style="font-size: 10px;">
+                        {{ ph.uploader.name }}
+                      </div>
                     </div>
                   </a>
                 </div>

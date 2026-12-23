@@ -95,6 +95,7 @@ class BatchExcelImportService
                 $rawBrand = $cols['brand'] !== null ? $this->cellStr($worksheet, $cols['brand'], $row) : '';
                 $rawSerial = $cols['serial'] !== null ? strtoupper($this->cellStr($worksheet, $cols['serial'], $row)) : '';
                 $rawGrade = $cols['grade'] !== null ? strtoupper($this->cellStr($worksheet, $cols['grade'], $row)) : '';
+                $rawCondition = $cols['condition'] !== null ? $this->cellStr($worksheet, $cols['condition'], $row) : '';
                 $parsedDescDetails = null;
 
                 // Soporte para manifiestos de celulares (ej. Item Description: "Apple / iPhone 16 Pro Max / A3084 / 256GB / Black / ... / B2-Stock" + IMEI)
@@ -131,7 +132,8 @@ class BatchExcelImportService
                 $sheetHadRows = true;
                 $totalUnits++;
 
-                $grade = $this->normalizeGrade($rawGrade);
+                $gradeSource = $rawGrade !== '' ? $rawGrade : $rawCondition;
+                $grade = $this->normalizeGrade($gradeSource, $rawModel.' '.$rawCondition);
 
                 $details = $this->buildRowDetails($worksheet, $cols, $row, $parsedDescDetails);
 
@@ -367,6 +369,8 @@ class BatchExcelImportService
             'hdd' => null,
             'video' => null,
             'defects' => null,
+            'extra_features' => null,
+            'condition' => null,
             'config' => null,
         ];
 
@@ -398,12 +402,16 @@ class BatchExcelImportService
                 $cols['cpu'] = $c;
             } elseif ($cols['ram'] === null && ($title === 'RAM' || str_contains($title, 'MEMORIA'))) {
                 $cols['ram'] = $c;
-            } elseif ($cols['hdd'] === null && (in_array($title, ['HDD', 'SSD', 'DISCO', 'STORAGE'], true) || str_contains($title, 'DISCO'))) {
+            } elseif ($cols['hdd'] === null && (in_array($title, ['HDD', 'SSD', 'DISCO', 'STORAGE', 'ALMACENAMIENTO'], true) || str_contains($title, 'DISCO') || str_contains($title, 'ALMACENAMIENTO'))) {
                 $cols['hdd'] = $c;
             } elseif ($cols['video'] === null && (str_contains($title, 'VIDEO') || $title === 'GPU')) {
                 $cols['video'] = $c;
             } elseif ($cols['defects'] === null && (str_contains($title, 'DEFECT') || str_contains($title, 'DETALLE') || str_contains($title, 'OBSERV'))) {
                 $cols['defects'] = $c;
+            } elseif ($cols['extra_features'] === null && (str_contains($title, 'CARACTER') || str_contains($title, 'ADICIONAL') || str_contains($title, 'FEATURE'))) {
+                $cols['extra_features'] = $c;
+            } elseif ($cols['condition'] === null && (str_contains($title, 'CONDICI') || str_contains($title, 'ESTADO'))) {
+                $cols['condition'] = $c;
             } elseif ($cols['config'] === null && str_contains($title, 'CONFIG')) {
                 $cols['config'] = $c;
             }
@@ -425,6 +433,8 @@ class BatchExcelImportService
         $ramRaw = $cols['ram'] !== null ? $this->cellStr($worksheet, $cols['ram'], $row) : '';
         $hddRaw = $cols['hdd'] !== null ? $this->cellStr($worksheet, $cols['hdd'], $row) : '';
         $defects = $cols['defects'] !== null ? $this->cellStr($worksheet, $cols['defects'], $row) : '';
+        $extraFeatures = $cols['extra_features'] !== null ? $this->cellStr($worksheet, $cols['extra_features'], $row) : '';
+        $condition = $cols['condition'] !== null ? $this->cellStr($worksheet, $cols['condition'], $row) : '';
 
         $specs = [];
         if ($cpu !== '' || $cpuModel !== '') {
@@ -443,6 +453,14 @@ class BatchExcelImportService
 
         if ($specs !== []) {
             $parts[] = 'Ref. Excel: '.implode(' / ', $specs);
+        }
+
+        if ($extraFeatures !== '' && $extraFeatures !== '-') {
+            $parts[] = 'Características: '.rtrim($extraFeatures, '/ ');
+        }
+
+        if ($condition !== '' && ! preg_match('/^(EST[AÁ]NDAR|STANDARD|NORMAL|-)$/iu', trim($condition))) {
+            $parts[] = 'Condición proveedor: '.trim($condition);
         }
 
         if ($defects !== '' && $defects !== '-') {
@@ -541,14 +559,21 @@ class BatchExcelImportService
         return trim($m);
     }
 
-    private function normalizeGrade(string $raw): string
+    private function normalizeGrade(string $raw, string $context = ''): string
     {
         $clean = strtoupper(trim($raw));
         if ($clean === 'C+') {
             return 'C';
         }
+        if (in_array($clean, ['A', 'B', 'C', 'D'], true)) {
+            return $clean;
+        }
+        $combined = strtoupper($clean.' '.$context);
+        if (preg_match('/SCRATCHED|RAYAD|DAMAG|CRACK|DETALLE/i', $combined)) {
+            return 'C';
+        }
 
-        return in_array($clean, ['A', 'B', 'C', 'D'], true) ? $clean : 'A';
+        return 'A';
     }
 
     private function matchProduct(string $cleanModel, string $rawBrand, $dbProducts): ?Product

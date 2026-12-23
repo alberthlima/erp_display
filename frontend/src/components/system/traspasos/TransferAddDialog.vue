@@ -26,7 +26,59 @@ const selectedUnitIds = ref([])
 const serialSearch = ref('')
 const isLoadingUnits = ref(false)
 const isLoadingSubmit = ref(false)
+const availableBatches = ref([])
+const selectedBatchId = ref(null)
+const isLoadingBatchUnits = ref(false)
 const toast = useMaterializeToast()
+
+const loadBatchesForOrigin = async () => {
+  if (!fromBranchId.value) {
+    availableBatches.value = []
+    selectedBatchId.value = null
+    return
+  }
+  try {
+    const res = await $api(`/inventory-batches?branch_id=${fromBranchId.value}&per_page=50`, { method: 'GET' })
+    const raw = res?.data
+    availableBatches.value = Array.isArray(raw?.data) ? raw.data : (Array.isArray(raw) ? raw : [])
+  } catch (error) {
+    console.error('Error cargando lotes del origen:', error)
+    availableBatches.value = []
+  }
+}
+
+const loadUnitsFromBatch = async () => {
+  if (!fromBranchId.value || !selectedBatchId.value) return
+  try {
+    isLoadingBatchUnits.value = true
+    const res = await $api(`/inventory-units?branch_id=${fromBranchId.value}&batch_id=${selectedBatchId.value}&per_page=500`, {
+      method: 'GET',
+    })
+    const rawData = res.data
+    const list = (rawData && Array.isArray(rawData.data)) ? rawData.data : (Array.isArray(rawData) ? rawData : [])
+    const eligible = list.filter(u => ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE', 'EN_TESTEO'].includes(u.status))
+    let added = 0
+    eligible.forEach(u => {
+      if (!availableUnits.value.some(a => a.id === u.id)) {
+        availableUnits.value.push(u)
+      }
+      if (!selectedUnitIds.value.includes(u.id)) {
+        selectedUnitIds.value.push(u.id)
+        added++
+      }
+    })
+    if (added > 0) {
+      toast.showSuccess(`Se cargaron ${added} equipo(s) del lote al traspaso`, 'Lote Cargado')
+    } else {
+      toast.showWarning('No hay equipos nuevos disponibles/en testeo en ese lote para el almacén origen', 'Sin equipos')
+    }
+  } catch (error) {
+    console.error('Error cargando unidades del lote:', error)
+    toast.showError('Error al cargar los equipos del lote', 'Error')
+  } finally {
+    isLoadingBatchUnits.value = false
+  }
+}
 
 const generateCode = () => {
   const date = new Date()
@@ -61,7 +113,9 @@ const loadAvailableUnits = async () => {
 }
 
 watch(fromBranchId, () => {
+  selectedBatchId.value = null
   loadAvailableUnits()
+  loadBatchesForOrigin()
 })
 
 watch(() => props.isDialogVisible, (val) => {
@@ -247,11 +301,38 @@ const storeTransfer = async () => {
               <div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-2">
                 <span class="text-subtitle-2 font-weight-bold d-flex align-center">
                   <VIcon icon="ri-qr-scan-2-line" class="me-1 text-primary" />
-                  Pistolear o Seleccionar Equipos Disponibles ({{ availableUnits.length }} en origen)
+                  Pistolear, Cargar Lote o Seleccionar ({{ availableUnits.length }} en origen)
                 </span>
                 <VChip size="small" color="primary">
                   {{ selectedUnitIds.length }} seleccionados
                 </VChip>
+              </div>
+
+              <!-- Carga masiva desde Lote (1 clic) -->
+              <div v-if="availableBatches.length > 0" class="d-flex flex-wrap align-center gap-2 mb-3">
+                <VSelect
+                  v-model="selectedBatchId"
+                  :items="availableBatches"
+                  :item-title="b => `${b.code}${b.supplier ? ' — ' + b.supplier : ''} (${b.units_count ?? b.received_quantity ?? 0} u.)`"
+                  item-value="id"
+                  label="Cargar desde Lote (1 clic)"
+                  density="compact"
+                  clearable
+                  hide-details
+                  prepend-inner-icon="ri-inbox-archive-line"
+                  class="flex-grow-1"
+                  style="min-width: 220px;"
+                />
+                <VBtn
+                  color="info"
+                  variant="tonal"
+                  prepend-icon="ri-download-line"
+                  :loading="isLoadingBatchUnits"
+                  :disabled="!selectedBatchId"
+                  @click="loadUnitsFromBatch"
+                >
+                  Cargar Lote
+                </VBtn>
               </div>
 
               <VTextField

@@ -49,6 +49,10 @@ class ProcessTestingRequest extends FormRequest
             'battery_health' => ['nullable', 'integer', 'min:0', 'max:100'],
             'battery_cycles' => ['nullable', 'integer', 'min:0'],
             'testing_started_at' => ['nullable', 'date'],
+
+            // Conciliación en mesa de testeo (modelo/serial distintos al manifiesto)
+            'allow_model_change' => ['sometimes', 'boolean'],
+            'replace_unit_id' => ['sometimes', 'nullable', 'integer', 'exists:inventory_units,id'],
         ], $this->variantRules($category));
     }
 }
