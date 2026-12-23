@@ -316,7 +316,7 @@ class InventoryUnitController extends Controller
             'product_id' => ['sometimes', 'nullable', 'integer', 'exists:products,id'],
             'status' => ['sometimes', 'nullable', 'string'],
             'condition_grade' => ['sometimes', 'nullable', 'string', 'in:A,B,C+,C,D'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:500'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:2000'],
         ]);
     }
 

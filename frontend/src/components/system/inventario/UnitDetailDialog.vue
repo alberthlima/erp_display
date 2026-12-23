@@ -497,18 +497,19 @@ const getMovementBadge = (type) => {
 
     <VCard
       v-if="unit"
-      class="pa-4 pa-sm-7"
-      :style="$vuetify.display.xs ? 'height: 100vh; overflow-y: auto;' : 'max-height: 90vh; overflow-y: auto;'"
+      class="d-flex flex-column"
+      :style="$vuetify.display.xs ? 'height: 100vh;' : 'max-height: 90vh;'"
     >
-      <!-- Botón cerrar visible en móvil fullscreen -->
-      <div v-if="$vuetify.display.xs" class="d-flex justify-end mb-1">
-        <VBtn
-          icon="ri-close-line"
-          variant="text"
-          size="small"
-          @click="emit('update:isDialogVisible', false)"
-        />
-      </div>
+      <div class="pa-4 pa-sm-6 pb-0 flex-shrink-0">
+        <!-- Botón cerrar visible en móvil fullscreen -->
+        <div v-if="$vuetify.display.xs" class="d-flex justify-end mb-1">
+          <VBtn
+            icon="ri-close-line"
+            variant="text"
+            size="small"
+            @click="emit('update:isDialogVisible', false)"
+          />
+        </div>
 
       <!-- Encabezado con Icono y Estado Operativo -->
       <div class="text-center mb-5">
@@ -620,7 +621,9 @@ const getMovementBadge = (type) => {
           <span>Trazabilidad</span>
         </VTab>
       </VTabs>
+      </div>
 
+      <VCardText class="pa-4 pa-sm-6 pt-3 flex-grow-1 overflow-y-auto">
       <VWindow v-model="activeTab">
         <!-- PESTAÑA 1: HARDWARE Y ESPECIFICACIONES -->
         <VWindowItem value="specs">
@@ -1346,8 +1349,7 @@ const getMovementBadge = (type) => {
 
                 <div
                   v-else
-                  class="d-flex flex-column gap-2 pe-1"
-                  style="max-height: 280px; overflow-y: auto;"
+                  class="d-flex flex-column gap-2"
                 >
                   <div
                     v-for="mov in auditData.movements"
@@ -1412,28 +1414,31 @@ const getMovementBadge = (type) => {
           </VRow>
         </VWindowItem>
       </VWindow>
+      </VCardText>
 
       <!-- Botones de Acción -->
-      <VDivider class="my-5" />
-      <div class="d-flex flex-wrap justify-space-between align-center gap-3">
-        <VBtn
-          variant="outlined"
-          color="secondary"
-          class="flex-grow-1 flex-sm-grow-0"
-          @click="printSticker"
-        >
-          <VIcon icon="ri-printer-line" size="18" class="me-2 flex-shrink-0" />
-          Imprimir Ticket / Sticker
-        </VBtn>
+      <div class="flex-shrink-0">
+        <VDivider />
+        <div class="d-flex flex-wrap justify-space-between align-center gap-3 pa-4 pa-sm-6 py-3">
+          <VBtn
+            variant="outlined"
+            color="secondary"
+            class="flex-grow-1 flex-sm-grow-0"
+            @click="printSticker"
+          >
+            <VIcon icon="ri-printer-line" size="18" class="me-2 flex-shrink-0" />
+            Imprimir Ticket / Sticker
+          </VBtn>
 
-        <VBtn
-          color="primary"
-          class="flex-grow-1 flex-sm-grow-0"
-          @click="emit('update:isDialogVisible', false)"
-        >
-          <VIcon icon="ri-check-line" size="18" class="me-2 flex-shrink-0" />
-          Cerrar Ficha
-        </VBtn>
+          <VBtn
+            color="primary"
+            class="flex-grow-1 flex-sm-grow-0"
+            @click="emit('update:isDialogVisible', false)"
+          >
+            <VIcon icon="ri-check-line" size="18" class="me-2 flex-shrink-0" />
+            Cerrar Ficha
+          </VBtn>
+        </div>
       </div>
 
       <!-- Corrección Auditada de Serial -->

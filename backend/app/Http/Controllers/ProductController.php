@@ -81,7 +81,7 @@ class ProductController extends Controller
         $data = $request->validated();
         $coverImage = $request->file('cover_image');
         $galleryImages = $request->file('gallery', []);
-        unset($data['cover_image'], $data['gallery']);
+        unset($data['cover_image'], $data['gallery'], $data['quick_create']);
 
         if (empty($data['slug'])) {
             $data['slug'] = $this->generateUniqueSlug($data['model_name']);

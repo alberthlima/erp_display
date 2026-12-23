@@ -192,14 +192,45 @@ class InventoryBatchController extends Controller
     }
 
     /**
-     * Eliminar lote (soft delete).
+     * Eliminar lote (soft delete). Super-Admin puede forzar reversión (?force=1)
+     * siempre que ninguna unidad del lote tenga ventas, salidas o traspasos.
      */
-    public function destroy(InventoryBatch $inventory_batch): JsonResponse
+    public function destroy(Request $request, InventoryBatch $inventory_batch): JsonResponse
     {
-        if ($inventory_batch->units()->count() > 0) {
+        $unitIds = $inventory_batch->units()->pluck('id');
+
+        if ($unitIds->isNotEmpty()) {
+            $isSuperAdmin = $request->user()?->hasRole('Super-Admin') ?? false;
+            $force = $request->boolean('force');
+
+            if (! $isSuperAdmin || ! $force) {
+                return response()->json([
+                    'message' => 'No se puede eliminar un lote que ya contiene unidades físicas registradas.',
+                ], 422);
+            }
+
+            $hasSales = DB::table('sale_items')->whereIn('inventory_unit_id', $unitIds)->exists();
+            $hasExits = DB::table('inventory_exit_units')->whereIn('inventory_unit_id', $unitIds)->exists();
+            $hasTransfers = DB::table('transfer_units')->whereIn('inventory_unit_id', $unitIds)->exists();
+
+            if ($hasSales || $hasExits || $hasTransfers) {
+                return response()->json([
+                    'message' => 'No se puede revertir este lote porque algunas de sus unidades ya registran ventas, salidas o traspasos.',
+                ], 422);
+            }
+
+            DB::transaction(function () use ($inventory_batch, $unitIds) {
+                DB::table('stock_movements')->whereIn('inventory_unit_id', $unitIds)->delete();
+                DB::table('unit_grade_history')->whereIn('inventory_unit_id', $unitIds)->delete();
+                DB::table('unit_photos')->whereIn('inventory_unit_id', $unitIds)->orWhere('batch_id', $inventory_batch->id)->delete();
+                DB::table('correction_requests')->whereIn('inventory_unit_id', $unitIds)->delete();
+                InventoryUnit::withTrashed()->whereIn('id', $unitIds)->forceDelete();
+                $inventory_batch->delete();
+            });
+
             return response()->json([
-                'message' => 'No se puede eliminar un lote que ya contiene unidades físicas registradas.',
-            ], 422);
+                'message' => "Lote y sus {$unitIds->count()} unidades eliminados correctamente.",
+            ]);
         }
 
         $inventory_batch->delete();

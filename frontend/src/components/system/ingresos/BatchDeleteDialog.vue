@@ -14,18 +14,24 @@ const emit = defineEmits(['update:isDialogVisible', 'deleted'])
 
 const isLoading = ref(false)
 const toast = useMaterializeToast()
+const { roleName } = usePermissions()
+const isSuperAdmin = computed(() => roleName.value === 'Super-Admin')
 
 const hasUnits = computed(() => Number(props.batch?.units_count ?? props.batch?.received_quantity ?? 0) > 0)
+const canDelete = computed(() => !hasUnits.value || isSuperAdmin.value)
 
 const close = () => {
   emit('update:isDialogVisible', false)
 }
 
 const confirmDelete = async () => {
-  if (!props.batch?.id || hasUnits.value) return
+  if (!props.batch?.id || !canDelete.value) return
   try {
     isLoading.value = true
-    const res = await $api(`/inventory-batches/${props.batch.id}`, {
+    const url = hasUnits.value
+      ? `/inventory-batches/${props.batch.id}?force=1`
+      : `/inventory-batches/${props.batch.id}`
+    const res = await $api(url, {
       method: 'DELETE',
     })
     toast.showSuccess(res?.message || 'Lote eliminado correctamente', 'Éxito')
@@ -54,7 +60,11 @@ const confirmDelete = async () => {
         <h4 class="text-h5 font-weight-bold mb-2">¿Eliminar Lote?</h4>
         <p class="text-subtitle-1 font-weight-bold text-primary mb-2">{{ batch?.code }}</p>
 
-        <VAlert v-if="hasUnits" type="warning" variant="tonal" class="text-start mb-4">
+        <VAlert v-if="hasUnits && isSuperAdmin" type="error" variant="tonal" class="text-start mb-4">
+          Este lote contiene <strong>{{ batch?.units_count ?? batch?.received_quantity }}</strong> unidades físicas registradas.
+          Como <strong>Super-Admin</strong>, esta acción eliminará el lote y revertirá esos seriales del inventario (solo si no tienen ventas, salidas ni traspasos).
+        </VAlert>
+        <VAlert v-else-if="hasUnits" type="warning" variant="tonal" class="text-start mb-4">
           Este lote ya contiene <strong>{{ batch?.units_count ?? batch?.received_quantity }}</strong> unidades físicas registradas y no puede eliminarse.
         </VAlert>
         <p v-else class="text-body-2 text-medium-emphasis mb-6">
@@ -63,7 +73,7 @@ const confirmDelete = async () => {
 
         <div class="d-flex justify-center gap-3">
           <VBtn
-            v-if="!hasUnits"
+            v-if="canDelete"
             color="error"
             class="px-6"
             :loading="isLoading"
@@ -71,7 +81,7 @@ const confirmDelete = async () => {
             @click="confirmDelete"
           >
             <VIcon start icon="ri-delete-bin-line" />
-            Sí, Eliminar
+            {{ hasUnits ? 'Sí, Eliminar Lote y Unidades' : 'Sí, Eliminar' }}
           </VBtn>
           <VBtn color="secondary" variant="outlined" class="px-6" :disabled="isLoading" @click="close">
             Cancelar

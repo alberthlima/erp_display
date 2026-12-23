@@ -181,7 +181,7 @@ class TestingController extends Controller
 
             $readyForSale = in_array($data['status'], ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'], true);
             $startedAt = ! empty($data['testing_started_at'])
-                ? \Illuminate\Support\Carbon::parse($data['testing_started_at'])
+                ? \Illuminate\Support\Carbon::parse($data['testing_started_at'])->timezone(config('app.timezone'))
                 : ($unit->testing_started_at ?? now());
             $finishedAt = now();
             $durationSeconds = max(1, (int) $startedAt->diffInSeconds($finishedAt));
@@ -426,7 +426,7 @@ class TestingController extends Controller
             ->get()
             ->map(fn ($u) => $this->unitData($u));
 
-        $pendingLimit = ($branchId || $batchId) ? 100 : 40;
+        $pendingLimit = ($branchId || $batchId) ? 500 : 100;
         $pendingQueue = InventoryUnit::query()
             ->where('status', 'EN_TESTEO')
             ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))

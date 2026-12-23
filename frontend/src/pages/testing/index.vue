@@ -439,10 +439,9 @@ const selectUnitForTesting = (unit, showToast = true) => {
   allowModelChange.value = false;
   serialResolutionMode.value = "new";
   replaceUnitId.value = null;
-  // Mantener almacén de trabajo del tester (ej. DEP-SCZ) si ya tiene uno elegido;
-  // así cuando un tester de Santa Cruz escanea un equipo EN_TESTEO de La Paz, lo reclama automáticamente.
-  if (!form.value.branch_id) {
-    form.value.branch_id = unit.branch?.id || null;
+  // La ubicación del equipo ya viene implícita de su registro en inventario (para moverlo usar Traspasos)
+  if (unit.branch?.id) {
+    form.value.branch_id = unit.branch.id;
   }
   form.value.condition_grade = unit.condition_grade || "A";
   form.value.status =
@@ -1094,20 +1093,28 @@ onMounted(() => {
                 </template>
               </div>
 
-              <VBtnToggle
-                v-model="serialResolutionMode"
-                mandatory
-                density="compact"
-                variant="outlined"
-                class="mb-2 flex-wrap"
-              >
-                <VBtn value="new" size="x-small" color="warning" class="text-none">
+              <div class="d-flex flex-wrap gap-2 mb-3">
+                <VBtn
+                  size="small"
+                  color="warning"
+                  :variant="serialResolutionMode === 'new' ? 'flat' : 'outlined'"
+                  prepend-icon="ri-add-circle-line"
+                  class="text-none flex-grow-1 flex-sm-grow-0"
+                  @click="serialResolutionMode = 'new'"
+                >
                   Serial nuevo fuera de lote
                 </VBtn>
-                <VBtn value="replace" size="x-small" color="primary" class="text-none">
+                <VBtn
+                  size="small"
+                  color="primary"
+                  :variant="serialResolutionMode === 'replace' ? 'flat' : 'outlined'"
+                  prepend-icon="ri-swap-box-line"
+                  class="text-none flex-grow-1 flex-sm-grow-0"
+                  @click="serialResolutionMode = 'replace'"
+                >
                   Reemplazar serial del manifiesto
                 </VBtn>
-              </VBtnToggle>
+              </div>
 
               <VCheckbox
                 v-if="serialResolutionMode === 'new'"
@@ -1128,6 +1135,7 @@ onMounted(() => {
                   density="compact"
                   hide-details
                   clearable
+                  :menu-props="{ maxHeight: 280 }"
                   @update:model-value="onReplaceUnitSelected"
                 />
                 <div class="text-caption mt-1 text-medium-emphasis">
@@ -1181,15 +1189,20 @@ onMounted(() => {
                 </VAutocomplete>
               </VCol>
 
-              <!-- Almacén Destino -->
+              <!-- Ubicación Actual (bloqueada si el equipo ya existe en inventario) -->
               <VCol cols="12" sm="4">
                 <VSelect
                   v-model="form.branch_id"
                   :items="list_branches"
                   item-title="name"
                   item-value="id"
-                  label="Almacén Destino"
+                  :label="serialStatus === 'found' ? 'Ubicación Actual (Implícita)' : 'Almacén de Ingreso'"
+                  :readonly="serialStatus === 'found'"
+                  :prepend-inner-icon="serialStatus === 'found' ? 'ri-lock-line' : 'ri-building-line'"
+                  :menu-icon="serialStatus === 'found' ? '' : undefined"
                   density="compact"
+                  :hint="serialStatus === 'found' ? 'Para cambiar de almacén usa Traspasos' : ''"
+                  :persistent-hint="serialStatus === 'found'"
                 />
               </VCol>
 

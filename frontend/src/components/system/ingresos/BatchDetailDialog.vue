@@ -125,7 +125,7 @@ const close = () => {
 
       <template v-else-if="batchDetail">
         <!-- Encabezado -->
-        <div class="d-flex flex-wrap align-center justify-space-between gap-3 mb-4">
+        <div class="d-flex flex-wrap align-center justify-space-between gap-3 mb-4 pe-sm-10">
           <div class="d-flex align-center gap-3">
             <VAvatar size="48" color="primary" variant="tonal" rounded>
               <VIcon icon="ri-inbox-archive-line" size="26" />

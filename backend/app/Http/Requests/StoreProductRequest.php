@@ -39,6 +39,7 @@ class StoreProductRequest extends FormRequest
             'commercial_description' => ['nullable', 'string'],
             'warranty_override_months' => ['nullable', 'integer', 'min:0', 'max:120'],
             'is_active' => ['sometimes', 'boolean'],
-        ], DynamicSchema::valueRules($category?->attributes_schema, 'specs'));
+            'quick_create' => ['sometimes', 'boolean'],
+        ], DynamicSchema::valueRules($category?->attributes_schema, 'specs', [], $this->boolean('quick_create')));
     }
 }

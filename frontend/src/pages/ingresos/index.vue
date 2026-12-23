@@ -185,9 +185,10 @@ onMounted(() => {
   loadDependencies();
 });
 
-const { hasPermission } = usePermissions();
+const { hasPermission, roleName } = usePermissions();
 const canRegisterBatches = computed(() => hasPermission("registrar_lotes"));
 const canEditBatches = computed(() => hasPermission("editar_lotes"));
+const isSuperAdmin = computed(() => roleName.value === "Super-Admin");
 
 definePage({
   meta: {
@@ -459,7 +460,7 @@ definePage({
             <VTooltip
               v-if="canEditBatches"
               :text="
-                (item.units_count ?? item.received_quantity) > 0
+                (item.units_count ?? item.received_quantity) > 0 && !isSuperAdmin
                   ? 'No eliminable: tiene seriales'
                   : 'Eliminar Lote'
               "
@@ -472,6 +473,7 @@ definePage({
                   variant="text"
                   color="error"
                   :disabled="
+                    !isSuperAdmin &&
                     Number(item.units_count ?? item.received_quantity ?? 0) > 0
                   "
                   @click="openDelete(item)"

@@ -36,10 +36,9 @@ const notes = ref('')
 const summary = ref(null)
 const stagedGroups = ref([])
 
-// Catálogo de fichas técnicas con búsqueda remota
+// Catálogo de fichas técnicas
 const remoteProducts = ref([])
 const isSearchingProducts = ref(false)
-let searchTimer = null
 
 // Creación rápida de Ficha Técnica inline (sin salir de Ingresos)
 const brands = ref([])
@@ -133,6 +132,7 @@ const saveQuickProduct = async () => {
         category_id,
         model_name: model_name.trim().toUpperCase(),
         is_active: true,
+        quick_create: true,
       },
     })
     const created = res?.data
@@ -146,7 +146,8 @@ const saveQuickProduct = async () => {
       isQuickCreateOpen.value = false
     }
   } catch (error) {
-    toast.showError(error?._data?.message || 'No se pudo crear la ficha técnica', 'Error')
+    const firstErr = error?._data?.errors ? Object.values(error._data.errors).flat()[0] : null
+    toast.showError(firstErr || error?._data?.message || 'No se pudo crear la ficha técnica', 'Error')
   } finally {
     isCreatingProduct.value = false
   }
@@ -154,18 +155,24 @@ const saveQuickProduct = async () => {
 
 const availableProducts = computed(() => {
   const map = new Map()
-  ;(props.products || []).forEach(p => map.set(p.id, p))
-  ;(remoteProducts.value || []).forEach(p => map.set(p.id, p))
+  const addItem = (id, modelName, brandName = '') => {
+    if (!id) return
+    const cleanModel = String(modelName || '').trim()
+    const cleanBrand = String(brandName || '').trim()
+    map.set(id, {
+      id,
+      model_name: cleanModel,
+      label: cleanBrand ? `${cleanModel} — ${cleanBrand}` : cleanModel,
+    })
+  }
+  ;(props.products || []).forEach(p => addItem(p.id, p.model_name, p.brand?.name))
+  ;(remoteProducts.value || []).forEach(p => addItem(p.id, p.model_name, p.brand?.name))
   ;(stagedGroups.value || []).forEach(g => {
     if (g.product_id && !map.has(g.product_id)) {
-      map.set(g.product_id, {
-        id: g.product_id,
-        model_name: g.matched_product_name || g.model_raw,
-        brand: { name: g.brand_raw || '' },
-      })
+      addItem(g.product_id, g.matched_product_name || g.model_raw, g.brand_raw)
     }
   })
-  return Array.from(map.values())
+  return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label))
 })
 
 const sortedBranches = computed(() => {
@@ -200,12 +207,10 @@ const generateCode = () => {
   code.value = `LOT-${year}-${random}`
 }
 
-const fetchProducts = async (query = '') => {
+const fetchProducts = async () => {
   try {
     isSearchingProducts.value = true
-    const params = new URLSearchParams({ per_page: '50' })
-    if (query.trim()) params.append('search', query.trim())
-    const res = await $api(`/products?${params.toString()}`, { method: 'GET' })
+    const res = await $api('/products?per_page=1000', { method: 'GET' })
     const raw = res?.data
     remoteProducts.value = Array.isArray(raw?.data) ? raw.data : (Array.isArray(raw) ? raw : [])
   } catch (error) {
@@ -215,18 +220,13 @@ const fetchProducts = async (query = '') => {
   }
 }
 
-const onProductSearch = val => {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    fetchProducts(val || '')
-  }, 250)
-}
-
 watch(() => props.isDialogVisible, visible => {
   if (visible) {
     if (!code.value) generateCode()
     if (!branchId.value) branchId.value = pickDefaultBranchId()
-    if (remoteProducts.value.length === 0) fetchProducts('')
+    if ((!props.products || props.products.length === 0) && remoteProducts.value.length === 0) {
+      fetchProducts()
+    }
   }
 })
 
@@ -278,8 +278,10 @@ const analyzeExcel = async () => {
       if (!reference.value && res.data.summary?.suggested_reference) {
         reference.value = res.data.summary.suggested_reference
       }
-      // Cargar también las fichas que ya vinieron asociadas para que el autocomplete muestre su nombre
-      await fetchProducts('')
+      // Si no hay catálogo cargado todavía, cargarlo completo para el autocomplete
+      if ((!props.products || props.products.length === 0) && remoteProducts.value.length === 0) {
+        await fetchProducts()
+      }
       currentStep.value = 2
       toast.showSuccess(
         `Excel analizado: ${summary.value.total_units} equipos detectados en ${summary.value.total_groups} modelo(s)`,
@@ -599,25 +601,16 @@ const closeDialog = () => {
                       v-model="group.product_id"
                       :items="availableProducts"
                       :loading="isSearchingProducts"
-                      item-title="model_name"
+                      item-title="label"
                       item-value="id"
                       placeholder="Buscar Ficha Técnica..."
                       density="compact"
                       variant="outlined"
                       hide-details
-                      no-filter
                       clearable
-                      style="min-width: 220px;"
-                      @update:search="onProductSearch"
-                    >
-                      <template #item="{ props: itemProps, item }">
-                        <VListItem v-bind="itemProps" :subtitle="item.raw.brand?.name || ''">
-                          <template #title>
-                            <span class="font-weight-bold">{{ item.raw.model_name }}</span>
-                          </template>
-                        </VListItem>
-                      </template>
-                    </VAutocomplete>
+                      :menu-props="{ maxHeight: 280 }"
+                      style="min-width: 240px;"
+                    />
                     <VBtn
                       v-if="!group.product_id"
                       size="small"

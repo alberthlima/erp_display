@@ -25,6 +25,7 @@ const notes = ref('')
 const branchUnits = ref([])
 const selectedUnits = ref([])
 const serialSearch = ref('')
+const quickPickerUnitId = ref(null)
 const isLoadingUnits = ref(false)
 const isLoadingSubmit = ref(false)
 const toast = useMaterializeToast()
@@ -43,6 +44,26 @@ const availableUnits = computed(() => {
   }
 
   return branchUnits.value.filter(u => !terminalStatuses.includes(u.status))
+})
+
+// Opciones enriquecidas para buscador inteligente (filtra por serial, modelo o marca y excluye ya agregados)
+const selectableUnits = computed(() => {
+  const selectedIds = new Set(selectedUnits.value.map(u => u.id))
+
+  return availableUnits.value
+    .filter(u => !selectedIds.has(u.id))
+    .map(u => {
+      const model = u.product?.model_name || 'Sin modelo'
+      const brand = u.product?.brand?.name ? ` (${u.product.brand.name})` : ''
+      const grade = u.condition_grade ? ` • CAT ${u.condition_grade}` : ''
+      const cpu = u.variant?.cpu ? ` • ${u.variant.cpu}` : ''
+      const price = u.price ? ` • ${Number(u.price).toLocaleString('es-BO')} Bs.` : ''
+
+      return {
+        ...u,
+        search_label: `${u.serial} — ${model}${brand}${grade}${cpu}${price}`,
+      }
+    })
 })
 
 const exitTypes = [
@@ -69,11 +90,13 @@ const loadAvailableUnits = async () => {
 
   try {
     isLoadingUnits.value = true
-    const res = await $api(`/inventory-units?branch_id=${branchId.value}&per_page=100`, {
+    const res = await $api(`/inventory-units?branch_id=${branchId.value}&per_page=1000`, {
       method: 'GET',
     })
     const rawData = res.data
     branchUnits.value = (rawData && Array.isArray(rawData.data)) ? rawData.data : (Array.isArray(rawData) ? rawData : [])
+    selectedUnits.value = []
+    quickPickerUnitId.value = null
   } catch (error) {
     console.error('Error cargando unidades:', error)
   } finally {
@@ -101,6 +124,32 @@ watch(() => props.isDialogVisible, (val) => {
   }
 })
 
+const addUnitToExit = match => {
+  if (!match) return
+  if (!selectedUnits.value.some(u => u.id === match.id)) {
+    selectedUnits.value.push({
+      id: match.id,
+      serial: match.serial,
+      model_name: match.product?.model_name,
+      condition_grade: match.condition_grade,
+      sale_price: match.price || 0,
+      warranty_months: match.warranty?.hardware_months || 12,
+    })
+    toast.showSuccess(`Serial ${match.serial} añadido a la salida`, 'Añadido')
+  } else {
+    toast.showWarning(`El serial ${match.serial} ya está agregado`, 'Ya agregado')
+  }
+}
+
+const onSelectUnitFromPicker = unitId => {
+  if (!unitId) return
+  const match = availableUnits.value.find(u => u.id === unitId)
+  if (match) addUnitToExit(match)
+  nextTick(() => {
+    quickPickerUnitId.value = null
+  })
+}
+
 const onScanSerial = async () => {
   if (!serialSearch.value) return
   const clean = serialSearch.value.trim().toUpperCase()
@@ -126,19 +175,7 @@ const onScanSerial = async () => {
   }
 
   if (match) {
-    if (!selectedUnits.value.some(u => u.id === match.id)) {
-      selectedUnits.value.push({
-        id: match.id,
-        serial: match.serial,
-        model_name: match.product?.model_name,
-        condition_grade: match.condition_grade,
-        sale_price: match.price || 0,
-        warranty_months: match.warranty?.hardware_months || 12,
-      })
-      toast.showSuccess(`Serial ${match.serial} añadido a la salida`, 'Añadido')
-    } else {
-      toast.showWarning(`El serial ${match.serial} ya está agregado`, 'Ya agregado')
-    }
+    addUnitToExit(match)
     serialSearch.value = ''
   } else {
     toast.showError(`El serial ${clean} no se encuentra disponible en esta sucursal`, 'No disponible')
@@ -327,10 +364,11 @@ const storeExit = async () => {
 
               <VTextField
                 v-model="serialSearch"
-                placeholder="Pistolee el serial con la lectora y presione Enter..."
+                placeholder="Pistolee el serial exacto con la lectora y presione Enter..."
                 density="compact"
                 prepend-inner-icon="ri-barcode-line"
-                class="mb-3"
+                class="mb-2"
+                hide-details
                 @keyup.enter="onScanSerial"
               >
                 <template #append-inner>
@@ -339,6 +377,24 @@ const storeExit = async () => {
                   </VBtn>
                 </template>
               </VTextField>
+
+              <!-- Buscador inteligente por serial parcial, modelo o marca -->
+              <VAutocomplete
+                v-model="quickPickerUnitId"
+                :items="selectableUnits"
+                item-title="search_label"
+                item-value="id"
+                :loading="isLoadingUnits"
+                label="Buscar y seleccionar equipo de esta sucursal..."
+                placeholder="Escribe parte del serial, modelo (ej. Latitude 7420) o marca..."
+                density="compact"
+                prepend-inner-icon="ri-search-line"
+                clearable
+                hide-details
+                :menu-props="{ maxHeight: 280 }"
+                class="mb-3"
+                @update:model-value="onSelectUnitFromPicker"
+              />
 
               <!-- Tabla de Items Agregados -->
               <VTable v-if="selectedUnits.length > 0" density="compact" class="border rounded">
