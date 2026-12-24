@@ -118,7 +118,9 @@ declare global {
   const onStartTyping: typeof import('@vueuse/core')['onStartTyping']
   const onUnmounted: typeof import('vue')['onUnmounted']
   const onUpdated: typeof import('vue')['onUpdated']
+  const optionalAvatarValidator: typeof import('./src/utils/validators.js')['optionalAvatarValidator']
   const optionalImageValidator: typeof import('./src/utils/validators.js')['optionalImageValidator']
+  const optionalPasswordValidator: typeof import('./src/utils/validators.js')['optionalPasswordValidator']
   const optionalPdfValidator: typeof import('./src/utils/validators.js')['optionalPdfValidator']
   const paginationMeta: typeof import('./src/utils/paginationMeta.js')['paginationMeta']
   const passwordValidator: typeof import('./src/utils/validators.js')['passwordValidator']
@@ -499,7 +501,9 @@ declare module 'vue' {
     readonly onStartTyping: UnwrapRef<typeof import('@vueuse/core')['onStartTyping']>
     readonly onUnmounted: UnwrapRef<typeof import('vue')['onUnmounted']>
     readonly onUpdated: UnwrapRef<typeof import('vue')['onUpdated']>
+    readonly optionalAvatarValidator: UnwrapRef<typeof import('./src/utils/validators.js')['optionalAvatarValidator']>
     readonly optionalImageValidator: UnwrapRef<typeof import('./src/utils/validators.js')['optionalImageValidator']>
+    readonly optionalPasswordValidator: UnwrapRef<typeof import('./src/utils/validators.js')['optionalPasswordValidator']>
     readonly optionalPdfValidator: UnwrapRef<typeof import('./src/utils/validators.js')['optionalPdfValidator']>
     readonly paginationMeta: UnwrapRef<typeof import('./src/utils/paginationMeta.js')['paginationMeta']>
     readonly passwordValidator: UnwrapRef<typeof import('./src/@core/utils/validators.js')['passwordValidator']>
@@ -873,7 +877,9 @@ declare module '@vue/runtime-core' {
     readonly onStartTyping: UnwrapRef<typeof import('@vueuse/core')['onStartTyping']>
     readonly onUnmounted: UnwrapRef<typeof import('vue')['onUnmounted']>
     readonly onUpdated: UnwrapRef<typeof import('vue')['onUpdated']>
+    readonly optionalAvatarValidator: UnwrapRef<typeof import('./src/utils/validators.js')['optionalAvatarValidator']>
     readonly optionalImageValidator: UnwrapRef<typeof import('./src/utils/validators.js')['optionalImageValidator']>
+    readonly optionalPasswordValidator: UnwrapRef<typeof import('./src/utils/validators.js')['optionalPasswordValidator']>
     readonly optionalPdfValidator: UnwrapRef<typeof import('./src/utils/validators.js')['optionalPdfValidator']>
     readonly paginationMeta: UnwrapRef<typeof import('./src/utils/paginationMeta.js')['paginationMeta']>
     readonly passwordValidator: UnwrapRef<typeof import('./src/@core/utils/validators.js')['passwordValidator']>

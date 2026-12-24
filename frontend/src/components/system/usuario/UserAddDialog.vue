@@ -5,7 +5,7 @@ import {
   emailValidator, 
   passwordValidator, 
   selectValidator,
-  optionalImageValidator,
+  optionalAvatarValidator,
 } from '@/utils/validators'
 
 const props = defineProps({
@@ -24,6 +24,7 @@ const emit = defineEmits([
   'addUser',
 ])
 
+const formRef = ref(null);
 const name = ref(null);
 const surname = ref(null);
 const email = ref(null);
@@ -56,10 +57,13 @@ const onImageSelect = (files) => {
 }
 
 const store = async() => {
+  const { valid } = await formRef.value.validate();
+  if (!valid) return;
+
   let formData = new FormData();
-  formData.append('name', name.value);
-  formData.append('surname', surname.value);
-  formData.append('email', email.value);
+  formData.append('name', (name.value ?? '').trim());
+  formData.append('surname', (surname.value ?? '').trim());
+  formData.append('email', (email.value ?? '').trim());
   formData.append('password', password.value);
   formData.append('role_id', role_id.value);
   if (avatar.value) {
@@ -73,51 +77,43 @@ const store = async() => {
     const response = await $api("/user", {
       method: "POST",
       body: formData,
-      onResponse({ response }){
-        if(response.status === 200){
-          toast.showSuccess(
-            response._data.message || 'Usuario guardado correctamente',
-            'Éxito'
-          );
-          
-          // Resetear formulario
-          name.value = null;
-          surname.value = null;
-          email.value = null;
-          password.value = null;
-          role_id.value = null;
-          avatar.value = null;
-          previewUrl.value = null;
-          
-          // Cerrar diálogo
-          emit('update:isDialogVisible', false);
-          
-          // Emitir evento de actualización
-          emit('addUser', response._data.user);
-        } 
-        else {
-          toast.showError(
-            response._data.message || 'Error al guardar el usuario',
-            'Error'
-          );
-        }
-      }
-    })
+    });
+
+    toast.showSuccess(
+      response?.message || 'Usuario guardado correctamente',
+      'Éxito'
+    );
+
+    if (previewUrl.value) {
+      URL.revokeObjectURL(previewUrl.value);
+    }
+    
+    // Resetear formulario
+    name.value = null;
+    surname.value = null;
+    email.value = null;
+    password.value = null;
+    role_id.value = null;
+    avatar.value = null;
+    previewUrl.value = null;
+    formRef.value?.reset();
+    
+    // Cerrar diálogo
+    emit('update:isDialogVisible', false);
+    
+    // Emitir evento de actualización
+    emit('addUser', response?.user);
   } catch (error) {
+    const validationMessages = Object.values(error?.data?.errors || {}).flat().join('\n');
     toast.showError(
-      error?.data?.message
-        || Object.values(error?.data?.errors || {}).flat().join('\n')
-        || 'Error al conectar con el servidor',
+      validationMessages
+        || error?.data?.message
+        || 'Error al guardar el usuario',
       'Error'
     );
   } finally {
     isLoading.value = false;
   }
-}
-
-const onFormSubmit = () => {
-  emit('update:isDialogVisible', false)
-  emit('submit', userData.value)
 }
 
 const onFormReset = () => {
@@ -166,6 +162,7 @@ onUnmounted(() => {
 
         <!-- 👉 Form -->
         <VForm
+          ref="formRef"
           class="mt-6"
           @submit.prevent="store"
         >
@@ -207,7 +204,9 @@ onUnmounted(() => {
                 label="Password"
                 :type="isPasswordVisible ? 'text' : 'password'"
                 :append-inner-icon="isPasswordVisible ? 'ri-eye-off-line' : 'ri-eye-line'"
-                placeholder="Enter Password"
+                placeholder="Mínimo 8 caracteres"
+                hint="Mínimo 8 caracteres"
+                persistent-hint
                 :rules="[passwordValidator]"
                 autocomplete="on"
                 @click:append-inner="isPasswordVisible = !isPasswordVisible"
@@ -232,7 +231,7 @@ onUnmounted(() => {
                 v-model="avatar"
                 label="Avatar"
                 accept="image/*"
-                :rules="[optionalImageValidator]"
+                :rules="[optionalAvatarValidator]"
                 @update:model-value="onImageSelect"
               />
             </VCol>

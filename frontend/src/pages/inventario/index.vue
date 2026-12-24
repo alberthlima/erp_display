@@ -124,13 +124,6 @@ const headers = [
   { title: "Garantía Autóm.", key: "warranty", width: "140px" },
   { title: "Precio Vigente", key: "price", width: "120px", align: "end" },
   { title: "Almacén", key: "branch", width: "110px" },
-  {
-    title: "Acciones",
-    key: "action",
-    sortable: false,
-    width: "90px",
-    align: "center",
-  },
 ];
 
 // Métodos auxiliares de UI
@@ -372,12 +365,6 @@ const exportInventoryExcel = async () => {
 };
 
 const { hasPermission } = usePermissions();
-
-// Copiar serial
-const copySerial = (text) => {
-  navigator.clipboard.writeText(text);
-  toast.showSuccess(`Serial ${text} copiado`, "Portapapeles");
-};
 
 watch(
   [branchId, categoryId, brandId, productId, conditionGrade, status],
@@ -685,19 +672,24 @@ definePage({
         <!-- Columna Serial -->
         <template #item.serial="{ item }">
           <div class="d-flex align-center gap-1">
+            <VTooltip text="Ver ficha y trazabilidad">
+              <template #activator="{ props: tProps }">
+                <VBtn
+                  v-bind="tProps"
+                  icon="ri-eye-line"
+                  size="x-small"
+                  variant="tonal"
+                  color="primary"
+                  @click="openDetail(item)"
+                />
+              </template>
+            </VTooltip>
             <span
               class="font-weight-bold font-family-monospace text-primary cursor-pointer"
               @click="openDetail(item)"
             >
               {{ item.serial }}
             </span>
-            <VBtn
-              icon="ri-file-copy-line"
-              size="x-small"
-              variant="text"
-              color="secondary"
-              @click="copySerial(item.serial)"
-            />
           </div>
           <div
             v-if="item.serial_tapa && item.serial_tapa !== item.serial"
@@ -857,21 +849,6 @@ definePage({
           </VChip>
         </template>
 
-        <!-- Columna Acciones -->
-        <template #item.action="{ item }">
-          <VTooltip text="Ver Ficha y Diagnóstico de Unidad">
-            <template #activator="{ props: tooltipProps }">
-              <VBtn
-                v-bind="tooltipProps"
-                icon="ri-eye-line"
-                size="small"
-                variant="text"
-                color="primary"
-                @click="openDetail(item)"
-              />
-            </template>
-          </VTooltip>
-        </template>
         <!-- Ocultar footer interno de Vuetify 3 para usar solo nuestro paginador del servidor -->
         <template #bottom />
       </VDataTable>

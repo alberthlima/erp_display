@@ -89,6 +89,24 @@ class UserManagementTest extends TestCase
             ->assertJsonValidationErrors(['email', 'role_id']);
     }
 
+    public function test_user_creation_returns_422_json_even_without_accept_json_header(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $role = $this->createRole('Operator');
+
+        $this->actingAs($admin, 'api')
+            ->post('/api/user', [
+                'name' => 'Taylor',
+                'surname' => 'Example',
+                'email' => 'taylor-short-pass@example.test',
+                'password' => '123456',
+                'role_id' => $role->id,
+                'state' => 1,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['password']);
+    }
+
     public function test_permission_seeder_is_repeatable_without_a_configured_admin(): void
     {
         config([

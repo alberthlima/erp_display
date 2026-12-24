@@ -27,10 +27,17 @@ export const passwordValidator = value => {
   if (!value)
     return 'Este campo es obligatorio'
   
-  if (value.length < 6)
-    return 'La contraseña debe tener al menos 6 caracteres'
+  if (value.length < 8)
+    return 'La contraseña debe tener al menos 8 caracteres'
   
   return true
+}
+
+export const optionalPasswordValidator = value => {
+  if (!value)
+    return true
+
+  return passwordValidator(value)
 }
 
 export const selectValidator = value => {
@@ -79,6 +86,25 @@ export const pdfValidator = files => {
   const maxSize = 10 * 1024 * 1024 // 10MB en bytes
   if (file.size > maxSize) {
     return 'El PDF no debe superar los 10MB'
+  }
+
+  return true
+}
+
+export const optionalAvatarValidator = files => {
+  const file = extractFirstFile(files)
+  if (!file)
+    return true // No es obligatorio
+
+  const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']
+
+  if (!allowedTypes.includes(file.type)) {
+    return 'Solo se permiten archivos de imagen (JPG, PNG, GIF, WebP)'
+  }
+
+  const maxSize = 2 * 1024 * 1024 // 2MB en bytes
+  if (file.size > maxSize) {
+    return 'La imagen no debe superar los 2MB'
   }
 
   return true

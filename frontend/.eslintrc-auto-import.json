@@ -378,6 +378,8 @@
     "watchThrottled": true,
     "watchTriggerable": true,
     "watchWithFilter": true,
-    "whenever": true
+    "whenever": true,
+    "optionalAvatarValidator": true,
+    "optionalPasswordValidator": true
   }
 }

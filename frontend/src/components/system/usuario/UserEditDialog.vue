@@ -2,9 +2,9 @@
 import {
   requiredValidator,
   emailValidator,
-  passwordValidator,
+  optionalPasswordValidator,
   selectValidator,
-  optionalImageValidator,
+  optionalAvatarValidator,
 } from "@/utils/validators";
 
 const props = defineProps({
@@ -24,6 +24,7 @@ const props = defineProps({
 
 const emit = defineEmits(["update:isDialogVisible", "editUser"]);
 
+const formRef = ref(null);
 const id = ref(null);
 const name = ref(null);
 const surname = ref(null);
@@ -53,6 +54,9 @@ const onImageSelect = (files) => {
 };
 
 const update = async () => {
+  const { valid } = await formRef.value.validate();
+  if (!valid) return;
+
   let formData = new FormData();
   formData.append("name", name.value);
   formData.append("surname", surname.value);
@@ -75,41 +79,34 @@ const update = async () => {
     const response = await $api("/user/" + props.userSelected.id, {
       method: "POST",
       body: formData,
-      onResponse({ response }) {
-        if (response.status === 200) {
-          toast.showSuccess(
-            response._data.message || "Usuario actualizado correctamente",
-            "Éxito",
-          );
-          // Resetear formulario
-          name.value = null;
-          surname.value = null;
-          email.value = null;
-          password.value = null;
-          role_id.value = null;
-          avatar.value = null;
-          previewUrl.value = null;
-
-          // Cerrar diálogo
-          emit("update:isDialogVisible", false);
-
-          // Emitir evento de actualización
-          emit("editUser", response._data.user);
-        } else {
-          toast.showError(
-            response._data.message || "Error al actualizar el usuario",
-            "Error",
-          );
-        }
-      },
     });
+
+    toast.showSuccess(
+      response?.message || "Usuario actualizado correctamente",
+      "Éxito",
+    );
+    // Resetear formulario
+    name.value = null;
+    surname.value = null;
+    email.value = null;
+    password.value = null;
+    role_id.value = null;
+    avatar.value = null;
+    previewUrl.value = null;
+
+    // Cerrar diálogo
+    emit("update:isDialogVisible", false);
+
+    // Emitir evento de actualización
+    emit("editUser", response?.user);
   } catch (error) {
+    const validationMessages = Object.values(error?.data?.errors || {})
+      .flat()
+      .join("\n");
     toast.showError(
-      error?.data?.message ||
-        Object.values(error?.data?.errors || {})
-          .flat()
-          .join("\n") ||
-        "Error al conectar con el servidor",
+      validationMessages ||
+        error?.data?.message ||
+        "Error al actualizar el usuario",
       "Error",
     );
   } finally {
@@ -165,7 +162,7 @@ onUnmounted(() => {
           </h4>
         </div>
 
-        <VForm class="mt-6" @submit.prevent="update">
+        <VForm ref="formRef" class="mt-6" @submit.prevent="update">
           <VRow>
             <VCol cols="12" sm="6">
               <VTextField
@@ -203,6 +200,9 @@ onUnmounted(() => {
                   isPasswordVisible ? 'ri-eye-off-line' : 'ri-eye-line'
                 "
                 placeholder="********"
+                hint="Mínimo 8 caracteres si deseas cambiarla"
+                persistent-hint
+                :rules="[optionalPasswordValidator]"
                 autocomplete="new-password"
                 @click:append-inner="isPasswordVisible = !isPasswordVisible"
               />
@@ -244,7 +244,7 @@ onUnmounted(() => {
                 v-model="avatar"
                 label="Cambiar Avatar"
                 accept="image/*"
-                :rules="[optionalImageValidator]"
+                :rules="[optionalAvatarValidator]"
                 @update:model-value="onImageSelect"
               />
             </VCol>

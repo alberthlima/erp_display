@@ -63,13 +63,22 @@ function handleSessionExpired() {
 
 export const $api = ofetch.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
+  headers: {
+    Accept: 'application/json',
+  },
 
   async onRequest(context) {
     const requestUrl = typeof context.request === 'string' ? context.request : ''
     const isAuthRoute = requestUrl.includes('auth/login') || requestUrl.includes('auth/register')
 
+    const headers = new Headers(context.options.headers)
+    headers.set('Accept', 'application/json')
+
     // Si es ruta de login/registro, no validar token
-    if (isAuthRoute) return
+    if (isAuthRoute) {
+      context.options.headers = headers
+      return
+    }
 
     const accessToken = localStorage.getItem('token')
 
@@ -81,10 +90,8 @@ export const $api = ofetch.create({
     }
 
     // Adjuntar cabecera de autorización Bearer
-    context.options.headers = {
-      ...context.options.headers,
-      Authorization: `Bearer ${accessToken}`,
-    }
+    headers.set('Authorization', `Bearer ${accessToken}`)
+    context.options.headers = headers
   },
 
   async onResponseError({ request, response }) {
