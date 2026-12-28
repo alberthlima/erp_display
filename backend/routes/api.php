@@ -14,6 +14,8 @@ use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductImportController;
 use App\Http\Controllers\ProductVariantController;
 use App\Http\Controllers\SaleController;
+use App\Http\Controllers\SaleReturnController;
+use App\Http\Controllers\WarrantyClaimController;
 use App\Http\Controllers\TransferController;
 use App\Http\Controllers\UnitPhotoController;
 use App\Http\Controllers\VariantPriceController;

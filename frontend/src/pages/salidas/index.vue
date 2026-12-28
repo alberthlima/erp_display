@@ -1,5 +1,6 @@
 <script setup>
 import ExitAddDialog from '@/components/system/salidas/ExitAddDialog.vue'
+import ExitDetailDialog from '@/components/system/salidas/ExitDetailDialog.vue'
 
 const toast = useMaterializeToast()
 
@@ -20,9 +21,16 @@ const list_branches = ref([])
 
 // Modales
 const isAddDialogVisible = ref(false)
+const isDetailDialogVisible = ref(false)
+const selectedExitId = ref(null)
+
+const openDetail = (item) => {
+  selectedExitId.value = item.id
+  isDetailDialogVisible.value = true
+}
 
 const headers = [
-  { title: 'Código Salida', key: 'code', width: '150px' },
+  { title: 'Código Salida', key: 'code', width: '170px' },
   { title: 'Tipo de Salida', key: 'type', width: '180px' },
   { title: 'Sucursal / Almacén', key: 'branch', width: '160px' },
   { title: 'Cliente / Destino', key: 'client_name', width: '180px' },
@@ -228,10 +236,22 @@ definePage({
         <!-- Código -->
         <template #item.code="{ item }">
           <div class="d-flex align-center gap-2">
-            <VAvatar size="32" color="primary" variant="tonal">
-              <VIcon icon="ri-logout-box-r-line" size="18" />
-            </VAvatar>
-            <span class="font-weight-bold font-family-monospace text-primary">
+            <VTooltip text="Ver detalle de salida y equipos">
+              <template #activator="{ props: tProps }">
+                <VBtn
+                  v-bind="tProps"
+                  icon="ri-eye-line"
+                  size="x-small"
+                  variant="tonal"
+                  color="primary"
+                  @click="openDetail(item)"
+                />
+              </template>
+            </VTooltip>
+            <span
+              class="font-weight-bold font-family-monospace text-primary cursor-pointer"
+              @click="openDetail(item)"
+            >
               {{ item.code }}
             </span>
           </div>
@@ -326,6 +346,12 @@ definePage({
       v-model:is-dialog-visible="isAddDialogVisible"
       :branches="list_branches"
       @exit-created="fetchExits"
+    />
+
+    <!-- DIÁLOGO DETALLE DE SALIDA -->
+    <ExitDetailDialog
+      v-model:is-dialog-visible="isDetailDialogVisible"
+      :exit-id="selectedExitId"
     />
   </div>
 </template>

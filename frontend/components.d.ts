@@ -56,6 +56,7 @@ declare module 'vue' {
     EnableOneTimePasswordDialog: typeof import('./src/components/dialogs/EnableOneTimePasswordDialog.vue')['default']
     ErrorHeader: typeof import('./src/components/ErrorHeader.vue')['default']
     ExitAddDialog: typeof import('./src/components/system/salidas/ExitAddDialog.vue')['default']
+    ExitDetailDialog: typeof import('./src/components/system/salidas/ExitDetailDialog.vue')['default']
     GradeRulesEditor: typeof import('./src/components/system/shared/GradeRulesEditor.vue')['default']
     I18n: typeof import('./src/@core/components/I18n.vue')['default']
     InitialInventoryImportDialog: typeof import('./src/components/system/inventario/InitialInventoryImportDialog.vue')['default']
