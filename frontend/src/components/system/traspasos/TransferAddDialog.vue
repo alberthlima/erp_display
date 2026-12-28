@@ -14,7 +14,17 @@ const props = defineProps({
 
 const emit = defineEmits(['update:isDialogVisible', 'transferCreated'])
 
+const getTodayLocalDate = () => {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 const code = ref('')
+const todayDate = ref(getTodayLocalDate())
+const shippedDate = ref(getTodayLocalDate())
 const fromBranchId = ref(null)
 const toBranchId = ref(null)
 const dispatchNow = ref(true)
@@ -121,6 +131,8 @@ watch(fromBranchId, () => {
 watch(() => props.isDialogVisible, (val) => {
   if (val) {
     generateCode()
+    todayDate.value = getTodayLocalDate()
+    shippedDate.value = todayDate.value
     if (!fromBranchId.value && props.branches.length > 0) {
       const depC = props.branches.find(b => b.code === 'DEP-C')
       fromBranchId.value = depC ? depC.id : props.branches[0].id
@@ -171,6 +183,8 @@ const onScanSerial = async () => {
 
 const onFormReset = () => {
   code.value = ''
+  todayDate.value = getTodayLocalDate()
+  shippedDate.value = todayDate.value
   fromBranchId.value = null
   toBranchId.value = null
   selectedUnitIds.value = []
@@ -189,6 +203,11 @@ const storeTransfer = async () => {
     return
   }
 
+  if (dispatchNow.value && shippedDate.value && shippedDate.value > todayDate.value) {
+    toast.showError('La fecha de despacho no puede ser futura', 'Validación')
+    return
+  }
+
   if (selectedUnitIds.value.length === 0) {
     toast.showError('Seleccione al menos una unidad física para traspasar', 'Validación')
     return
@@ -202,6 +221,7 @@ const storeTransfer = async () => {
       to_branch_id: toBranchId.value,
       unit_ids: selectedUnitIds.value,
       dispatch_now: dispatchNow.value,
+      shipped_at: dispatchNow.value ? shippedDate.value : null,
       notes: notes.value ? notes.value.trim() : null,
     }
 
@@ -260,7 +280,7 @@ const storeTransfer = async () => {
       <VForm @submit.prevent="storeTransfer">
         <VRow>
           <!-- Código de Traspaso -->
-          <VCol cols="12" sm="4">
+          <VCol cols="12" sm="3">
             <VTextField
               v-model="code"
               label="Código de Traspaso *"
@@ -269,8 +289,21 @@ const storeTransfer = async () => {
             />
           </VCol>
 
+          <!-- Fecha de Despacho -->
+          <VCol cols="12" sm="3">
+            <VTextField
+              v-model="shippedDate"
+              type="date"
+              :max="todayDate"
+              :disabled="!dispatchNow"
+              label="Fecha de Despacho *"
+              :rules="dispatchNow ? [requiredValidator] : []"
+              prepend-inner-icon="ri-calendar-line"
+            />
+          </VCol>
+
           <!-- Almacén Origen -->
-          <VCol cols="12" sm="4">
+          <VCol cols="12" sm="3">
             <VSelect
               v-model="fromBranchId"
               :items="branches"
@@ -283,7 +316,7 @@ const storeTransfer = async () => {
           </VCol>
 
           <!-- Almacén Destino -->
-          <VCol cols="12" sm="4">
+          <VCol cols="12" sm="3">
             <VSelect
               v-model="toBranchId"
               :items="branches"

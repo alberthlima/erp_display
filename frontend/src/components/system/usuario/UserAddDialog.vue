@@ -17,6 +17,10 @@ const props = defineProps({
     type: Object,
     required: true,
   },
+  branches: {
+    type: Array,
+    default: () => [],
+  },
 })
 
 const emit = defineEmits([
@@ -30,6 +34,7 @@ const surname = ref(null);
 const email = ref(null);
 const password = ref(null);
 const role_id = ref(null);
+const branch_id = ref(null);
 const avatar = ref(null);
 const isLoading = ref(false);
 const isPasswordVisible = ref(false);
@@ -66,6 +71,9 @@ const store = async() => {
   formData.append('email', (email.value ?? '').trim());
   formData.append('password', password.value);
   formData.append('role_id', role_id.value);
+  if (branch_id.value) {
+    formData.append('branch_id', branch_id.value);
+  }
   if (avatar.value) {
     formData.append('imagen', Array.isArray(avatar.value) ? avatar.value[0] : avatar.value);
   }
@@ -94,6 +102,7 @@ const store = async() => {
     email.value = null;
     password.value = null;
     role_id.value = null;
+    branch_id.value = null;
     avatar.value = null;
     previewUrl.value = null;
     formRef.value?.reset();
@@ -214,7 +223,7 @@ onUnmounted(() => {
             </VCol>
 
             <!-- 👉 campo Role -->
-            <VCol cols="12">
+            <VCol cols="12" sm="6">
               <VSelect
                 v-model="role_id"
                 label="Rol"
@@ -222,6 +231,20 @@ onUnmounted(() => {
                 item-title="name"
                 item-value="id"
                 :rules="[selectValidator]"
+              />
+            </VCol>
+
+            <!-- 👉 campo Sucursal Asignada -->
+            <VCol cols="12" sm="6">
+              <VSelect
+                v-model="branch_id"
+                label="Sucursal Asignada (Opcional)"
+                :items="props.branches"
+                item-title="name"
+                item-value="id"
+                clearable
+                hint="Fija la tienda del vendedor en el POS"
+                persistent-hint
               />
             </VCol>
 

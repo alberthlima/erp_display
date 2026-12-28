@@ -32,7 +32,7 @@ class DashboardController extends Controller
             ->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])
             ->where('is_approved', false)
             ->count();
-        $testingUnits = (clone $unitsBase)->whereIn('status', ['EN_TESTEO', 'EN_ESPERA_REPUESTO'])->count();
+        $testingUnits = (clone $unitsBase)->whereIn('status', ['EN_TESTEO', 'EN_ESPERA_REPUESTO', 'EN_REPARACION', 'FALLA_SISTEMA'])->count();
         $inTransitUnits = (clone $unitsBase)->where('status', 'EN_TRANSITO')->count();
         $soldUnits = (clone $unitsBase)->where('status', 'VENDIDO')->count();
         $donorOrScrap = (clone $unitsBase)->whereIn('status', ['PARA_REPUESTO', 'SIN_SOLUCION'])->count();
@@ -47,7 +47,7 @@ class DashboardController extends Controller
         // 3. Distribución por Almacén / Sucursal
         $unitsByBranch = Branch::query()
             ->withCount(['units' => function ($q) {
-                $q->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE', 'EN_TESTEO', 'EN_ESPERA_REPUESTO']);
+                $q->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE', 'EN_TESTEO', 'EN_ESPERA_REPUESTO', 'EN_REPARACION', 'FALLA_SISTEMA']);
             }])
             ->get()
             ->map(fn ($b) => [

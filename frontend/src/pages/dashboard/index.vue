@@ -117,7 +117,7 @@ definePage({
               <span class="text-caption font-weight-bold text-uppercase d-block">Disponibles para Venta</span>
               <span class="text-h4 font-weight-bold">{{ stats.inventory?.available || 0 }}</span>
               <span class="text-caption text-medium-emphasis d-block mt-1">
-                Blancos y Amarillos listos
+                Disponibles y con detalle listos
               </span>
             </div>
             <VAvatar size="48" color="success" variant="flat">

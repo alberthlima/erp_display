@@ -71,7 +71,7 @@ class AuthController extends Controller
      */
     public function me()
     {
-        return response()->json(auth()->user());
+        return response()->json(auth()->user()?->load(['roles', 'branch']));
     }
   
     /**
@@ -105,7 +105,7 @@ class AuthController extends Controller
      */
     protected function respondWithToken($token)
     {
-        $user = auth()->user()->load('roles');
+        $user = auth()->user()->load(['roles', 'branch']);
         $role = $user->roles->first();
         $permissions = $user->getAllPermissions();
 
@@ -114,11 +114,20 @@ class AuthController extends Controller
             'token_type' => 'bearer',
             'expires_in' => auth()->factory()->getTTL() * 60,
             'user' => [
+                'id' => $user->id,
                 'full_name' => trim($user->name . ' ' . $user->surname),
                 'email' => $user->email,
                 'avatar' => $user->avatar
                     ? rtrim(config('app.url'), '/') . '/storage/' . $user->avatar
                     : null,
+                'branch_id' => $user->branch_id,
+                'branch' => $user->branch ? [
+                    'id' => $user->branch->id,
+                    'name' => $user->branch->name,
+                    'code' => $user->branch->code,
+                    'type' => $user->branch->type,
+                    'currency' => $user->branch->currency,
+                ] : null,
                 'role' => $role ? [
                     'id' => $role->id,
                     'name' => $role->name,

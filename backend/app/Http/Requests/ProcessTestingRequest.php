@@ -36,6 +36,8 @@ class ProcessTestingRequest extends FormRequest
                 Rule::in([
                     'DISPONIBLE',
                     'DISPONIBLE_CON_DETALLE',
+                    'EN_REPARACION',
+                    'FALLA_SISTEMA',
                     'EN_ESPERA_REPUESTO',
                     'EN_TESTEO',
                     'PARA_REPUESTO',

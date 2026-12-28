@@ -18,7 +18,7 @@ class TestingController extends Controller
     /**
      * Estados terminales: un serial en estos estados no puede volver a testearse.
      */
-    private const RE_TEST_BLOCKED_STATUSES = ['VENDIDO', 'EN_TRANSITO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'];
+    private const RE_TEST_BLOCKED_STATUSES = ['VENDIDO', 'EN_GARANTIA', 'EN_TRANSITO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'];
 
     public function __construct(private readonly VariantService $variants)
     {
@@ -122,9 +122,9 @@ class TestingController extends Controller
             // Si no existe con el serial nuevo pero se indicó reemplazar una unidad errónea del manifiesto
             if (! $unit && ! empty($data['replace_unit_id'])) {
                 $targetUnit = InventoryUnit::with(['product', 'branch'])->findOrFail($data['replace_unit_id']);
-                if (! in_array($targetUnit->status, ['EN_TESTEO', 'EN_ESPERA_REPUESTO'], true)) {
+                if (! in_array($targetUnit->status, ['EN_TESTEO', 'EN_ESPERA_REPUESTO', 'EN_REPARACION', 'FALLA_SISTEMA'], true)) {
                     throw ValidationException::withMessages([
-                        'replace_unit_id' => "Solo se puede reemplazar el serial de unidades EN_TESTEO o EN_ESPERA_REPUESTO (actual: {$targetUnit->status}).",
+                        'replace_unit_id' => "Solo se puede reemplazar el serial de unidades EN_TESTEO, EN_ESPERA_REPUESTO, EN_REPARACION o FALLA_SISTEMA (actual: {$targetUnit->status}).",
                     ]);
                 }
 
@@ -140,7 +140,7 @@ class TestingController extends Controller
 
             if ($unit && (int) $unit->product_id !== (int) $product->id) {
                 $canChangeModel = ! empty($data['allow_model_change'])
-                    && in_array($unit->status, ['EN_TESTEO', 'EN_ESPERA_REPUESTO'], true);
+                    && in_array($unit->status, ['EN_TESTEO', 'EN_ESPERA_REPUESTO', 'EN_REPARACION', 'FALLA_SISTEMA'], true);
 
                 if (! $canChangeModel) {
                     throw ValidationException::withMessages([
@@ -410,7 +410,7 @@ class TestingController extends Controller
             ->where('is_approved', false)
             ->count();
         $waitingPartsToday = InventoryUnit::where('tested_at', '>=', $today)
-            ->where('status', 'EN_ESPERA_REPUESTO')
+            ->whereIn('status', ['EN_ESPERA_REPUESTO', 'EN_REPARACION', 'FALLA_SISTEMA'])
             ->count();
         $donorToday = InventoryUnit::where('tested_at', '>=', $today)
             ->where('status', 'PARA_REPUESTO')

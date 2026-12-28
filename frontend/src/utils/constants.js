@@ -108,6 +108,13 @@ export const PERMISOS = [
     ],
   },
   {
+    name: 'Devoluciones',
+    permisos: [
+      { name: 'Listado', permiso: 'listar_devoluciones' },
+      { name: 'Registrar Devolución', permiso: 'registrar_devoluciones' },
+    ],
+  },
+  {
     name: 'Salidas Físicas',
     permisos: [
       { name: 'Listado', permiso: 'listar_salidas' },

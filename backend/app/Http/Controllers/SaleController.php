@@ -6,9 +6,11 @@ use App\Models\Branch;
 use App\Models\InventoryUnit;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\SaleReturn;
 use App\Services\StockMovementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -16,20 +18,43 @@ class SaleController extends Controller
 {
     private const SELLABLE_STATUSES = ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'];
 
+    private const MULTI_BRANCH_ROLES = ['Super-Admin', 'Gerencia General', 'Jefe de Inventario'];
+
+    /**
+     * Si el usuario tiene sucursal asignada y no pertenece a roles multi-sucursal,
+     * restringe toda la operación POS a su sucursal asignada.
+     */
+    private function restrictedBranchId(): ?int
+    {
+        $user = auth()->user();
+        if (! $user) {
+            return null;
+        }
+
+        if ($user->hasAnyRole(self::MULTI_BRANCH_ROLES)) {
+            return null;
+        }
+
+        return $user->branch_id ? (int) $user->branch_id : null;
+    }
+
     /**
      * Catálogo rápido para POS móvil: equipos disponibles y aprobados en la sucursal.
      */
     public function catalog(Request $request): JsonResponse
     {
+        $restrictedBranchId = $this->restrictedBranchId();
+
         $filters = $request->validate([
-            'branch_id' => ['required', 'integer', 'exists:branches,id'],
+            'branch_id' => [$restrictedBranchId ? 'sometimes' : 'required', 'nullable', 'integer', 'exists:branches,id'],
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'category_id' => ['sometimes', 'nullable', 'integer', 'exists:categories,id'],
             'grade' => ['sometimes', 'nullable', 'string', 'in:A,B,C+,C,D'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:60'],
         ]);
 
-        $branch = Branch::findOrFail($filters['branch_id']);
+        $branchId = $restrictedBranchId ?? (int) $filters['branch_id'];
+        $branch = Branch::findOrFail($branchId);
         $currency = strtoupper((string) ($branch->currency ?: 'BOB'));
         $currencySymbol = $currency === 'PEN' ? 'S/' : 'Bs.';
 
@@ -61,8 +86,9 @@ class SaleController extends Controller
                         })
                         ->orWhereHas('variant', function ($vq) use ($term) {
                             $vq->where('cpu', 'ilike', "%{$term}%")
-                                ->orWhere('ram', 'ilike', "%{$term}%")
-                                ->orWhere('storage', 'ilike', "%{$term}%")
+                                ->orWhereRaw('CAST(ram_gb AS TEXT) ilike ?', ["%{$term}%"])
+                                ->orWhere('storage_capacity', 'ilike', "%{$term}%")
+                                ->orWhere('storage_type', 'ilike', "%{$term}%")
                                 ->orWhere('gpu', 'ilike', "%{$term}%");
                         });
                 });
@@ -80,6 +106,11 @@ class SaleController extends Controller
                 $firstImg = $firstImg['url'] ?? $firstImg['path'] ?? null;
             }
 
+            $ramLabel = $unit->variant?->ram_gb ? "{$unit->variant->ram_gb}GB RAM" : null;
+            $storageLabel = $unit->variant
+                ? trim(implode(' ', array_filter([$unit->variant->storage_capacity, $unit->variant->storage_type])))
+                : null;
+
             return [
                 'id' => $unit->id,
                 'serial' => $unit->serial,
@@ -93,8 +124,10 @@ class SaleController extends Controller
                 'has_price' => $price !== null && $price > 0,
                 'currency' => $currency,
                 'currency_symbol' => $currencySymbol,
-                'warranty_months' => $warranty['months'] ?? null,
-                'warranty_label' => $warranty['label'] ?? null,
+                'warranty_months' => $warranty['hardware_months'] ?? null,
+                'battery_warranty_months' => $warranty['battery_months'] ?? null,
+                'warranty_label' => $warranty['summary'] ?? null,
+                'battery_warranty_label' => $warranty['battery_label'] ?? null,
                 'product' => [
                     'id' => $unit->product?->id,
                     'model_name' => $unit->product?->model_name,
@@ -106,9 +139,11 @@ class SaleController extends Controller
                     'id' => $unit->variant->id,
                     'sku' => $unit->variant->sku,
                     'cpu' => $unit->variant->cpu,
-                    'ram' => $unit->variant->ram,
-                    'storage' => $unit->variant->storage,
+                    'ram_gb' => $unit->variant->ram_gb,
+                    'ram' => $ramLabel,
+                    'storage_capacity' => $unit->variant->storage_capacity,
                     'storage_type' => $unit->variant->storage_type,
+                    'storage' => $storageLabel ?: null,
                     'gpu' => $unit->variant->gpu,
                 ] : null,
             ];
@@ -134,32 +169,87 @@ class SaleController extends Controller
     }
 
     /**
-     * Resumen diario y mensual de ventas para el POS.
+     * Resumen diario y mensual de ventas para el POS (incluye arqueo por método de pago).
      */
     public function stats(Request $request): JsonResponse
     {
         $filters = $request->validate([
             'branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
+            'date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
         ]);
 
+        $branchId = $this->restrictedBranchId() ?? ($filters['branch_id'] ?? null);
+        $targetDate = $filters['date'] ?? now()->toDateString();
+        $monthStart = Carbon::createFromFormat('Y-m-d', $targetDate)->startOfMonth()->toDateString();
+
         $baseQuery = Sale::query()
-            ->where('status', 'COMPLETADO')
-            ->when(! empty($filters['branch_id']), fn ($q) => $q->where('branch_id', $filters['branch_id']));
+            ->whereIn('status', ['COMPLETADO', 'DEVOLUCION_PARCIAL'])
+            ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId));
 
-        $todayStart = now()->startOfDay();
-        $monthStart = now()->startOfMonth();
-
-        $todaySales = (clone $baseQuery)->where('created_at', '>=', $todayStart)->get(['id', 'currency', 'total']);
+        $todaySales = (clone $baseQuery)
+            ->whereRaw('COALESCE(sale_date, DATE(created_at)) = ?', [$targetDate])
+            ->get(['id', 'currency', 'total', 'payment_method', 'payment_breakdown']);
         $todayUnits = SaleItem::whereIn('sale_id', $todaySales->pluck('id'))->count();
 
-        $monthSales = (clone $baseQuery)->where('created_at', '>=', $monthStart)->get(['id', 'currency', 'total']);
+        $monthSales = (clone $baseQuery)
+            ->whereRaw('COALESCE(sale_date, DATE(created_at)) >= ?', [$monthStart])
+            ->get(['id', 'currency', 'total']);
+
+        $methodsTemplate = [
+            'EFECTIVO' => ['bob' => 0.0, 'pen' => 0.0],
+            'QR' => ['bob' => 0.0, 'pen' => 0.0],
+            'TRANSFERENCIA' => ['bob' => 0.0, 'pen' => 0.0],
+            'TARJETA' => ['bob' => 0.0, 'pen' => 0.0],
+        ];
+
+        foreach ($todaySales as $s) {
+            $currKey = strtoupper((string) $s->currency) === 'PEN' ? 'pen' : 'bob';
+            $breakdown = is_array($s->payment_breakdown) ? $s->payment_breakdown : [];
+
+            if ($s->payment_method === 'MIXTO' && count($breakdown) > 0) {
+                foreach ($breakdown as $entry) {
+                    $m = strtoupper((string) ($entry['method'] ?? 'EFECTIVO'));
+                    if (isset($methodsTemplate[$m])) {
+                        $methodsTemplate[$m][$currKey] += (float) ($entry['amount'] ?? 0);
+                    }
+                }
+            } else {
+                $m = strtoupper((string) $s->payment_method);
+                if (isset($methodsTemplate[$m])) {
+                    $methodsTemplate[$m][$currKey] += (float) $s->total;
+                }
+            }
+        }
+
+        foreach ($methodsTemplate as $k => $vals) {
+            $methodsTemplate[$k]['bob'] = round($vals['bob'], 2);
+            $methodsTemplate[$k]['pen'] = round($vals['pen'], 2);
+        }
+
+        $todayReturns = SaleReturn::query()
+            ->where('status', 'COMPLETADO')
+            ->where('source_type', 'SALE')
+            ->where('return_date', $targetDate)
+            ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId))
+            ->get(['currency', 'refund_amount']);
+
+        $todayGrossBob = round((float) $todaySales->where('currency', 'BOB')->sum('total'), 2);
+        $todayGrossPen = round((float) $todaySales->where('currency', 'PEN')->sum('total'), 2);
+        $todayRefundBob = round((float) $todayReturns->where('currency', 'BOB')->sum('refund_amount'), 2);
+        $todayRefundPen = round((float) $todayReturns->where('currency', 'PEN')->sum('refund_amount'), 2);
 
         return response()->json([
             'data' => [
+                'date' => $targetDate,
                 'today_count' => $todaySales->count(),
                 'today_units' => $todayUnits,
-                'today_total_bob' => round((float) $todaySales->where('currency', 'BOB')->sum('total'), 2),
-                'today_total_pen' => round((float) $todaySales->where('currency', 'PEN')->sum('total'), 2),
+                'today_total_bob' => $todayGrossBob,
+                'today_total_pen' => $todayGrossPen,
+                'today_refund_bob' => $todayRefundBob,
+                'today_refund_pen' => $todayRefundPen,
+                'today_net_bob' => round($todayGrossBob - $todayRefundBob, 2),
+                'today_net_pen' => round($todayGrossPen - $todayRefundPen, 2),
+                'today_by_method' => $methodsTemplate,
                 'month_count' => $monthSales->count(),
                 'month_total_bob' => round((float) $monthSales->where('currency', 'BOB')->sum('total'), 2),
                 'month_total_pen' => round((float) $monthSales->where('currency', 'PEN')->sum('total'), 2),
@@ -175,10 +265,14 @@ class SaleController extends Controller
         $filters = $request->validate([
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
-            'status' => ['sometimes', 'nullable', 'string', 'in:COMPLETADO,ANULADO'],
+            'status' => ['sometimes', 'nullable', 'string', 'in:COMPLETADO,ANULADO,DEVOLUCION_PARCIAL,DEVUELTO'],
             'payment_method' => ['sometimes', 'nullable', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO'],
+            'date_from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'date_to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
+
+        $branchId = $this->restrictedBranchId() ?? ($filters['branch_id'] ?? null);
 
         $sales = Sale::query()
             ->with([
@@ -198,9 +292,11 @@ class SaleController extends Controller
                         ->orWhereHas('items.inventoryUnit', fn ($uq) => $uq->where('serial', 'ilike', "%{$term}%"));
                 });
             })
-            ->when(! empty($filters['branch_id']), fn ($q) => $q->where('branch_id', $filters['branch_id']))
+            ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId))
             ->when(! empty($filters['status']), fn ($q) => $q->where('status', $filters['status']))
             ->when(! empty($filters['payment_method']), fn ($q) => $q->where('payment_method', $filters['payment_method']))
+            ->when(! empty($filters['date_from']), fn ($q) => $q->whereRaw('COALESCE(sale_date, DATE(created_at)) >= ?', [$filters['date_from']]))
+            ->when(! empty($filters['date_to']), fn ($q) => $q->whereRaw('COALESCE(sale_date, DATE(created_at)) <= ?', [$filters['date_to']]))
             ->latest('id')
             ->paginate($filters['per_page'] ?? 20);
 
@@ -214,13 +310,20 @@ class SaleController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        $restrictedBranchId = $this->restrictedBranchId();
+
         $data = $request->validate([
             'branch_id' => ['required', 'integer', 'exists:branches,id'],
+            'sale_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'customer_name' => ['sometimes', 'nullable', 'string', 'max:150'],
             'customer_document' => ['sometimes', 'nullable', 'string', 'max:50'],
             'customer_phone' => ['sometimes', 'nullable', 'string', 'max:50'],
             'payment_method' => ['required', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO'],
             'payment_reference' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'payment_breakdown' => ['sometimes', 'nullable', 'array'],
+            'payment_breakdown.*.method' => ['required_with:payment_breakdown', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA'],
+            'payment_breakdown.*.amount' => ['required_with:payment_breakdown', 'numeric', 'min:0.01'],
+            'payment_breakdown.*.reference' => ['sometimes', 'nullable', 'string', 'max:120'],
             'discount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
@@ -229,6 +332,12 @@ class SaleController extends Controller
             'items.*.warranty_months' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:60'],
             'items.*.notes' => ['sometimes', 'nullable', 'string', 'max:255'],
         ]);
+
+        if ($restrictedBranchId !== null && (int) $data['branch_id'] !== $restrictedBranchId) {
+            throw ValidationException::withMessages([
+                'branch_id' => 'Solo puedes registrar ventas en tu sucursal asignada.',
+            ]);
+        }
 
         $unitIds = array_column($data['items'], 'inventory_unit_id');
         if (count($unitIds) !== count(array_unique($unitIds))) {
@@ -240,8 +349,9 @@ class SaleController extends Controller
         return DB::transaction(function () use ($data) {
             $branch = Branch::findOrFail($data['branch_id']);
             $currency = strtoupper((string) ($branch->currency ?: 'BOB'));
+            $saleDate = $data['sale_date'] ?? now()->toDateString();
 
-            $year = now()->format('Y');
+            $year = Carbon::createFromFormat('Y-m-d', $saleDate)->format('Y');
             $nextNumber = (Sale::withTrashed()->where('code', 'like', "VTA-{$year}-%")->count()) + 1;
             $code = sprintf('VTA-%s-%04d', $year, $nextNumber);
             while (Sale::withTrashed()->where('code', $code)->exists()) {
@@ -249,24 +359,38 @@ class SaleController extends Controller
                 $code = sprintf('VTA-%s-%04d', $year, $nextNumber);
             }
 
+            $paymentBreakdown = null;
+            if ($data['payment_method'] === 'MIXTO' && ! empty($data['payment_breakdown'])) {
+                $paymentBreakdown = array_values(array_map(fn ($row) => [
+                    'method' => strtoupper((string) $row['method']),
+                    'amount' => round((float) $row['amount'], 2),
+                    'reference' => isset($row['reference']) && trim((string) $row['reference']) !== ''
+                        ? trim((string) $row['reference'])
+                        : null,
+                ], $data['payment_breakdown']));
+            }
+
             $sale = Sale::create([
                 'code' => $code,
                 'branch_id' => $branch->id,
                 'user_id' => auth()->id(),
+                'sale_date' => $saleDate,
                 'currency' => $currency,
                 'customer_name' => $data['customer_name'] ?? null,
                 'customer_document' => $data['customer_document'] ?? null,
                 'customer_phone' => $data['customer_phone'] ?? null,
                 'payment_method' => $data['payment_method'],
                 'payment_reference' => $data['payment_reference'] ?? null,
+                'payment_breakdown' => $paymentBreakdown,
                 'subtotal' => 0,
                 'discount' => 0,
                 'total' => 0,
                 'status' => 'COMPLETADO',
-                'notes' => $data['notes'] ?? null,
+                'notes' => isset($data['notes']) && trim((string) $data['notes']) !== '' ? trim((string) $data['notes']) : null,
             ]);
 
             $subtotal = 0.0;
+            $hasPriceReduction = false;
             $movementService = app(StockMovementService::class);
 
             foreach ($data['items'] as $item) {
@@ -291,7 +415,19 @@ class SaleController extends Controller
                 $salePrice = array_key_exists('sale_price', $item) && $item['sale_price'] !== null
                     ? (float) $item['sale_price']
                     : $listPrice;
-                $warrantyMonths = $item['warranty_months'] ?? $unit->warrantyMonths();
+
+                if ($listPrice > 0 && $salePrice < $listPrice) {
+                    $hasPriceReduction = true;
+                }
+
+                $warrantyInfo = $unit->warrantyInfo();
+                $warrantyMonths = array_key_exists('warranty_months', $item) && $item['warranty_months'] !== null
+                    ? (int) $item['warranty_months']
+                    : (int) ($warrantyInfo['hardware_months'] ?? 0);
+                $batteryWarrantyMonths = $warrantyInfo['battery_months'] ?? null;
+                $warrantyExpiresAt = $warrantyMonths > 0
+                    ? Carbon::createFromFormat('Y-m-d', $saleDate)->addMonths($warrantyMonths)->toDateString()
+                    : null;
 
                 SaleItem::create([
                     'sale_id' => $sale->id,
@@ -300,6 +436,8 @@ class SaleController extends Controller
                     'list_price' => $listPrice,
                     'sale_price' => $salePrice,
                     'warranty_months' => $warrantyMonths,
+                    'battery_warranty_months' => $batteryWarrantyMonths,
+                    'warranty_expires_at' => $warrantyExpiresAt,
                     'notes' => $item['notes'] ?? null,
                 ]);
 
@@ -316,7 +454,9 @@ class SaleController extends Controller
                     toBranchId: $branch->id,
                     userId: auth()->id(),
                     reference: $sale,
-                    notes: "Venta POS {$sale->code} ({$sale->payment_method})" . ($sale->customer_name ? " - Cliente: {$sale->customer_name}" : '')
+                    notes: "Venta POS {$sale->code} ({$sale->payment_method})"
+                        . ($sale->customer_name ? " - Cliente: {$sale->customer_name}" : '')
+                        . ($saleDate !== now()->toDateString() ? " [Fecha real: {$saleDate}]" : '')
                 );
             }
 
@@ -327,10 +467,27 @@ class SaleController extends Controller
                 ]);
             }
 
+            if (($discount > 0 || $hasPriceReduction) && empty($sale->notes)) {
+                throw ValidationException::withMessages([
+                    'notes' => 'Para aplicar descuento o reducir el precio de lista, indica en Observaciones quién autorizó (ej: Autorizado por Gerencia).',
+                ]);
+            }
+
+            $total = round($subtotal - $discount, 2);
+
+            if ($paymentBreakdown !== null) {
+                $breakdownSum = round(array_sum(array_column($paymentBreakdown, 'amount')), 2);
+                if (abs($breakdownSum - $total) > 0.01) {
+                    throw ValidationException::withMessages([
+                        'payment_breakdown' => "La suma del desglose de pago mixto ({$breakdownSum}) debe coincidir con el total ({$total}).",
+                    ]);
+                }
+            }
+
             $sale->update([
                 'subtotal' => round($subtotal, 2),
                 'discount' => $discount,
-                'total' => round($subtotal - $discount, 2),
+                'total' => $total,
             ]);
 
             $sale->load([
@@ -353,6 +510,11 @@ class SaleController extends Controller
      */
     public function show(Sale $sale): JsonResponse
     {
+        $restrictedBranchId = $this->restrictedBranchId();
+        if ($restrictedBranchId !== null && (int) $sale->branch_id !== $restrictedBranchId) {
+            abort(403, 'No tienes permiso para ver ventas de otra sucursal.');
+        }
+
         $sale->load([
             'branch',
             'user:id,name,surname,email',
@@ -372,6 +534,10 @@ class SaleController extends Controller
      */
     public function cancel(Request $request, Sale $sale): JsonResponse
     {
+        $restrictedBranchId = $this->restrictedBranchId();
+        if ($restrictedBranchId !== null && (int) $sale->branch_id !== $restrictedBranchId) {
+            abort(403, 'No tienes permiso para anular ventas de otra sucursal.');
+        }
         if ($sale->status === 'ANULADO') {
             throw ValidationException::withMessages([
                 'status' => 'Esta venta ya se encuentra anulada.',

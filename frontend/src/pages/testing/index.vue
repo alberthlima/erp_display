@@ -242,7 +242,7 @@ const form = ref({
   storage_type: null,
   gpu: "Integrada",
   condition_grade: "A",
-  status: "DISPONIBLE",
+  status: null,
   defects: [],
   details: "",
   battery_health: null,
@@ -319,34 +319,61 @@ const grades = [
 const statuses = [
   {
     value: "DISPONIBLE",
-    title: "Listo / Disponible (Blanco)",
+    title: "Listo / Disponible",
     color: "success",
   },
   {
     value: "DISPONIBLE_CON_DETALLE",
-    title: "Con Detalle Estético (Amarillo)",
+    title: "Con Detalle Estético",
     color: "warning",
   },
   {
+    value: "EN_REPARACION",
+    title: "No Enciende / En Diagnóstico Taller",
+    color: "deep-purple",
+  },
+  {
+    value: "FALLA_SISTEMA",
+    title: "Falla de Sistema / Reinstalar SO",
+    color: "cyan",
+  },
+  {
     value: "EN_ESPERA_REPUESTO",
-    title: "Espera Repuesto (Verde)",
+    title: "Espera Repuesto",
     color: "info",
   },
   {
     value: "EN_TESTEO",
-    title: "En Testeo Batería (Naranja)",
+    title: "En Testeo / Prueba Pendiente",
     color: "warning",
   },
   {
     value: "PARA_REPUESTO",
-    title: "Para Repuesto / Donante (Rosado)",
+    title: "Para Repuesto / Donante",
     color: "error",
   },
   {
     value: "SIN_SOLUCION",
-    title: "Baja Técnica / Sin Solución (Rojo)",
+    title: "Baja Técnica / Sin Solución",
     color: "error",
   },
+];
+
+const NON_SELLABLE_STATUSES = [
+  "EN_REPARACION",
+  "FALLA_SISTEMA",
+  "EN_ESPERA_REPUESTO",
+  "EN_TESTEO",
+  "PARA_REPUESTO",
+  "SIN_SOLUCION",
+];
+
+const criticalDefects = [
+  "No enciende / Sin señal de vida",
+  "Enciende sin video / Pantalla negra",
+  "Se apaga o reinicia solo",
+  "Falla de sistema / Requiere formateo SO",
+  "BIOS bloqueada / Clave / MDM",
 ];
 
 const commonDefects = [
@@ -444,8 +471,9 @@ const selectUnitForTesting = (unit, showToast = true) => {
     form.value.branch_id = unit.branch.id;
   }
   form.value.condition_grade = unit.condition_grade || "A";
+  // Nunca preseleccionar DISPONIBLE automáticamente en equipos EN_TESTEO: exigir elección explícita del tester
   form.value.status =
-    unit.status === "EN_TESTEO" ? "DISPONIBLE" : unit.status || "DISPONIBLE";
+    unit.status === "EN_TESTEO" || !unit.status ? null : unit.status;
   form.value.details = unit.details || "";
   form.value.defects = Array.isArray(unit.defects) ? [...unit.defects] : [];
   form.value.battery_health = unit.battery_health ?? null;
@@ -582,6 +610,14 @@ const submitTest = async () => {
     toast.showError(
       "Debes seleccionar el modelo master (Ficha Técnica)",
       "Validación",
+    );
+    return;
+  }
+
+  if (!form.value.status) {
+    toast.showWarning(
+      "Debes seleccionar el Estado Operativo final del equipo",
+      "Estado Requerido",
     );
     return;
   }
@@ -754,7 +790,7 @@ const resetFormForNextScan = () => {
   clearQueuedPhotos();
   form.value.defects = [];
   form.value.details = "";
-  form.value.status = "DISPONIBLE";
+  form.value.status = null;
   form.value.condition_grade = "A";
   form.value.cpu = null;
   form.value.ram_gb = null;
@@ -776,17 +812,45 @@ const toggleDefect = (defect) => {
   const index = form.value.defects.indexOf(defect);
   if (index === -1) {
     form.value.defects.push(defect);
-    // Degradar sugerencia a CAT B o C si se marcan defectos
+
+    // 1. Fallas críticas de encendido / hardware -> Taller (NO vendible)
+    if (
+      defect.includes("No enciende") ||
+      defect.includes("sin video") ||
+      defect.includes("apaga o reinicia")
+    ) {
+      form.value.status = "EN_REPARACION";
+      form.value.condition_grade = "D";
+      return;
+    }
+
+    // 2. Fallas de sistema / BIOS -> Falla de Sistema (NO vendible)
+    if (
+      defect.includes("Falla de sistema") ||
+      defect.includes("BIOS bloqueada")
+    ) {
+      if (!["EN_REPARACION", "PARA_REPUESTO", "SIN_SOLUCION"].includes(form.value.status)) {
+        form.value.status = "FALLA_SISTEMA";
+      }
+      return;
+    }
+
+    // 3. Detalles estéticos / menores: sugerir CAT y SOLO sugerir DISPONIBLE_CON_DETALLE
+    //    si el tester no eligió aún un estado de taller/baja no vendible.
     if (
       defect.includes("Mancha") ||
       defect.includes("táctil") ||
       defect.includes("Bisagra")
     ) {
       form.value.condition_grade = "C";
-      form.value.status = "DISPONIBLE_CON_DETALLE";
+      if (!NON_SELLABLE_STATUSES.includes(form.value.status)) {
+        form.value.status = "DISPONIBLE_CON_DETALLE";
+      }
     } else if (form.value.condition_grade === "A") {
       form.value.condition_grade = "B";
-      form.value.status = "DISPONIBLE_CON_DETALLE";
+      if (!NON_SELLABLE_STATUSES.includes(form.value.status)) {
+        form.value.status = "DISPONIBLE_CON_DETALLE";
+      }
     }
   } else {
     form.value.defects.splice(index, 1);
@@ -799,6 +863,10 @@ const statusBadgeColor = (status) => {
       return "success";
     case "DISPONIBLE_CON_DETALLE":
       return "warning";
+    case "EN_REPARACION":
+      return "deep-purple";
+    case "FALLA_SISTEMA":
+      return "cyan";
     case "EN_ESPERA_REPUESTO":
       return "info";
     case "EN_TESTEO":
@@ -1373,14 +1441,19 @@ onMounted(() => {
                 </div>
               </VCol>
 
-              <!-- Estado Operativo (Colores Oficiales) -->
+              <!-- Estado Operativo (Obligatorio — sin DISPONIBLE por defecto) -->
               <VCol cols="12" sm="7">
                 <VSelect
                   v-model="form.status"
                   :items="statuses"
                   item-title="title"
                   item-value="value"
-                  label="Estado Operativo (Ciclo de Vida)"
+                  label="Estado Operativo (Ciclo de Vida) *"
+                  placeholder="Selecciona el estado final del equipo..."
+                  :error="!form.status && !!form.serial"
+                  :hint="!form.status && !!form.serial ? 'Obligatorio: elige el resultado real del testeo' : ''"
+                  :persistent-hint="!form.status && !!form.serial"
+                  clearable
                   density="compact"
                 />
               </VCol>
@@ -1408,8 +1481,43 @@ onMounted(() => {
                 />
               </VCol>
 
-              <!-- Checklist Rápido de Defectos (10 Familias) -->
+              <!-- Fallas Críticas (Encendido / Sistema — NO vendible) -->
               <VCol cols="12">
+                <div
+                  class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center gap-1 text-error"
+                >
+                  <VIcon
+                    icon="ri-error-warning-line"
+                    size="18"
+                    color="error"
+                  />
+                  Fallas Críticas — Encendido / Sistema (NO vendible en POS):
+                </div>
+                <div class="d-flex flex-wrap gap-1 mb-3">
+                  <VChip
+                    v-for="defect in criticalDefects"
+                    :key="defect"
+                    size="small"
+                    :color="form.defects.includes(defect) ? 'error' : 'default'"
+                    :variant="
+                      form.defects.includes(defect) ? 'flat' : 'outlined'
+                    "
+                    class="cursor-pointer"
+                    @click="toggleDefect(defect)"
+                  >
+                    <VIcon
+                      start
+                      :icon="
+                        form.defects.includes(defect)
+                          ? 'ri-close-circle-line'
+                          : 'ri-alert-line'
+                      "
+                      size="14"
+                    />
+                    {{ defect }}
+                  </VChip>
+                </div>
+
                 <div
                   class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center gap-1"
                 >
@@ -1418,8 +1526,7 @@ onMounted(() => {
                     size="18"
                     color="primary"
                   />
-                  Checklist Rápido de Detalles Físicos (Degrada CAT
-                  automáticamente):
+                  Checklist Rápido de Detalles Físicos (Estéticos):
                 </div>
                 <div class="d-flex flex-wrap gap-1">
                   <VChip
@@ -1576,6 +1683,7 @@ onMounted(() => {
                     isSubmitting ||
                     isUploadingPhotos ||
                     !form.serial ||
+                    !form.status ||
                     (isModelMismatch && !allowModelChange) ||
                     (serialStatus !== 'found' && serialResolutionMode === 'new' && !confirmNewSerial) ||
                     (serialStatus !== 'found' && serialResolutionMode === 'replace' && !replaceUnitId)

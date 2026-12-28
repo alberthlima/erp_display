@@ -14,6 +14,34 @@ const { hasPermission } = usePermissions()
 const canSell = computed(() => hasPermission('registrar_ventas'))
 const canCancelSale = computed(() => hasPermission('anular_ventas'))
 
+// Usuario actual y restricción de sucursal para vendedores
+const currentUser = computed(() => {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null')
+  } catch {
+    return null
+  }
+})
+
+const isMultiBranchUser = computed(() => {
+  const roleName = currentUser.value?.role?.name || ''
+  return ['Super-Admin', 'Gerencia General', 'Jefe de Inventario'].includes(roleName)
+})
+
+const restrictedBranchId = computed(() => {
+  if (isMultiBranchUser.value) return null
+  const bid = currentUser.value?.branch_id
+  return bid ? Number(bid) : null
+})
+
+const getTodayLocalDate = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const todayDate = ref(getTodayLocalDate())
+
 // Tabs principales: 'pos' | 'historial'
 const activeTab = ref('pos')
 
@@ -40,14 +68,23 @@ const isSubmittingSale = ref(false)
 
 // Formulario de cobro
 const checkoutForm = ref({
+  sale_date: getTodayLocalDate(),
   customer_name: '',
   customer_document: '',
   customer_phone: '',
   payment_method: 'EFECTIVO',
   payment_reference: '',
+  payment_breakdown: [],
   discount: 0,
   notes: '',
 })
+
+const breakdownMethods = [
+  { value: 'EFECTIVO', title: 'Efectivo' },
+  { value: 'QR', title: 'QR' },
+  { value: 'TRANSFERENCIA', title: 'Transferencia' },
+  { value: 'TARJETA', title: 'Tarjeta' },
+]
 
 const paymentMethods = [
   { value: 'EFECTIVO', label: 'Efectivo', icon: 'ri-money-dollar-circle-line', color: 'success' },
@@ -67,6 +104,16 @@ const stats = ref({
   today_units: 0,
   today_total_bob: 0,
   today_total_pen: 0,
+  today_refund_bob: 0,
+  today_refund_pen: 0,
+  today_net_bob: 0,
+  today_net_pen: 0,
+  today_by_method: {
+    EFECTIVO: { bob: 0, pen: 0 },
+    QR: { bob: 0, pen: 0 },
+    TRANSFERENCIA: { bob: 0, pen: 0 },
+    TARJETA: { bob: 0, pen: 0 },
+  },
   month_count: 0,
   month_total_bob: 0,
   month_total_pen: 0,
@@ -80,6 +127,8 @@ const historySearch = ref('')
 const historyBranchId = ref(null)
 const historyPaymentMethod = ref(null)
 const historyStatus = ref(null)
+const historyDateFrom = ref('')
+const historyDateTo = ref('')
 
 // Helpers de moneda y formato
 const activeCurrency = computed(() => {
@@ -104,6 +153,14 @@ const formatDate = dateStr => {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+const formatSaleDate = (saleDate, createdAt) => {
+  if (typeof saleDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(saleDate)) {
+    const [y, m, d] = saleDate.slice(0, 10).split('-')
+    return `${d}/${m}/${y}`
+  }
+  return formatDate(createdAt)
 }
 
 const gradeColor = grade => {
@@ -136,6 +193,41 @@ const cartSubtotal = computed(() =>
 const cartDiscount = computed(() => Math.max(0, Number(checkoutForm.value.discount || 0)))
 const cartTotal = computed(() => Math.max(0, cartSubtotal.value - cartDiscount.value))
 
+// Detecta si se aplicó descuento o se bajó el precio respecto al tarifario (requiere nota de autorización)
+const needsDiscountAuth = computed(() => {
+  if (cartDiscount.value > 0) return true
+  return cart.value.some(item => item.has_price && Number(item.sale_price || 0) < Number(item.effective_price || 0))
+})
+
+const mixedBreakdownTotal = computed(() =>
+  (checkoutForm.value.payment_breakdown || []).reduce((acc, row) => acc + Math.max(0, Number(row.amount || 0)), 0),
+)
+
+const mixedBreakdownDiff = computed(() =>
+  Math.round((cartTotal.value - mixedBreakdownTotal.value) * 100) / 100,
+)
+
+const addBreakdownRow = () => {
+  checkoutForm.value.payment_breakdown.push({
+    method: 'QR',
+    amount: mixedBreakdownDiff.value > 0 ? mixedBreakdownDiff.value : 0,
+    reference: '',
+  })
+}
+
+const removeBreakdownRow = idx => {
+  checkoutForm.value.payment_breakdown.splice(idx, 1)
+}
+
+watch(() => checkoutForm.value.payment_method, method => {
+  if (method === 'MIXTO' && checkoutForm.value.payment_breakdown.length === 0) {
+    checkoutForm.value.payment_breakdown = [
+      { method: 'EFECTIVO', amount: cartTotal.value > 0 ? Math.floor(cartTotal.value / 2) : 0, reference: '' },
+      { method: 'QR', amount: cartTotal.value > 0 ? Math.ceil(cartTotal.value / 2) : 0, reference: '' },
+    ]
+  }
+})
+
 // Carga inicial
 const loadDependencies = async () => {
   try {
@@ -155,7 +247,10 @@ const loadDependencies = async () => {
       ? rawCats.data
       : (Array.isArray(rawCats) ? rawCats : [])
 
-    if (!selectedBranchId.value && listB.length > 0) {
+    if (restrictedBranchId.value) {
+      selectedBranchId.value = restrictedBranchId.value
+      historyBranchId.value = restrictedBranchId.value
+    } else if (!selectedBranchId.value && listB.length > 0) {
       // Priorizar una tienda comercial (store) por defecto para los vendedores
       const preferred = listB.find(b => b.type === 'store' && b.is_active !== false) || listB[0]
       selectedBranchId.value = preferred.id
@@ -187,7 +282,7 @@ const fetchCatalog = async (page = 1) => {
     catalogLastPage.value = payload.last_page || 1
   } catch (err) {
     console.error('Error cargando catálogo POS:', err)
-    toast.error(err?.data?.message || 'Error al cargar equipos disponibles')
+    toast.error(err?._data?.message || err?.data?.message || 'Error al cargar equipos disponibles')
   } finally {
     isLoadingCatalog.value = false
   }
@@ -214,6 +309,8 @@ const fetchHistory = async (page = 1) => {
     if (historyBranchId.value) params.append('branch_id', historyBranchId.value)
     if (historyPaymentMethod.value) params.append('payment_method', historyPaymentMethod.value)
     if (historyStatus.value) params.append('status', historyStatus.value)
+    if (historyDateFrom.value) params.append('date_from', historyDateFrom.value)
+    if (historyDateTo.value) params.append('date_to', historyDateTo.value)
 
     const res = await $api(`/sales?${params.toString()}`, { method: 'GET' })
     const payload = res.data || {}
@@ -251,13 +348,16 @@ const removeFromCart = id => {
 }
 
 const clearCart = () => {
+  todayDate.value = getTodayLocalDate()
   cart.value = []
   checkoutForm.value = {
+    sale_date: todayDate.value,
     customer_name: '',
     customer_document: '',
     customer_phone: '',
     payment_method: 'EFECTIVO',
     payment_reference: '',
+    payment_breakdown: [],
     discount: 0,
     notes: '',
   }
@@ -297,16 +397,45 @@ const submitSale = async () => {
     toast.error('El descuento no puede superar el subtotal')
     return
   }
+  if (checkoutForm.value.sale_date && checkoutForm.value.sale_date > todayDate.value) {
+    toast.error('La fecha de venta no puede ser futura')
+    return
+  }
+  if (needsDiscountAuth.value && !checkoutForm.value.notes.trim()) {
+    toast.warning('Indica en Observaciones quién autorizó el descuento o ajuste de precio (ej: Autorizado por Gerencia)')
+    return
+  }
+  if (checkoutForm.value.payment_method === 'MIXTO') {
+    const validRows = (checkoutForm.value.payment_breakdown || []).filter(r => Number(r.amount || 0) > 0)
+    if (validRows.length < 2) {
+      toast.warning('En pago mixto debes ingresar al menos 2 métodos con monto mayor a 0')
+      return
+    }
+    if (Math.abs(mixedBreakdownDiff.value) > 0.01) {
+      toast.error(`El desglose de pago mixto debe sumar exactamente ${formatMoney(cartTotal.value)}`)
+      return
+    }
+  }
 
   try {
     isSubmittingSale.value = true
     const payload = {
       branch_id: selectedBranchId.value,
+      sale_date: checkoutForm.value.sale_date || todayDate.value,
       customer_name: checkoutForm.value.customer_name.trim() || null,
       customer_document: checkoutForm.value.customer_document.trim() || null,
       customer_phone: checkoutForm.value.customer_phone.trim() || null,
       payment_method: checkoutForm.value.payment_method,
       payment_reference: checkoutForm.value.payment_reference.trim() || null,
+      payment_breakdown: checkoutForm.value.payment_method === 'MIXTO'
+        ? checkoutForm.value.payment_breakdown
+          .filter(r => Number(r.amount || 0) > 0)
+          .map(r => ({
+            method: r.method,
+            amount: Number(r.amount),
+            reference: r.reference?.trim() || null,
+          }))
+        : null,
       discount: cartDiscount.value,
       notes: checkoutForm.value.notes.trim() || null,
       items: cart.value.map(item => ({
@@ -333,7 +462,7 @@ const submitSale = async () => {
       fetchHistory(1),
     ])
   } catch (err) {
-    toast.error(err?.data?.message || 'No se pudo registrar la venta')
+    toast.error(err?._data?.message || err?.data?.message || 'No se pudo registrar la venta')
   } finally {
     isSubmittingSale.value = false
   }
@@ -383,7 +512,7 @@ watch(historySearch, () => {
   histSearchTimer = setTimeout(() => fetchHistory(1), 320)
 })
 
-watch([historyBranchId, historyPaymentMethod, historyStatus], () => fetchHistory(1))
+watch([historyBranchId, historyPaymentMethod, historyStatus, historyDateFrom, historyDateTo], () => fetchHistory(1))
 
 watch(activeTab, tab => {
   if (tab === 'historial') {
@@ -424,7 +553,8 @@ onMounted(async () => {
               :items="branches"
               item-title="name"
               item-value="id"
-              label="Sucursal / Tienda"
+              :label="restrictedBranchId ? 'Tu Sucursal Asignada' : 'Sucursal / Tienda'"
+              :disabled="Boolean(restrictedBranchId)"
               density="compact"
               hide-details
               style="min-width: 200px;"
@@ -529,7 +659,7 @@ onMounted(async () => {
                     Todos
                   </VChip>
                   <VChip
-                    v-for="g in ['A', 'B', 'C', 'D']"
+                    v-for="g in ['A', 'B', 'C+', 'C', 'D']"
                     :key="g"
                     :color="posGrade === g ? gradeColor(g) : 'default'"
                     :variant="posGrade === g ? 'elevated' : 'tonal'"
@@ -621,7 +751,16 @@ onMounted(async () => {
                       variant="tonal"
                       prepend-icon="ri-shield-check-line"
                     >
-                      {{ unit.warranty_months }}m
+                      {{ unit.warranty_months }}m HW
+                    </VChip>
+                    <VChip
+                      v-if="unit.battery_warranty_months > 0"
+                      size="x-small"
+                      color="success"
+                      variant="tonal"
+                      prepend-icon="ri-battery-charge-line"
+                    >
+                      {{ unit.battery_warranty_months }}m Bat
                     </VChip>
                     <VChip
                       v-if="unit.battery_health"
@@ -782,11 +921,63 @@ onMounted(async () => {
                 </div>
 
                 <VTextField
-                  v-if="checkoutForm.payment_method !== 'EFECTIVO'"
+                  v-if="checkoutForm.payment_method !== 'EFECTIVO' && checkoutForm.payment_method !== 'MIXTO'"
                   v-model="checkoutForm.payment_reference"
                   label="N° Operación / Banco / Ref."
                   density="compact"
                   hide-details
+                  class="mb-2"
+                />
+
+                <!-- Desglose Pago Mixto (Desktop) -->
+                <VSheet v-if="checkoutForm.payment_method === 'MIXTO'" class="pa-2 rounded-lg mb-2" border>
+                  <div class="d-flex align-center justify-space-between mb-1">
+                    <span class="text-caption font-weight-bold">Desglose Pago Mixto</span>
+                    <VBtn size="x-small" variant="text" color="primary" prepend-icon="ri-add-line" @click="addBreakdownRow">
+                      Añadir
+                    </VBtn>
+                  </div>
+                  <div v-for="(row, idx) in checkoutForm.payment_breakdown" :key="idx" class="d-flex align-center gap-1 mb-1">
+                    <VSelect
+                      v-model="row.method"
+                      :items="breakdownMethods"
+                      item-title="title"
+                      item-value="value"
+                      density="compact"
+                      hide-details
+                      style="max-width: 115px;"
+                    />
+                    <VTextField
+                      v-model.number="row.amount"
+                      type="number"
+                      min="0"
+                      :prefix="currencySymbol"
+                      density="compact"
+                      hide-details
+                    />
+                    <VBtn
+                      v-if="checkoutForm.payment_breakdown.length > 2"
+                      icon="ri-close-line"
+                      size="x-small"
+                      variant="text"
+                      color="error"
+                      @click="removeBreakdownRow(idx)"
+                    />
+                  </div>
+                  <div class="text-caption mt-1" :class="Math.abs(mixedBreakdownDiff) <= 0.01 ? 'text-success font-weight-bold' : 'text-error font-weight-bold'">
+                    {{ Math.abs(mixedBreakdownDiff) <= 0.01 ? '✓ Cuadrado con el total' : (mixedBreakdownDiff > 0 ? `Falta: ${formatMoney(mixedBreakdownDiff)}` : `Excede: ${formatMoney(Math.abs(mixedBreakdownDiff))}`) }}
+                  </div>
+                </VSheet>
+
+                <!-- Fecha de Venta -->
+                <VTextField
+                  v-model="checkoutForm.sale_date"
+                  type="date"
+                  :max="todayDate"
+                  label="Fecha de Venta"
+                  density="compact"
+                  hide-details
+                  prepend-inner-icon="ri-calendar-line"
                   class="mb-2"
                 />
 
@@ -827,6 +1018,18 @@ onMounted(async () => {
                   label="Descuento"
                   density="compact"
                   hide-details
+                  class="mb-2"
+                />
+
+                <VTextarea
+                  v-model="checkoutForm.notes"
+                  :label="needsDiscountAuth ? 'Autorización de descuento / Observaciones *' : 'Observaciones (opcional)'"
+                  :placeholder="needsDiscountAuth ? 'Ej: Autorizado por Gerencia' : 'Notas de la venta...'"
+                  :color="needsDiscountAuth && !checkoutForm.notes.trim() ? 'warning' : undefined"
+                  rows="2"
+                  density="compact"
+                  :hint="needsDiscountAuth ? 'Requerido cuando se aplica descuento o se baja el precio de lista' : ''"
+                  :persistent-hint="needsDiscountAuth"
                   class="mb-3"
                 />
 
@@ -912,6 +1115,53 @@ onMounted(async () => {
         </VCol>
       </VRow>
 
+      <!-- Arqueo del Día por Método de Pago -->
+      <VCard class="mb-3" variant="tonal" color="primary">
+        <VCardText class="pa-3">
+          <div class="text-caption font-weight-bold text-uppercase mb-2 d-flex align-center gap-1">
+            <VIcon icon="ri-safe-2-line" size="16" />
+            Arqueo de Hoy por Método de Pago ({{ activeCurrency === 'PEN' ? 'S/' : 'Bs.' }})
+          </div>
+          <VRow dense>
+            <VCol cols="6" sm="3">
+              <div class="text-caption text-medium-emphasis">Efectivo</div>
+              <div class="text-subtitle-2 font-weight-bold">
+                {{ formatMoney(activeCurrency === 'PEN' ? stats.today_by_method?.EFECTIVO?.pen : stats.today_by_method?.EFECTIVO?.bob) }}
+              </div>
+            </VCol>
+            <VCol cols="6" sm="3">
+              <div class="text-caption text-medium-emphasis">QR</div>
+              <div class="text-subtitle-2 font-weight-bold">
+                {{ formatMoney(activeCurrency === 'PEN' ? stats.today_by_method?.QR?.pen : stats.today_by_method?.QR?.bob) }}
+              </div>
+            </VCol>
+            <VCol cols="6" sm="3">
+              <div class="text-caption text-medium-emphasis">Transferencia</div>
+              <div class="text-subtitle-2 font-weight-bold">
+                {{ formatMoney(activeCurrency === 'PEN' ? stats.today_by_method?.TRANSFERENCIA?.pen : stats.today_by_method?.TRANSFERENCIA?.bob) }}
+              </div>
+            </VCol>
+            <VCol cols="6" sm="3">
+              <div class="text-caption text-medium-emphasis">Tarjeta</div>
+              <div class="text-subtitle-2 font-weight-bold">
+                {{ formatMoney(activeCurrency === 'PEN' ? stats.today_by_method?.TARJETA?.pen : stats.today_by_method?.TARJETA?.bob) }}
+              </div>
+            </VCol>
+          </VRow>
+          <div
+            v-if="(activeCurrency === 'PEN' ? stats.today_refund_pen : stats.today_refund_bob) > 0"
+            class="d-flex flex-wrap align-center justify-space-between gap-2 mt-2 pt-2 border-t text-caption"
+          >
+            <span class="text-error font-weight-bold">
+              Devoluciones hoy: -{{ formatMoney(activeCurrency === 'PEN' ? stats.today_refund_pen : stats.today_refund_bob) }}
+            </span>
+            <span class="text-success font-weight-bold">
+              Neto en caja hoy: {{ formatMoney(activeCurrency === 'PEN' ? stats.today_net_pen : stats.today_net_bob) }}
+            </span>
+          </div>
+        </VCardText>
+      </VCard>
+
       <!-- Filtros historial -->
       <VCard class="mb-3">
         <VCardText class="pa-3">
@@ -926,19 +1176,20 @@ onMounted(async () => {
                 hide-details
               />
             </VCol>
-            <VCol cols="6" sm="3">
+            <VCol cols="6" sm="2">
               <VSelect
                 v-model="historyBranchId"
                 :items="branches"
                 item-title="name"
                 item-value="id"
                 label="Sucursal"
-                clearable
+                :disabled="Boolean(restrictedBranchId)"
+                :clearable="!restrictedBranchId"
                 density="compact"
                 hide-details
               />
             </VCol>
-            <VCol cols="6" sm="3">
+            <VCol cols="6" sm="2">
               <VSelect
                 v-model="historyPaymentMethod"
                 :items="paymentMethods"
@@ -950,12 +1201,20 @@ onMounted(async () => {
                 hide-details
               />
             </VCol>
-            <VCol cols="12" sm="2">
-              <VSelect
-                v-model="historyStatus"
-                :items="['COMPLETADO', 'ANULADO']"
-                label="Estado"
-                clearable
+            <VCol cols="6" sm="2">
+              <VTextField
+                v-model="historyDateFrom"
+                type="date"
+                label="Desde"
+                density="compact"
+                hide-details
+              />
+            </VCol>
+            <VCol cols="6" sm="2">
+              <VTextField
+                v-model="historyDateTo"
+                type="date"
+                label="Hasta"
                 density="compact"
                 hide-details
               />
@@ -993,10 +1252,10 @@ onMounted(async () => {
                   </span>
                   <VChip
                     size="x-small"
-                    :color="sale.status === 'COMPLETADO' ? 'success' : 'error'"
+                    :color="sale.status === 'COMPLETADO' ? 'success' : (sale.status === 'DEVOLUCION_PARCIAL' ? 'warning' : (sale.status === 'DEVUELTO' ? 'info' : 'error'))"
                     variant="tonal"
                   >
-                    {{ sale.status }}
+                    {{ sale.status === 'DEVOLUCION_PARCIAL' ? 'DEV. PARCIAL' : sale.status }}
                   </VChip>
                   <VChip size="x-small" color="secondary" variant="tonal">
                     {{ paymentLabel(sale.payment_method) }}
@@ -1009,7 +1268,7 @@ onMounted(async () => {
                   </span>
                 </div>
                 <div class="text-caption text-medium-emphasis">
-                  {{ formatDate(sale.created_at) }}
+                  {{ formatSaleDate(sale.sale_date, sale.created_at) }}
                   <span v-if="sale.user"> • Vendedor: {{ sale.user.name }}</span>
                 </div>
               </div>
@@ -1146,9 +1405,60 @@ onMounted(async () => {
           </div>
 
           <VTextField
-            v-if="checkoutForm.payment_method !== 'EFECTIVO'"
+            v-if="checkoutForm.payment_method !== 'EFECTIVO' && checkoutForm.payment_method !== 'MIXTO'"
             v-model="checkoutForm.payment_reference"
             label="N° Operación / Banco / Referencia"
+            density="comfortable"
+            class="mb-2"
+          />
+
+          <!-- Desglose Pago Mixto (Móvil) -->
+          <VSheet v-if="checkoutForm.payment_method === 'MIXTO'" class="pa-3 rounded-lg mb-3" border>
+            <div class="d-flex align-center justify-space-between mb-2">
+              <span class="text-subtitle-2 font-weight-bold">Desglose Pago Mixto</span>
+              <VBtn size="x-small" variant="tonal" color="primary" prepend-icon="ri-add-line" @click="addBreakdownRow">
+                Añadir
+              </VBtn>
+            </div>
+            <div v-for="(row, idx) in checkoutForm.payment_breakdown" :key="idx" class="d-flex align-center gap-2 mb-2">
+              <VSelect
+                v-model="row.method"
+                :items="breakdownMethods"
+                item-title="title"
+                item-value="value"
+                density="compact"
+                hide-details
+                style="max-width: 130px;"
+              />
+              <VTextField
+                v-model.number="row.amount"
+                type="number"
+                min="0"
+                :prefix="currencySymbol"
+                density="compact"
+                hide-details
+              />
+              <VBtn
+                v-if="checkoutForm.payment_breakdown.length > 2"
+                icon="ri-close-line"
+                size="small"
+                variant="text"
+                color="error"
+                @click="removeBreakdownRow(idx)"
+              />
+            </div>
+            <div class="text-caption mt-1" :class="Math.abs(mixedBreakdownDiff) <= 0.01 ? 'text-success font-weight-bold' : 'text-error font-weight-bold'">
+              {{ Math.abs(mixedBreakdownDiff) <= 0.01 ? '✓ Cuadrado con el total' : (mixedBreakdownDiff > 0 ? `Falta: ${formatMoney(mixedBreakdownDiff)}` : `Excede: ${formatMoney(Math.abs(mixedBreakdownDiff))}`) }}
+            </div>
+          </VSheet>
+
+          <!-- Fecha de venta (Móvil) -->
+          <VTextField
+            v-model="checkoutForm.sale_date"
+            type="date"
+            :max="todayDate"
+            label="Fecha de Venta"
+            prepend-inner-icon="ri-calendar-line"
             density="comfortable"
             class="mb-2"
           />
@@ -1191,7 +1501,10 @@ onMounted(async () => {
 
           <VTextarea
             v-model="checkoutForm.notes"
-            label="Observaciones (opcional)"
+            :label="needsDiscountAuth ? 'Autorización de descuento / Observaciones *' : 'Observaciones (opcional)'"
+            :placeholder="needsDiscountAuth ? 'Ej: Autorizado por Gerencia' : 'Notas de la venta...'"
+            :hint="needsDiscountAuth ? 'Requerido cuando se aplica descuento o se baja el precio de lista' : ''"
+            :persistent-hint="needsDiscountAuth"
             rows="2"
             density="comfortable"
           />

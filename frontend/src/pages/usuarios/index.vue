@@ -17,6 +17,10 @@
       key: 'role',
     },
     {
+      title: 'Sucursal',
+      key: 'branch',
+    },
+    {
       title: 'Fecha de registro',
       key: 'created_at',
     },
@@ -36,6 +40,7 @@
   const isLoading = ref(false);
   const list_users = ref([]);
   const list_roles = ref([]);
+  const list_branches = ref([]);
   const buscar = ref('');
   const user_edit = ref(null);
   const user_delete = ref(null);
@@ -60,15 +65,23 @@
 
   const getRoles = async () => {
     try {
-      
       const response = await $api("/user/get-roles", {
         method: "GET",
         onResponseError({ response }) {
           console.log(response._data.error);
         },
       })
-      console.log(response);
       list_roles.value = response.roles;
+    } catch (error) {
+      console.log(error);
+    }
+  }
+
+  const getBranches = async () => {
+    try {
+      const response = await $api("/branches?per_page=100", { method: "GET" })
+      const raw = response?.data
+      list_branches.value = Array.isArray(raw?.data) ? raw.data : (Array.isArray(raw) ? raw : [])
     } catch (error) {
       console.log(error);
     }
@@ -99,6 +112,7 @@
   onMounted(() => {
     list();
     getRoles();
+    getBranches();
   })
 
   definePage({ 
@@ -194,6 +208,17 @@
             <template #item.role="{ item }">
               <span class="text-h6">{{ item.role?.name || '-' }}</span>
             </template>
+            <template #item.branch="{ item }">
+              <VChip
+                v-if="item.branch"
+                size="small"
+                color="primary"
+                variant="tonal"
+              >
+                {{ item.branch.name }}
+              </VChip>
+              <span v-else class="text-caption text-medium-emphasis">Todas</span>
+            </template>
             <template #item.state="{ item }">
               <VChip
                 :color="item.state === 1 ? 'success' : 'error'"
@@ -232,6 +257,7 @@
         <UserAddDialog
           v-model:isDialogVisible="isUserAddDialog"
           :roles="list_roles"
+          :branches="list_branches"
           @addUser="list()"
         />
 
@@ -241,6 +267,7 @@
           v-model:isDialogVisible="isUserEditDialog"
           :userSelected="user_edit"
           :roles="list_roles"
+          :branches="list_branches"
           @editUser="list()"
         />
 

@@ -300,19 +300,19 @@ const skipAllUnmatched = () => {
 const statusMeta = (st) => {
   switch (st) {
     case "DISPONIBLE":
-      return { label: "Disponible (Blanco)", color: "success" };
+      return { label: "Disponible", color: "success" };
     case "DISPONIBLE_CON_DETALLE":
-      return { label: "Con Detalle (Amarillo)", color: "warning" };
+      return { label: "Con Detalle", color: "warning" };
     case "EN_ESPERA_REPUESTO":
-      return { label: "Espera Repuesto (Verde)", color: "teal" };
+      return { label: "Espera Repuesto", color: "teal" };
     case "EN_TESTEO":
-      return { label: "En Testeo (Naranja)", color: "deep-orange" };
+      return { label: "En Testeo", color: "deep-orange" };
     case "PARA_REPUESTO":
-      return { label: "Para Repuesto (Rosado)", color: "pink" };
+      return { label: "Para Repuesto", color: "pink" };
     case "USADO_POR_GARANTIA":
-      return { label: "Usado por Garantía (Lila)", color: "info" };
+      return { label: "Usado por Garantía", color: "info" };
     case "SIN_SOLUCION":
-      return { label: "Baja / Sin Solución (Rojo)", color: "error" };
+      return { label: "Baja / Sin Solución", color: "error" };
     case "EN_TRANSITO":
       return { label: "En Tránsito", color: "purple" };
     case "USO_INTERNO":

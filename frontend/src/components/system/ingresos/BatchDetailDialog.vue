@@ -25,6 +25,8 @@ const unitStatusColor = status => {
     case 'DISPONIBLE': return 'success'
     case 'DISPONIBLE_CON_DETALLE': return 'warning'
     case 'EN_TESTEO': return 'info'
+    case 'EN_REPARACION': return 'deep-purple'
+    case 'FALLA_SISTEMA': return 'cyan'
     case 'EN_TRANSITO': return 'primary'
     case 'VENDIDO': return 'secondary'
     case 'SIN_SOLUCION': return 'error'

@@ -180,43 +180,61 @@ const getStatusBadge = (status) => {
   switch (status) {
     case "DISPONIBLE":
       return {
-        text: "Disponible / Listo (Blanco)",
+        text: "Disponible / Listo",
         color: "success",
         icon: "ri-checkbox-circle-line",
       };
     case "DISPONIBLE_CON_DETALLE":
       return {
-        text: "Con Detalle Estético (Amarillo)",
+        text: "Con Detalle Estético",
         color: "warning",
         icon: "ri-alert-line",
       };
+    case "EN_REPARACION":
+      return {
+        text: "No Enciende / Diagnóstico Taller",
+        color: "deep-purple",
+        icon: "ri-tools-line",
+      };
+    case "FALLA_SISTEMA":
+      return {
+        text: "Falla de Sistema / SO",
+        color: "cyan",
+        icon: "ri-error-warning-line",
+      };
+    case "EN_GARANTIA":
+      return {
+        text: "En Garantía / Custodia Taller",
+        color: "indigo",
+        icon: "ri-shield-check-line",
+      };
     case "EN_ESPERA_REPUESTO":
       return {
-        text: "Espera Repuesto (Verde)",
+        text: "Espera Repuesto",
         color: "teal",
         icon: "ri-time-line",
       };
     case "EN_TESTEO":
       return {
-        text: "En Testeo Batería (Naranja)",
+        text: "En Testeo Batería",
         color: "deep-orange",
         icon: "ri-battery-charge-line",
       };
     case "PARA_REPUESTO":
       return {
-        text: "Para Repuesto / Donante (Rosado)",
+        text: "Para Repuesto / Donante",
         color: "pink",
         icon: "ri-cpu-line",
       };
     case "SIN_SOLUCION":
       return {
-        text: "Baja Técnica / Sin Solución (Rojo)",
+        text: "Baja Técnica / Sin Solución",
         color: "error",
         icon: "ri-close-circle-line",
       };
     case "USADO_POR_GARANTIA":
       return {
-        text: "Usado por Garantía (Azul)",
+        text: "Usado por Garantía",
         color: "info",
         icon: "ri-shield-user-line",
       };

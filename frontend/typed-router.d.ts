@@ -24,6 +24,7 @@ declare module 'vue-router/auto-routes' {
     'categorias': RouteRecordInfo<'categorias', '/categorias', Record<never, never>, Record<never, never>>,
     'correcciones': RouteRecordInfo<'correcciones', '/correcciones', Record<never, never>, Record<never, never>>,
     'dashboard': RouteRecordInfo<'dashboard', '/dashboard', Record<never, never>, Record<never, never>>,
+    'devoluciones': RouteRecordInfo<'devoluciones', '/devoluciones', Record<never, never>, Record<never, never>>,
     'fichas-tecnicas': RouteRecordInfo<'fichas-tecnicas', '/fichas-tecnicas', Record<never, never>, Record<never, never>>,
     'garantias': RouteRecordInfo<'garantias', '/garantias', Record<never, never>, Record<never, never>>,
     'ingresos': RouteRecordInfo<'ingresos', '/ingresos', Record<never, never>, Record<never, never>>,

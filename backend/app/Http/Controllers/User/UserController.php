@@ -22,7 +22,7 @@ class UserController extends Controller
     {
         $search = trim((string) $request->query('search', ''));
         $users = User::query()
-            ->with('roles')
+            ->with(['roles', 'branch'])
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->where(function (Builder $query) use ($search): void {
                     $query->where('name', 'like', "%{$search}%")
@@ -55,7 +55,10 @@ class UserController extends Controller
             ->where('guard_name', 'api')
             ->findOrFail($validated['role_id']);
         $avatarPath = $this->storeAvatar($request);
-        $attributes = Arr::only($validated, ['name', 'surname', 'email', 'password', 'state']);
+        $attributes = Arr::only($validated, ['name', 'surname', 'email', 'password', 'state', 'branch_id']);
+        if (array_key_exists('branch_id', $attributes) && ($attributes['branch_id'] === '' || $attributes['branch_id'] === null)) {
+            $attributes['branch_id'] = null;
+        }
 
         if ($avatarPath !== null) {
             $attributes['avatar'] = $avatarPath;
@@ -65,7 +68,7 @@ class UserController extends Controller
             $user = User::create($attributes);
             $user->syncRoles([$role]);
 
-            return $user->load('roles');
+            return $user->load(['roles', 'branch']);
         });
 
         return response()->json([
@@ -76,7 +79,7 @@ class UserController extends Controller
 
     public function update(UpdateUserRequest $request, string $id): JsonResponse
     {
-        $user = User::query()->with('roles')->findOrFail($id);
+        $user = User::query()->with(['roles', 'branch'])->findOrFail($id);
         $validated = $request->validated();
         $role = Role::query()
             ->where('guard_name', 'api')
@@ -85,8 +88,11 @@ class UserController extends Controller
         $oldAvatarPath = $user->avatar;
         $attributes = Arr::only(
             $validated,
-            ['name', 'surname', 'email', 'password', 'state'],
+            ['name', 'surname', 'email', 'password', 'state', 'branch_id'],
         );
+        if (array_key_exists('branch_id', $attributes) && ($attributes['branch_id'] === '' || $attributes['branch_id'] === null)) {
+            $attributes['branch_id'] = null;
+        }
 
         if (($attributes['password'] ?? null) === null) {
             unset($attributes['password']);
@@ -102,7 +108,7 @@ class UserController extends Controller
                 $user->save();
                 $user->syncRoles([$role]);
 
-                return $user->load('roles');
+                return $user->load(['roles', 'branch']);
             });
         } catch (Throwable $exception) {
             if ($avatarPath !== null && ! Storage::disk('public')->delete($avatarPath)) {
@@ -171,6 +177,14 @@ class UserController extends Controller
                 : null,
             'created_at' => $user->created_at->format('Y/m/d H:i:s'),
             'state' => $user->state,
+            'branch_id' => $user->branch_id,
+            'branch' => $user->branch ? [
+                'id' => $user->branch->id,
+                'name' => $user->branch->name,
+                'code' => $user->branch->code,
+                'type' => $user->branch->type,
+                'currency' => $user->branch->currency,
+            ] : null,
             'role_id' => $role?->id,
             'role' => $role ? [
                 'id' => $role->id,

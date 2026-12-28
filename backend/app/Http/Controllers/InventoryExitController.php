@@ -20,7 +20,7 @@ class InventoryExitController extends Controller
     /**
      * Estados terminales: la unidad ya salio del inventario operativo.
      */
-    private const TERMINAL_STATUSES = ['EN_TRANSITO', 'VENDIDO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'];
+    private const TERMINAL_STATUSES = ['EN_TRANSITO', 'VENDIDO', 'EN_GARANTIA', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'];
 
     /**
      * Listado de salidas fisicas (Ventas, Bajas, Donantes, Garantias, Uso Interno).
@@ -31,7 +31,7 @@ class InventoryExitController extends Controller
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
             'type' => ['sometimes', 'nullable', 'string', 'in:VENTA,BAJA_TECNICA,USO_DONANTE,CAMBIO_GARANTIA,USO_INTERNO'],
-            'status' => ['sometimes', 'nullable', 'string', 'in:COMPLETADO,ANULADO'],
+            'status' => ['sometimes', 'nullable', 'string', 'in:COMPLETADO,ANULADO,DEVOLUCION_PARCIAL,DEVUELTO'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
@@ -67,6 +67,7 @@ class InventoryExitController extends Controller
             'code' => ['required', 'string', 'max:50', 'unique:inventory_exits,code'],
             'branch_id' => ['required', 'integer', 'exists:branches,id'],
             'type' => ['required', 'string', 'in:VENTA,BAJA_TECNICA,USO_DONANTE,CAMBIO_GARANTIA,USO_INTERNO'],
+            'exit_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'client_name' => ['sometimes', 'nullable', 'string', 'max:150'],
             'client_document' => ['sometimes', 'nullable', 'string', 'max:50'],
             'client_phone' => ['sometimes', 'nullable', 'string', 'max:50'],
@@ -98,11 +99,14 @@ class InventoryExitController extends Controller
                 'USO_INTERNO' => 'USO_INTERNO',
             };
 
+            $exitDate = $data['exit_date'] ?? now()->toDateString();
+
             $exit = InventoryExit::create([
                 'code' => strtoupper(trim($data['code'])),
                 'branch_id' => $data['branch_id'],
                 'user_id' => auth()->id(),
                 'type' => $type,
+                'exit_date' => $exitDate,
                 'client_name' => $data['client_name'] ?? null,
                 'client_document' => $data['client_document'] ?? null,
                 'client_phone' => $data['client_phone'] ?? null,
@@ -150,7 +154,9 @@ class InventoryExitController extends Controller
                     toBranchId: $data['branch_id'],
                     userId: auth()->id(),
                     reference: $exit,
-                    notes: "Salida {$type} ({$exit->code})" . ($exit->client_name ? " - Cliente: {$exit->client_name}" : '')
+                    notes: "Salida {$type} ({$exit->code})"
+                        . ($exit->client_name ? " - Cliente: {$exit->client_name}" : '')
+                        . ($exitDate !== now()->toDateString() ? " [Fecha real: {$exitDate}]" : '')
                 );
             }
 
@@ -256,6 +262,8 @@ class InventoryExitController extends Controller
         return $previousStatus && in_array($previousStatus, [
             'DISPONIBLE',
             'DISPONIBLE_CON_DETALLE',
+            'EN_REPARACION',
+            'FALLA_SISTEMA',
             'EN_ESPERA_REPUESTO',
             'EN_TESTEO',
             'PARA_REPUESTO',

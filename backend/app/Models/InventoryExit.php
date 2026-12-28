@@ -17,6 +17,7 @@ class InventoryExit extends Model
         'branch_id',
         'user_id',
         'type',
+        'exit_date',
         'client_name',
         'client_document',
         'client_phone',
@@ -28,6 +29,7 @@ class InventoryExit extends Model
     protected function casts(): array
     {
         return [
+            'exit_date' => 'date:Y-m-d',
             'total_amount' => 'float',
         ];
     }
@@ -45,5 +47,10 @@ class InventoryExit extends Model
     public function items(): HasMany
     {
         return $this->hasMany(InventoryExitUnit::class, 'exit_id');
+    }
+
+    public function returns(): HasMany
+    {
+        return $this->hasMany(SaleReturn::class, 'inventory_exit_id');
     }
 }

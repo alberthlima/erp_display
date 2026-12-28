@@ -2,7 +2,137 @@
 import WarrantyRuleAddDialog from '@/components/system/garantia/WarrantyRuleAddDialog.vue'
 import WarrantyRuleEditDialog from '@/components/system/garantia/WarrantyRuleEditDialog.vue'
 import WarrantyRuleDeleteDialog from '@/components/system/garantia/WarrantyRuleDeleteDialog.vue'
+import WarrantyClaimAddDialog from '@/components/system/garantia/WarrantyClaimAddDialog.vue'
+import WarrantyClaimDetailDialog from '@/components/system/garantia/WarrantyClaimDetailDialog.vue'
 import { formatBs, GRADE_COLORS } from '@/utils/schema'
+
+const activeTab = ref('casos')
+
+// ========== EJECUCIÓN DE GARANTÍAS (CASOS / RMA) ==========
+const list_branches = ref([])
+const list_claims = ref([])
+const claimsTotal = ref(0)
+const claimsPage = ref(1)
+const claimsPerPage = ref(20)
+const isLoadingClaims = ref(false)
+const claimsSearch = ref('')
+const claimsStatus = ref(null)
+const claimsBranchId = ref(null)
+const claimStats = ref({
+  open_total: 0,
+  recibido: 0,
+  en_taller: 0,
+  listo_para_entrega: 0,
+  closed_month: 0,
+  replacements_month: 0,
+})
+const isClaimAddOpen = ref(false)
+const isClaimDetailOpen = ref(false)
+const activeClaim = ref(null)
+
+const claimHeaders = [
+  { title: 'Caso', key: 'code', width: '140px' },
+  { title: 'Equipo / Serial', key: 'unit', width: '220px' },
+  { title: 'Cliente', key: 'customer_name', width: '170px' },
+  { title: 'Ubicación', key: 'current_branch', width: '150px' },
+  { title: 'Vigencia', key: 'is_within_warranty', width: '130px' },
+  { title: 'Estado', key: 'status', width: '155px' },
+  { title: 'Ingreso', key: 'received_date', width: '115px' },
+  { title: 'Acciones', key: 'actions', sortable: false, width: '80px', align: 'center' },
+]
+
+const claimStatusFilterOptions = [
+  { value: 'RECIBIDO', title: 'Recibido' },
+  { value: 'EN_DIAGNOSTICO', title: 'En Diagnóstico' },
+  { value: 'EN_REPARACION', title: 'En Reparación' },
+  { value: 'ESPERA_REPUESTO', title: 'Espera Repuesto' },
+  { value: 'LISTO_PARA_ENTREGA', title: 'Listo p/ Entrega' },
+  { value: 'ENTREGADO_REPARADO', title: 'Entregado Reparado' },
+  { value: 'CAMBIO_EQUIPO', title: 'Cambio de Equipo' },
+  { value: 'RECHAZADO_ENTREGADO', title: 'Devuelto s/ Reparación' },
+  { value: 'CANCELADO', title: 'Cancelado' },
+]
+
+const claimStatusBadge = st => ({
+  RECIBIDO: { text: 'Recibido', color: 'info' },
+  EN_DIAGNOSTICO: { text: 'En Diagnóstico', color: 'primary' },
+  EN_REPARACION: { text: 'En Reparación', color: 'deep-purple' },
+  ESPERA_REPUESTO: { text: 'Espera Repuesto', color: 'warning' },
+  LISTO_PARA_ENTREGA: { text: 'Listo p/ Entrega', color: 'success' },
+  ENTREGADO_REPARADO: { text: 'Entregado Reparado', color: 'success' },
+  CAMBIO_EQUIPO: { text: 'Cambio Equipo', color: 'teal' },
+  RECHAZADO_ENTREGADO: { text: 'No Cubierto', color: 'error' },
+  CANCELADO: { text: 'Cancelado', color: 'secondary' },
+}[st] || { text: st, color: 'secondary' })
+
+const formatDateOnly = dateStr => {
+  if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateStr)) {
+    const [y, m, d] = dateStr.slice(0, 10).split('-')
+    return `${d}/${m}/${y}`
+  }
+  return '—'
+}
+
+const fetchClaimStats = async () => {
+  try {
+    const params = new URLSearchParams()
+    if (claimsBranchId.value) params.append('branch_id', claimsBranchId.value)
+    const res = await $api(`/warranty-claims/stats?${params.toString()}`, { method: 'GET' })
+    if (res?.data) claimStats.value = res.data
+  } catch (e) {
+    console.error('Error cargando stats garantías:', e)
+  }
+}
+
+const fetchClaims = async (page = claimsPage.value) => {
+  try {
+    isLoadingClaims.value = true
+    claimsPage.value = page
+    const params = new URLSearchParams()
+    params.append('page', page)
+    params.append('per_page', claimsPerPage.value)
+    if (claimsSearch.value.trim()) params.append('search', claimsSearch.value.trim())
+    if (claimsStatus.value) params.append('status', claimsStatus.value)
+    if (claimsBranchId.value) params.append('branch_id', claimsBranchId.value)
+
+    const res = await $api(`/warranty-claims?${params.toString()}`, { method: 'GET' })
+    const payload = res?.data || {}
+    list_claims.value = Array.isArray(payload.data) ? payload.data : []
+    claimsTotal.value = payload.total || 0
+  } catch (e) {
+    console.error('Error cargando casos de garantía:', e)
+  } finally {
+    isLoadingClaims.value = false
+  }
+}
+
+const openClaimDetail = async item => {
+  try {
+    const res = await $api(`/warranty-claims/${item.id}`, { method: 'GET' })
+    activeClaim.value = res?.data || item
+  } catch {
+    activeClaim.value = item
+  }
+  isClaimDetailOpen.value = true
+}
+
+const onClaimCreated = async created => {
+  await Promise.all([fetchClaims(1), fetchClaimStats()])
+  if (created) {
+    activeClaim.value = created
+    isClaimDetailOpen.value = true
+  }
+}
+
+const onClaimUpdated = async updated => {
+  if (updated) activeClaim.value = updated
+  await Promise.all([fetchClaims(claimsPage.value), fetchClaimStats()])
+}
+
+watch([claimsStatus, claimsBranchId], () => {
+  fetchClaims(1)
+  fetchClaimStats()
+})
 
 const headers = [
   { title: 'Tipo / Categoría', key: 'category', width: '180px' },
@@ -39,9 +169,10 @@ const isSimulating = ref(false)
 
 const loadDependencies = async () => {
   try {
-    const [catRes, prodRes] = await Promise.all([
+    const [catRes, prodRes, branchRes] = await Promise.all([
       $api('/categories?per_page=100', { method: 'GET' }),
       $api('/products?per_page=1000', { method: 'GET' }),
+      $api('/branches?per_page=100', { method: 'GET' }),
     ])
 
     const rawCats = catRes.data
@@ -49,6 +180,9 @@ const loadDependencies = async () => {
 
     const rawProds = prodRes.data
     list_products.value = (rawProds && Array.isArray(rawProds.data)) ? rawProds.data : (Array.isArray(rawProds) ? rawProds : [])
+
+    const rawBranches = branchRes.data
+    list_branches.value = (rawBranches && Array.isArray(rawBranches.data)) ? rawBranches.data : (Array.isArray(rawBranches) ? rawBranches : [])
   } catch (error) {
     console.error('Error cargando dependencias de garantías:', error)
   }
@@ -120,6 +254,8 @@ const gradeTitle = grade => {
 
 onMounted(() => {
   loadDependencies()
+  fetchClaims(1)
+  fetchClaimStats()
   list()
 })
 
@@ -135,7 +271,174 @@ definePage({
 
 <template>
   <div class="pa-4">
-    <VRow>
+    <VCard class="mb-4">
+      <VCardText class="pa-3 pa-sm-4">
+        <div class="d-flex flex-wrap align-center justify-space-between gap-3">
+          <div class="d-flex align-center gap-2">
+            <VIcon icon="ri-shield-check-line" size="28" color="primary" class="flex-shrink-0" />
+            <div>
+              <h4 class="text-h5 font-weight-bold mb-0">Garantías</h4>
+              <div class="text-caption text-medium-emphasis">
+                Ejecución de garantías (recepción, diagnóstico, reparación/cambio y entrega sin costo) y matriz de reglas.
+              </div>
+            </div>
+          </div>
+          <VBtn
+            v-if="canManageWarranties && activeTab === 'casos'"
+            color="primary"
+            prepend-icon="ri-add-line"
+            @click="isClaimAddOpen = true"
+          >
+            Nuevo Ingreso por Garantía
+          </VBtn>
+        </div>
+        <VTabs v-model="activeTab" color="primary" class="mt-3">
+          <VTab value="casos" prepend-icon="ri-tools-line">
+            Ejecución de Garantías ({{ claimStats.open_total }} activos)
+          </VTab>
+          <VTab value="reglas" prepend-icon="ri-settings-4-line">
+            Reglas y Políticas ({{ list_rules.length }})
+          </VTab>
+        </VTabs>
+      </VCardText>
+    </VCard>
+
+    <!-- TAB 1: EJECUCIÓN DE GARANTÍAS (CASOS) -->
+    <div v-show="activeTab === 'casos'">
+      <VRow dense class="mb-3">
+        <VCol cols="6" sm="3">
+          <VCard variant="tonal" color="info">
+            <VCardText class="pa-3">
+              <div class="text-caption">Activos en Custodia</div>
+              <div class="text-h5 font-weight-bold">{{ claimStats.open_total }}</div>
+            </VCardText>
+          </VCard>
+        </VCol>
+        <VCol cols="6" sm="3">
+          <VCard variant="tonal" color="deep-purple">
+            <VCardText class="pa-3">
+              <div class="text-caption">En Diagnóstico / Taller</div>
+              <div class="text-h5 font-weight-bold">{{ claimStats.en_taller }}</div>
+            </VCardText>
+          </VCard>
+        </VCol>
+        <VCol cols="6" sm="3">
+          <VCard variant="tonal" color="success">
+            <VCardText class="pa-3">
+              <div class="text-caption">Listos para Entrega</div>
+              <div class="text-h5 font-weight-bold">{{ claimStats.listo_para_entrega }}</div>
+            </VCardText>
+          </VCard>
+        </VCol>
+        <VCol cols="6" sm="3">
+          <VCard variant="tonal" color="primary">
+            <VCardText class="pa-3">
+              <div class="text-caption">Cerrados este Mes</div>
+              <div class="text-h5 font-weight-bold">{{ claimStats.closed_month }}</div>
+            </VCardText>
+          </VCard>
+        </VCol>
+      </VRow>
+
+      <VCard class="mb-3 pa-3">
+        <VRow dense>
+          <VCol cols="12" sm="5">
+            <VTextField
+              v-model="claimsSearch"
+              placeholder="Buscar caso, serial, cliente o falla..."
+              prepend-inner-icon="ri-search-line"
+              density="compact"
+              clearable
+              hide-details
+              @keyup.enter="fetchClaims(1)"
+              @click:clear="claimsSearch = ''; fetchClaims(1)"
+            />
+          </VCol>
+          <VCol cols="6" sm="4">
+            <VSelect
+              v-model="claimsStatus"
+              :items="claimStatusFilterOptions"
+              item-title="title"
+              item-value="value"
+              label="Estado"
+              density="compact"
+              clearable
+              hide-details
+            />
+          </VCol>
+          <VCol cols="6" sm="3">
+            <VSelect
+              v-model="claimsBranchId"
+              :items="list_branches"
+              item-title="name"
+              item-value="id"
+              label="Sucursal / Taller"
+              density="compact"
+              clearable
+              hide-details
+            />
+          </VCol>
+        </VRow>
+      </VCard>
+
+      <VCard>
+        <VDataTable
+          :headers="claimHeaders"
+          :items="list_claims"
+          :loading="isLoadingClaims"
+          no-data-text="Aún no hay casos de garantía registrados."
+          class="text-no-wrap"
+          hide-default-footer
+        >
+          <template #[`item.code`]="{ item }">
+            <span class="font-weight-bold text-primary cursor-pointer" @click="openClaimDetail(item)">
+              {{ item.code }}
+            </span>
+          </template>
+          <template #[`item.unit`]="{ item }">
+            <div>
+              <div class="text-body-2 font-weight-medium">
+                {{ item.inventory_unit?.product?.brand?.name }} {{ item.inventory_unit?.product?.model_name }}
+              </div>
+              <div class="text-caption text-medium-emphasis">S/N: {{ item.inventory_unit?.serial }}</div>
+            </div>
+          </template>
+          <template #[`item.current_branch`]="{ item }">
+            <span class="text-caption">{{ item.current_branch?.name || item.received_branch?.name }}</span>
+          </template>
+          <template #[`item.is_within_warranty`]="{ item }">
+            <VChip size="x-small" :color="item.is_within_warranty ? 'success' : 'error'" variant="tonal">
+              {{ item.is_within_warranty ? 'En Garantía' : 'Vencida' }}
+            </VChip>
+          </template>
+          <template #[`item.status`]="{ item }">
+            <VChip size="small" :color="claimStatusBadge(item.status).color" variant="tonal">
+              {{ claimStatusBadge(item.status).text }}
+            </VChip>
+          </template>
+          <template #[`item.received_date`]="{ item }">
+            <span class="text-caption">{{ formatDateOnly(item.received_date) }}</span>
+          </template>
+          <template #[`item.actions`]="{ item }">
+            <VBtn icon="ri-eye-line" size="small" variant="text" color="primary" @click="openClaimDetail(item)" />
+          </template>
+        </VDataTable>
+        <VDivider />
+        <div class="d-flex flex-wrap align-center justify-center justify-sm-space-between gap-2 px-4 py-3">
+          <span class="text-caption text-medium-emphasis">Total: {{ claimsTotal }} casos</span>
+          <VPagination
+            v-model="claimsPage"
+            :length="Math.ceil(claimsTotal / claimsPerPage) || 1"
+            :total-visible="$vuetify.display.xs ? 3 : 5"
+            density="compact"
+            @update:model-value="fetchClaims"
+          />
+        </div>
+      </VCard>
+    </div>
+
+    <!-- TAB 2: REGLAS Y POLÍTICAS DE GARANTÍA -->
+    <VRow v-show="activeTab === 'reglas'">
       <VCol cols="12">
         <VCard>
           <VCardTitle class="d-flex flex-wrap align-center justify-space-between gap-3" style="white-space: normal;">
@@ -455,6 +758,20 @@ definePage({
       v-model:is-dialog-visible="isDeleteDialogVisible"
       :rule-selected="ruleSelected"
       @delete-rule="list"
+    />
+
+    <WarrantyClaimAddDialog
+      v-model:is-dialog-visible="isClaimAddOpen"
+      :branches="list_branches"
+      @claim-created="onClaimCreated"
+    />
+
+    <WarrantyClaimDetailDialog
+      v-model="isClaimDetailOpen"
+      :claim="activeClaim"
+      :branches="list_branches"
+      :can-manage="canManageWarranties"
+      @claim-updated="onClaimUpdated"
     />
   </div>
 </template>

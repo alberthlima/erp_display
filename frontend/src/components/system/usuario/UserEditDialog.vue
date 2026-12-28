@@ -16,6 +16,10 @@ const props = defineProps({
     type: Object,
     required: true,
   },
+  branches: {
+    type: Array,
+    default: () => [],
+  },
   userSelected: {
     type: Object,
     required: true,
@@ -31,6 +35,7 @@ const surname = ref(null);
 const email = ref(null);
 const password = ref(null);
 const role_id = ref(null);
+const branch_id = ref(null);
 const state = ref(null);
 const avatar = ref(null);
 const isLoading = ref(false);
@@ -65,6 +70,7 @@ const update = async () => {
     formData.append("password", password.value);
   }
   formData.append("role_id", role_id.value);
+  formData.append("branch_id", branch_id.value ?? "");
   if (avatar.value) {
     formData.append(
       "imagen",
@@ -91,6 +97,7 @@ const update = async () => {
     email.value = null;
     password.value = null;
     role_id.value = null;
+    branch_id.value = null;
     avatar.value = null;
     previewUrl.value = null;
 
@@ -128,6 +135,7 @@ onMounted(() => {
   surname.value = props.userSelected.surname;
   email.value = props.userSelected.email;
   role_id.value = props.userSelected.role_id;
+  branch_id.value = props.userSelected.branch_id ?? null;
   state.value = props.userSelected.state;
   previewUrl.value = props.userSelected.avatar;
 });
@@ -236,6 +244,19 @@ onUnmounted(() => {
                 item-title="name"
                 item-value="id"
                 :rules="[selectValidator]"
+              />
+            </VCol>
+
+            <VCol cols="12">
+              <VSelect
+                v-model="branch_id"
+                label="Sucursal Asignada (Opcional)"
+                :items="props.branches"
+                item-title="name"
+                item-value="id"
+                clearable
+                hint="Fija la tienda del vendedor en el POS (déjalo vacío para acceso multi-sucursal)"
+                persistent-hint
               />
             </VCol>
 

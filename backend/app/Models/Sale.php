@@ -16,12 +16,14 @@ class Sale extends Model
         'code',
         'branch_id',
         'user_id',
+        'sale_date',
         'currency',
         'customer_name',
         'customer_document',
         'customer_phone',
         'payment_method',
         'payment_reference',
+        'payment_breakdown',
         'subtotal',
         'discount',
         'total',
@@ -35,6 +37,8 @@ class Sale extends Model
     protected function casts(): array
     {
         return [
+            'sale_date' => 'date:Y-m-d',
+            'payment_breakdown' => 'array',
             'subtotal' => 'float',
             'discount' => 'float',
             'total' => 'float',
@@ -60,6 +64,11 @@ class Sale extends Model
     public function items(): HasMany
     {
         return $this->hasMany(SaleItem::class);
+    }
+
+    public function returns(): HasMany
+    {
+        return $this->hasMany(SaleReturn::class);
     }
 
     public function currencySymbol(): string

@@ -12,10 +12,37 @@ const props = defineProps({
 
 const emit = defineEmits(['update:isDialogVisible', 'transferUpdated'])
 
+const getTodayLocalDate = () => {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+const formatDateDisplay = (val) => {
+  if (!val) return ''
+  return new Date(val).toLocaleString('es-BO', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 const transfer = ref(null)
 const isLoading = ref(false)
 const isActionLoading = ref(false)
 const isSavingShipping = ref(false)
+const todayDate = ref(getTodayLocalDate())
+const shipDate = ref(getTodayLocalDate())
+const receiveDate = ref(getTodayLocalDate())
+const minReceiveDate = computed(() => {
+  if (!transfer.value?.shipped_at) return ''
+  const d = new Date(transfer.value.shipped_at)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+})
 const shippingForm = ref({
   carrier_name: '',
   tracking_number: '',
@@ -30,6 +57,9 @@ const loadTransfer = async () => {
     isLoading.value = true
     const res = await $api(`/transfers/${props.transferId}`, { method: 'GET' })
     transfer.value = res.data
+    todayDate.value = getTodayLocalDate()
+    shipDate.value = todayDate.value
+    receiveDate.value = todayDate.value
     shippingForm.value = {
       carrier_name: res.data?.carrier_name || '',
       tracking_number: res.data?.tracking_number || '',
@@ -95,7 +125,7 @@ const printDispatchGuide = () => {
       .line { border-top: 1px solid #334155; padding-top: 6px; }
     </style></head><body>
       <h1>RGM DISPLAY S.R.L. — GUÍA DE DESPACHO Y TRASPASO</h1>
-      <div><strong>Código:</strong> ${t.code} &nbsp;|&nbsp; <strong>Estado:</strong> ${t.status} &nbsp;|&nbsp; <strong>Fecha:</strong> ${t.shipped_at || t.created_at || ''}</div>
+      <div><strong>Código:</strong> ${t.code} &nbsp;|&nbsp; <strong>Estado:</strong> ${t.status} &nbsp;|&nbsp; <strong>Fecha:</strong> ${formatDateDisplay(t.shipped_at || t.created_at) || ''}</div>
       <div class="meta">
         <div><strong>Origen:</strong> ${t.from_branch?.name || '—'}</div>
         <div><strong>Destino:</strong> ${t.to_branch?.name || '—'}</div>
@@ -132,15 +162,22 @@ watch(() => props.isDialogVisible, (val) => {
 })
 
 const shipTransfer = async () => {
+  if (shipDate.value && shipDate.value > todayDate.value) {
+    toast.showError('La fecha de despacho no puede ser futura', 'Validación')
+    return
+  }
   try {
     isActionLoading.value = true
-    await $api(`/transfers/${props.transferId}/ship`, { method: 'POST' })
+    await $api(`/transfers/${props.transferId}/ship`, {
+      method: 'POST',
+      body: { shipped_at: shipDate.value },
+    })
     toast.showSuccess('Traspaso despachado en tránsito', 'Despachado')
     emit('transferUpdated')
     loadTransfer()
   } catch (error) {
     console.error(error)
-    toast.showError(error?._data?.message || 'Error al despachar el traspaso', 'Error')
+    toast.showError(error?._data?.message || error?.data?.message || 'Error al despachar el traspaso', 'Error')
   } finally {
     isActionLoading.value = false
   }
@@ -151,15 +188,26 @@ const canManageTransfers = computed(() => hasPermission('registrar_traspasos'))
 const canReceiveTransfers = computed(() => hasPermission('recibir_traspasos'))
 
 const receiveTransfer = async () => {
+  if (receiveDate.value && receiveDate.value > todayDate.value) {
+    toast.showError('La fecha de recepción no puede ser futura', 'Validación')
+    return
+  }
+  if (receiveDate.value && minReceiveDate.value && receiveDate.value < minReceiveDate.value) {
+    toast.showError('La fecha de recepción no puede ser anterior a la fecha de despacho', 'Validación')
+    return
+  }
   try {
     isActionLoading.value = true
-    await $api(`/transfers/${props.transferId}/receive`, { method: 'POST' })
+    await $api(`/transfers/${props.transferId}/receive`, {
+      method: 'POST',
+      body: { received_at: receiveDate.value },
+    })
     toast.showSuccess('Traspaso recibido e ingresado al inventario físico destino', 'Recibido')
     emit('transferUpdated')
     loadTransfer()
   } catch (error) {
     console.error(error)
-    toast.showError(error?.data?.message || 'No se pudo confirmar la recepción', 'Error')
+    toast.showError(error?._data?.message || error?.data?.message || 'No se pudo confirmar la recepción', 'Error')
   } finally {
     isActionLoading.value = false
   }
@@ -235,13 +283,13 @@ const cancelTransfer = async () => {
         <VCol cols="12" sm="6">
           <div class="text-caption text-medium-emphasis">Despachado Por:</div>
           <div class="text-body-2 font-weight-bold">{{ transfer.creator?.name || 'Administración' }}</div>
-          <div class="text-caption">{{ transfer.shipped_at || 'Pendiente de despacho' }}</div>
+          <div class="text-caption">{{ formatDateDisplay(transfer.shipped_at) || 'Pendiente de despacho' }}</div>
         </VCol>
 
         <VCol cols="12" sm="6">
           <div class="text-caption text-medium-emphasis">Recibido Por:</div>
           <div class="text-body-2 font-weight-bold">{{ transfer.receiver?.name || 'Pendiente de entrega' }}</div>
-          <div class="text-caption">{{ transfer.received_at || 'En tránsito...' }}</div>
+          <div class="text-caption">{{ formatDateDisplay(transfer.received_at) || 'En tránsito...' }}</div>
         </VCol>
 
         <VCol v-if="transfer.notes" cols="12">
@@ -355,26 +403,47 @@ const cancelTransfer = async () => {
 
       <!-- Botones de Acción de Flujo -->
       <div class="d-flex flex-wrap justify-space-between align-center">
-        <div class="d-flex flex-wrap gap-2">
-          <VBtn
-            v-if="canManageTransfers && transfer.status === 'BORRADOR'"
-            color="purple"
-            :loading="isActionLoading"
-            @click="shipTransfer"
-          >
-            <VIcon start icon="ri-truck-line" />
-            Despachar en Tránsito
-          </VBtn>
+        <div class="d-flex flex-wrap align-center gap-2">
+          <template v-if="canManageTransfers && transfer.status === 'BORRADOR'">
+            <VTextField
+              v-model="shipDate"
+              type="date"
+              :max="todayDate"
+              label="Fecha despacho"
+              density="compact"
+              hide-details
+              style="max-width: 175px;"
+            />
+            <VBtn
+              color="purple"
+              :loading="isActionLoading"
+              @click="shipTransfer"
+            >
+              <VIcon start icon="ri-truck-line" />
+              Despachar en Tránsito
+            </VBtn>
+          </template>
 
-          <VBtn
-            v-if="canReceiveTransfers && transfer.status === 'EN_TRANSITO'"
-            color="success"
-            :loading="isActionLoading"
-            @click="receiveTransfer"
-          >
-            <VIcon start icon="ri-checkbox-circle-line" />
-            Confirmar Recepción en Destino
-          </VBtn>
+          <template v-if="canReceiveTransfers && transfer.status === 'EN_TRANSITO'">
+            <VTextField
+              v-model="receiveDate"
+              type="date"
+              :min="minReceiveDate || undefined"
+              :max="todayDate"
+              label="Fecha recepción"
+              density="compact"
+              hide-details
+              style="max-width: 175px;"
+            />
+            <VBtn
+              color="success"
+              :loading="isActionLoading"
+              @click="receiveTransfer"
+            >
+              <VIcon start icon="ri-checkbox-circle-line" />
+              Confirmar Recepción en Destino
+            </VBtn>
+          </template>
 
           <VBtn
             v-if="canManageTransfers && (transfer.status === 'BORRADOR' || transfer.status === 'EN_TRANSITO')"

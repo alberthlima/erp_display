@@ -17,6 +17,8 @@ class SaleItem extends Model
         'list_price',
         'sale_price',
         'warranty_months',
+        'battery_warranty_months',
+        'warranty_expires_at',
         'notes',
     ];
 
@@ -26,6 +28,8 @@ class SaleItem extends Model
             'list_price' => 'float',
             'sale_price' => 'float',
             'warranty_months' => 'integer',
+            'battery_warranty_months' => 'integer',
+            'warranty_expires_at' => 'date:Y-m-d',
         ];
     }
 

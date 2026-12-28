@@ -29,8 +29,23 @@ const headers = [
   { title: 'Equipos', key: 'items_count', width: '90px', align: 'center' },
   { title: 'Monto Total', key: 'total_amount', width: '130px', align: 'end' },
   { title: 'Estado', key: 'status', width: '120px', align: 'center' },
-  { title: 'Fecha', key: 'created_at', width: '130px' },
+  { title: 'Fecha Salida', key: 'exit_date', width: '145px' },
 ]
+
+const formatDateOnly = (dateStr, fallbackIso) => {
+  if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [year, month, day] = dateStr.split('-')
+    return `${day}/${month}/${year}`
+  }
+  return fallbackIso ? new Date(fallbackIso).toLocaleDateString('es-BO') : '—'
+}
+
+const isBackdatedExit = (item) => {
+  if (!item?.exit_date || !item?.created_at) return false
+  const created = new Date(item.created_at)
+  const createdLocal = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}`
+  return item.exit_date !== createdLocal
+}
 
 const getTypeBadge = (tp) => {
   switch (tp) {
@@ -268,19 +283,24 @@ definePage({
         <!-- Estado -->
         <template #item.status="{ item }">
           <VChip
-            :color="item.status === 'COMPLETADO' ? 'success' : 'error'"
+            :color="item.status === 'COMPLETADO' ? 'success' : (item.status === 'DEVOLUCION_PARCIAL' ? 'warning' : (item.status === 'DEVUELTO' ? 'info' : 'error'))"
             size="small"
             class="font-weight-bold"
           >
-            {{ item.status }}
+            {{ item.status === 'DEVOLUCION_PARCIAL' ? 'DEV. PARCIAL' : item.status }}
           </VChip>
         </template>
 
-        <!-- Fecha -->
-        <template #item.created_at="{ item }">
-          <span class="text-caption text-medium-emphasis">
-            {{ new Date(item.created_at).toLocaleDateString('es-BO') }}
-          </span>
+        <!-- Fecha Salida -->
+        <template #item.exit_date="{ item }">
+          <div>
+            <span class="text-caption font-weight-medium d-block">
+              {{ formatDateOnly(item.exit_date, item.created_at) }}
+            </span>
+            <span v-if="isBackdatedExit(item)" class="text-caption text-medium-emphasis">
+              Reg: {{ new Date(item.created_at).toLocaleDateString('es-BO') }}
+            </span>
+          </div>
         </template>
       </VDataTable>
 

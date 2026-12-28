@@ -274,12 +274,20 @@ class ProductController extends Controller
     }
 
     /**
-     * Eliminar (soft delete) una Ficha Técnica y sus variantes.
+     * Eliminar (soft delete) una Ficha Técnica y sus variantes, liberando su slug.
      */
     public function destroy(Product $product): JsonResponse
     {
-        $product->variants()->delete();
-        $product->delete();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($product) {
+            $suffix = '-deleted-'.$product->id;
+            if (! str_ends_with((string) $product->slug, $suffix)) {
+                $product->slug = mb_substr((string) $product->slug, 0, 150).$suffix;
+                $product->saveQuietly();
+            }
+
+            $product->variants()->delete();
+            $product->delete();
+        });
 
         return response()->json([
             'message' => 'Ficha técnica y sus variantes eliminadas correctamente.',

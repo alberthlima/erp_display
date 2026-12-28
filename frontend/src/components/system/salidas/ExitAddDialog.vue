@@ -14,7 +14,17 @@ const props = defineProps({
 
 const emit = defineEmits(['update:isDialogVisible', 'exitCreated'])
 
+const getTodayLocalDate = () => {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 const code = ref('')
+const todayDate = ref(getTodayLocalDate())
+const exitDate = ref(getTodayLocalDate())
 const branchId = ref(null)
 const type = ref('VENTA')
 const clientName = ref('')
@@ -31,7 +41,7 @@ const isLoadingSubmit = ref(false)
 const toast = useMaterializeToast()
 
 // Una unidad en estos estados ya no forma parte del inventario operativo.
-const terminalStatuses = ['EN_TRANSITO', 'VENDIDO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA']
+const terminalStatuses = ['EN_TRANSITO', 'VENDIDO', 'EN_GARANTIA', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA']
 
 // Las salidas que entregan un equipo al cliente (venta/reposición) exigen
 // unidad disponible y aprobada por calidad. Las bajas y donantes admiten
@@ -68,9 +78,9 @@ const selectableUnits = computed(() => {
 
 const exitTypes = [
   { value: 'VENTA', title: 'Venta Directa a Cliente' },
-  { value: 'BAJA_TECNICA', title: 'Baja Técnica / Siniestro (Rojo)' },
-  { value: 'USO_DONANTE', title: 'Desmantelamiento / Para Repuesto (Rosado)' },
-  { value: 'CAMBIO_GARANTIA', title: 'Reposición por Garantía (Azul)' },
+  { value: 'BAJA_TECNICA', title: 'Baja Técnica / Siniestro' },
+  { value: 'USO_DONANTE', title: 'Desmantelamiento / Para Repuesto' },
+  { value: 'CAMBIO_GARANTIA', title: 'Reposición por Garantía' },
   { value: 'USO_INTERNO', title: 'Asignación Uso Interno / TI' },
 ]
 
@@ -118,6 +128,8 @@ watch(type, () => {
 watch(() => props.isDialogVisible, (val) => {
   if (val) {
     generateCode()
+    todayDate.value = getTodayLocalDate()
+    exitDate.value = todayDate.value
     if (!branchId.value && props.branches.length > 0) {
       branchId.value = props.branches[0].id
     }
@@ -166,7 +178,7 @@ const onScanSerial = async () => {
         if (!matchesSerial) return false
         if (['VENTA', 'CAMBIO_GARANTIA'].includes(type.value))
           return ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'].includes(u.status) && u.is_approved
-        return !['EN_TRANSITO', 'VENDIDO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'].includes(u.status)
+        return !['EN_TRANSITO', 'VENDIDO', 'EN_GARANTIA', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'].includes(u.status)
       })
       if (eligible) match = eligible
     } catch (e) {
@@ -192,6 +204,8 @@ const totalSaleAmount = computed(() => {
 
 const onFormReset = () => {
   code.value = ''
+  todayDate.value = getTodayLocalDate()
+  exitDate.value = todayDate.value
   clientName.value = ''
   clientDocument.value = ''
   clientPhone.value = ''
@@ -201,8 +215,13 @@ const onFormReset = () => {
 }
 
 const storeExit = async () => {
-  if (!code.value || !branchId.value) {
+  if (!code.value || !branchId.value || !exitDate.value) {
     toast.showError('Complete los campos obligatorios', 'Validación')
+    return
+  }
+
+  if (exitDate.value > todayDate.value) {
+    toast.showError('La fecha de salida no puede ser futura', 'Validación')
     return
   }
 
@@ -222,6 +241,7 @@ const storeExit = async () => {
       code: code.value.trim().toUpperCase(),
       branch_id: branchId.value,
       type: type.value,
+      exit_date: exitDate.value,
       client_name: clientName.value ? clientName.value.trim() : null,
       client_document: clientDocument.value ? clientDocument.value.trim() : null,
       client_phone: clientPhone.value ? clientPhone.value.trim() : null,
@@ -287,8 +307,8 @@ const storeExit = async () => {
 
       <VForm @submit.prevent="storeExit">
         <VRow>
-          <!-- Código y Tipo de Salida -->
-          <VCol cols="12" sm="4">
+          <!-- Código, Fecha y Tipo de Salida -->
+          <VCol cols="12" sm="3">
             <VTextField
               v-model="code"
               label="Código de Salida *"
@@ -297,7 +317,18 @@ const storeExit = async () => {
             />
           </VCol>
 
-          <VCol cols="12" sm="4">
+          <VCol cols="12" sm="3">
+            <VTextField
+              v-model="exitDate"
+              type="date"
+              :max="todayDate"
+              label="Fecha de Salida *"
+              :rules="[requiredValidator]"
+              prepend-inner-icon="ri-calendar-line"
+            />
+          </VCol>
+
+          <VCol cols="12" sm="3">
             <VSelect
               v-model="branchId"
               :items="branches"
@@ -309,7 +340,7 @@ const storeExit = async () => {
             />
           </VCol>
 
-          <VCol cols="12" sm="4">
+          <VCol cols="12" sm="3">
             <VSelect
               v-model="type"
               :items="exitTypes"

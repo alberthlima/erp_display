@@ -43,7 +43,7 @@ class InventoryUnitController extends Controller
             ->whereIn('status', ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE'])
             ->where('is_approved', false)
             ->count();
-        $taller = (clone $base)->whereIn('status', ['EN_ESPERA_REPUESTO', 'EN_TESTEO'])->count();
+        $taller = (clone $base)->whereIn('status', ['EN_ESPERA_REPUESTO', 'EN_TESTEO', 'EN_REPARACION', 'FALLA_SISTEMA'])->count();
         $baja = (clone $base)->whereIn('status', ['PARA_REPUESTO', 'SIN_SOLUCION'])->count();
         $transito = (clone $base)->where('status', 'EN_TRANSITO')->count();
         $vendidos = (clone $base)->where('status', 'VENDIDO')->count();
@@ -128,6 +128,9 @@ class InventoryUnitController extends Controller
             'DISPONIBLE_CON_DETALLE' => 'FFF2CC',
             'EN_ESPERA_REPUESTO' => 'C6EFCE',
             'EN_TESTEO' => 'FCE4D6',
+            'EN_REPARACION' => 'E1D5E7',
+            'FALLA_SISTEMA' => 'DAE8FC',
+            'EN_GARANTIA' => 'D9E1F2',
             'PARA_REPUESTO' => 'F8CBAD',
             'USADO_POR_GARANTIA' => 'D9E1F2',
             'SIN_SOLUCION' => 'FFC7CE',

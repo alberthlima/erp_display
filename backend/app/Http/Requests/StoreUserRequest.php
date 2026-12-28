@@ -25,6 +25,7 @@ class StoreUserRequest extends FormRequest
                 Rule::exists('roles', 'id')->where('guard_name', 'api'),
             ],
             'state' => ['sometimes', 'integer', Rule::in([1, 2])],
+            'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
             'imagen' => ['nullable', 'image', 'max:2048'],
         ];
     }

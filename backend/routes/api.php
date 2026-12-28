@@ -116,6 +116,16 @@ Route::middleware('auth:api')->group(function () {
     Route::match(['put', 'patch'], 'warranty-rules/{warranty_rule}', [WarrantyRuleController::class, 'update'])->middleware('permission:gestionar_garantias,api');
     Route::delete('warranty-rules/{warranty_rule}', [WarrantyRuleController::class, 'destroy'])->middleware('permission:gestionar_garantias,api');
 
+    // Ejecucion de garantias (RMA / Servicio tecnico)
+    Route::get('warranty-claims/lookup', [WarrantyClaimController::class, 'lookupUnit'])->middleware('permission:listar_garantias|gestionar_garantias,api');
+    Route::get('warranty-claims/stats', [WarrantyClaimController::class, 'stats'])->middleware('permission:listar_garantias,api');
+    Route::get('warranty-claims', [WarrantyClaimController::class, 'index'])->middleware('permission:listar_garantias,api');
+    Route::post('warranty-claims', [WarrantyClaimController::class, 'store'])->middleware('permission:gestionar_garantias,api');
+    Route::get('warranty-claims/{warranty_claim}', [WarrantyClaimController::class, 'show'])->middleware('permission:listar_garantias,api');
+    Route::patch('warranty-claims/{warranty_claim}/diagnosis', [WarrantyClaimController::class, 'updateDiagnosis'])->middleware('permission:gestionar_garantias,api');
+    Route::post('warranty-claims/{warranty_claim}/deliver', [WarrantyClaimController::class, 'deliver'])->middleware('permission:gestionar_garantias,api');
+    Route::post('warranty-claims/{warranty_claim}/cancel', [WarrantyClaimController::class, 'cancel'])->middleware('permission:gestionar_garantias,api');
+
     // Testing de mesa y aprobacion de calidad
     Route::get('testing/search', [TestingController::class, 'searchUnit'])->middleware('permission:listar_testing,api');
     Route::get('testing/stats', [TestingController::class, 'stats'])->middleware('permission:listar_testing,api');
@@ -168,6 +178,13 @@ Route::middleware('auth:api')->group(function () {
     Route::post('sales', [SaleController::class, 'store'])->middleware('permission:registrar_ventas,api');
     Route::get('sales/{sale}', [SaleController::class, 'show'])->middleware('permission:listar_ventas,api');
     Route::post('sales/{sale}/cancel', [SaleController::class, 'cancel'])->middleware('permission:anular_ventas,api');
+
+    // Modulo de Devoluciones (Economicas + Reingreso fisico)
+    Route::get('sale-returns/lookup', [SaleReturnController::class, 'lookup'])->middleware('permission:listar_devoluciones|registrar_devoluciones,api');
+    Route::get('sale-returns/stats', [SaleReturnController::class, 'stats'])->middleware('permission:listar_devoluciones,api');
+    Route::get('sale-returns', [SaleReturnController::class, 'index'])->middleware('permission:listar_devoluciones,api');
+    Route::post('sale-returns', [SaleReturnController::class, 'store'])->middleware('permission:registrar_devoluciones,api');
+    Route::get('sale-returns/{sale_return}', [SaleReturnController::class, 'show'])->middleware('permission:listar_devoluciones,api');
 
     // Bandeja de Solicitudes de Correccion Definitiva (Autorizacion exclusiva Gerencia General)
     Route::get('correction-requests', [CorrectionRequestController::class, 'index'])->middleware('permission:solicitar_correcciones|aprobar_correcciones,api');

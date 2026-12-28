@@ -7,6 +7,7 @@ use App\Models\Transfer;
 use App\Models\TransferUnit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -70,6 +71,7 @@ class TransferController extends Controller
             'packages_count' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:999'],
             'shipping_notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'dispatch_now' => ['sometimes', 'boolean'],
+            'shipped_at' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
         ]);
 
         $unitIds = array_values(array_unique($data['unit_ids']));
@@ -84,6 +86,7 @@ class TransferController extends Controller
 
         return DB::transaction(function () use ($data, $unitIds, $dispatchNow) {
             $units = $this->availableUnitsForTransfer($unitIds, $data['from_branch_id']);
+            $shippedAt = $dispatchNow ? $this->resolveTransferTimestamp($data['shipped_at'] ?? null) : null;
 
             $transfer = Transfer::create([
                 'code' => strtoupper(trim($data['code'])),
@@ -91,7 +94,7 @@ class TransferController extends Controller
                 'to_branch_id' => $data['to_branch_id'],
                 'created_by' => auth()->id(),
                 'status' => $dispatchNow ? 'EN_TRANSITO' : 'BORRADOR',
-                'shipped_at' => $dispatchNow ? now() : null,
+                'shipped_at' => $shippedAt,
                 'notes' => $data['notes'] ?? null,
                 'carrier_name' => $data['carrier_name'] ?? null,
                 'tracking_number' => $data['tracking_number'] ?? null,
@@ -121,6 +124,7 @@ class TransferController extends Controller
                         userId: auth()->id(),
                         reference: $transfer,
                         notes: "Despachado en traspaso {$transfer->code}"
+                            . ($shippedAt && $shippedAt->toDateString() !== now()->toDateString() ? " [Fecha real: {$shippedAt->toDateString()}]" : '')
                     );
                 }
             }
@@ -176,7 +180,7 @@ class TransferController extends Controller
     /**
      * Despachar un traspaso en borrador.
      */
-    public function ship(Transfer $transfer): JsonResponse
+    public function ship(Request $request, Transfer $transfer): JsonResponse
     {
         if ($transfer->status !== 'BORRADOR') {
             throw ValidationException::withMessages([
@@ -184,13 +188,19 @@ class TransferController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($transfer) {
+        $data = $request->validate([
+            'shipped_at' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+        ]);
+
+        $shippedAt = $this->resolveTransferTimestamp($data['shipped_at'] ?? null);
+
+        DB::transaction(function () use ($transfer, $shippedAt) {
             $unitIds = $transfer->items()->pluck('inventory_unit_id')->all();
             $units = $this->availableUnitsForTransfer($unitIds, $transfer->from_branch_id);
 
             $transfer->update([
                 'status' => 'EN_TRANSITO',
-                'shipped_at' => now(),
+                'shipped_at' => $shippedAt,
             ]);
 
             $transfer->items()->update(['status' => 'EN_TRANSITO']);
@@ -208,6 +218,7 @@ class TransferController extends Controller
                     userId: auth()->id(),
                     reference: $transfer,
                     notes: "Despachado en traspaso {$transfer->code}"
+                        . ($shippedAt->toDateString() !== now()->toDateString() ? " [Fecha real: {$shippedAt->toDateString()}]" : '')
                 );
             }
         });
@@ -221,7 +232,7 @@ class TransferController extends Controller
     /**
      * Confirmar recepcion fisica en destino (tienda / almacen).
      */
-    public function receive(Transfer $transfer): JsonResponse
+    public function receive(Request $request, Transfer $transfer): JsonResponse
     {
         if ($transfer->status !== 'EN_TRANSITO') {
             throw ValidationException::withMessages([
@@ -229,14 +240,29 @@ class TransferController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($transfer) {
+        $data = $request->validate([
+            'received_at' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+        ]);
+
+        if (! empty($data['received_at']) && $transfer->shipped_at && $data['received_at'] < $transfer->shipped_at->toDateString()) {
+            throw ValidationException::withMessages([
+                'received_at' => 'La fecha de recepción no puede ser anterior a la fecha de despacho.',
+            ]);
+        }
+
+        $receivedAt = $this->resolveTransferTimestamp($data['received_at'] ?? null);
+        if ($transfer->shipped_at && $receivedAt->lt($transfer->shipped_at)) {
+            $receivedAt = $transfer->shipped_at->copy();
+        }
+
+        DB::transaction(function () use ($transfer, $receivedAt) {
             $transfer->update([
                 'status' => 'RECIBIDO',
                 'received_by' => auth()->id(),
-                'received_at' => now(),
+                'received_at' => $receivedAt,
             ]);
 
-            $transfer->items()->with('inventoryUnit')->get()->each(function (TransferUnit $item) use ($transfer) {
+            $transfer->items()->with('inventoryUnit')->get()->each(function (TransferUnit $item) use ($transfer, $receivedAt) {
                 $transfer->items()->whereKey($item->id)->update(['status' => 'RECIBIDO']);
 
                 if (! $item->inventoryUnit) {
@@ -259,6 +285,7 @@ class TransferController extends Controller
                     userId: auth()->id(),
                     reference: $transfer,
                     notes: "Recibido en destino traspaso {$transfer->code}"
+                        . ($receivedAt->toDateString() !== now()->toDateString() ? " [Fecha real: {$receivedAt->toDateString()}]" : '')
                 );
             });
         });
@@ -267,6 +294,16 @@ class TransferController extends Controller
             'message' => 'Traspaso recibido y unidades ingresadas a inventario destino.',
             'data' => $transfer->fresh(['fromBranch', 'toBranch', 'receiver', 'items.inventoryUnit']),
         ]);
+    }
+
+    private function resolveTransferTimestamp(?string $date): Carbon
+    {
+        $today = now()->toDateString();
+        if (empty($date) || $date === $today) {
+            return now();
+        }
+
+        return Carbon::createFromFormat('Y-m-d', $date)->setTime(12, 0, 0);
     }
 
     /**
