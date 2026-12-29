@@ -115,6 +115,16 @@ const stats = ref({
   today_refund_pen: 0,
   today_net_bob: 0,
   today_net_pen: 0,
+  today_warranty_service_bob: 0,
+  today_warranty_service_pen: 0,
+  today_warranty_by_method: {
+    EFECTIVO: { bob: 0, pen: 0 },
+    QR: { bob: 0, pen: 0 },
+    TRANSFERENCIA: { bob: 0, pen: 0 },
+    TARJETA: { bob: 0, pen: 0 },
+  },
+  today_cash_grand_total_bob: 0,
+  today_cash_grand_total_pen: 0,
   today_by_method: {
     EFECTIVO: { bob: 0, pen: 0 },
     QR: { bob: 0, pen: 0 },
@@ -123,8 +133,18 @@ const stats = ref({
     NOTA_CREDITO: { bob: 0, pen: 0 },
   },
   month_count: 0,
+  month_gross_bob: 0,
+  month_gross_pen: 0,
+  month_credit_note_bob: 0,
+  month_credit_note_pen: 0,
+  month_refund_bob: 0,
+  month_refund_pen: 0,
+  month_net_bob: 0,
+  month_net_pen: 0,
   month_total_bob: 0,
   month_total_pen: 0,
+  month_warranty_service_bob: 0,
+  month_warranty_service_pen: 0,
 })
 const isLoadingHistory = ref(false)
 const salesHistory = ref([])
@@ -216,6 +236,27 @@ const creditNoteExcess = computed(() =>
     ? Math.max(0, Math.round((Number(selectedCreditNote.value.refund_amount || 0) - cartTotal.value) * 100) / 100)
     : 0,
 )
+const isCreditNoteDowngrade = computed(() =>
+  Boolean(selectedCreditNote.value)
+  && cart.value.length > 0
+  && cartTotal.value + 0.001 < Number(selectedCreditNote.value.refund_amount || 0),
+)
+const activeTodayWarrantyService = computed(() =>
+  Number(activeCurrency.value === 'PEN' ? stats.value.today_warranty_service_pen : stats.value.today_warranty_service_bob) || 0,
+)
+const activeTodayCashGrandTotal = computed(() =>
+  Number(activeCurrency.value === 'PEN' ? stats.value.today_cash_grand_total_pen : stats.value.today_cash_grand_total_bob) || 0,
+)
+const activeTodayWarrantyMethods = computed(() => {
+  const currKey = activeCurrency.value === 'PEN' ? 'pen' : 'bob'
+  const map = stats.value.today_warranty_by_method || {}
+  return [
+    { key: 'EFECTIVO', label: 'Efectivo', amount: Number(map.EFECTIVO?.[currKey] || 0) },
+    { key: 'QR', label: 'QR', amount: Number(map.QR?.[currKey] || 0) },
+    { key: 'TRANSFERENCIA', label: 'Transferencia', amount: Number(map.TRANSFERENCIA?.[currKey] || 0) },
+    { key: 'TARJETA', label: 'Tarjeta', amount: Number(map.TARJETA?.[currKey] || 0) },
+  ].filter(m => m.amount !== 0)
+})
 
 const creditNoteOptions = computed(() =>
   availableCreditNotes.value
@@ -466,6 +507,10 @@ const submitSale = async () => {
   }
   if (checkoutForm.value.sale_date && checkoutForm.value.sale_date > todayDate.value) {
     toast.error('La fecha de venta no puede ser futura')
+    return
+  }
+  if (isCreditNoteDowngrade.value) {
+    toast.error(`El total de la nueva venta (${formatMoney(cartTotal.value)}) no puede ser menor al monto de la Nota de Crédito (${formatMoney(selectedCreditNote.value.refund_amount)}). Para devoluciones parciales de efectivo usa el módulo de Devoluciones.`)
     return
   }
   if (needsDiscountAuth.value && !checkoutForm.value.notes.trim()) {
@@ -1028,9 +1073,11 @@ onMounted(async () => {
                     </VChip>
                   </div>
                 </template>
+                <VAlert v-else-if="isCreditNoteDowngrade" type="error" variant="tonal" density="compact" class="mb-2">
+                  El total de la nueva venta (<strong>{{ formatMoney(cartTotal) }}</strong>) no puede ser menor al monto de la Nota de Crédito (<strong>{{ formatMoney(selectedCreditNote.refund_amount) }}</strong>). Para devoluciones parciales de efectivo usa el módulo de Devoluciones.
+                </VAlert>
                 <VAlert v-else-if="selectedCreditNote" type="success" variant="tonal" density="compact" class="mb-2">
                   Cubierto 100% por Nota de Crédito {{ selectedCreditNote.code }} ({{ currencySymbol }} 0 en caja).
-                  <span v-if="creditNoteExcess > 0"> Saldo a favor del cliente: <strong>{{ formatMoney(creditNoteExcess) }}</strong>.</span>
                 </VAlert>
 
                 <VTextField
@@ -1172,7 +1219,7 @@ onMounted(async () => {
                   size="large"
                   prepend-icon="ri-check-double-line"
                   :loading="isSubmittingSale"
-                  :disabled="!canSell"
+                  :disabled="!canSell || isCreditNoteDowngrade"
                   @click="submitSale"
                 >
                   Confirmar Venta
@@ -1222,10 +1269,16 @@ onMounted(async () => {
         <VCol cols="6" sm="3">
           <VCard>
             <VCardText class="pa-3">
-              <div class="text-caption text-medium-emphasis">Ventas del Mes</div>
+              <div class="text-caption text-medium-emphasis">Ventas del Mes (Neto)</div>
               <div class="text-h6 font-weight-bold text-primary">{{ stats.month_count }}</div>
               <div class="text-caption text-medium-emphasis">
-                {{ formatMoney(stats.month_total_bob, 'BOB') }}
+                {{ formatMoney(activeCurrency === 'PEN' ? (stats.month_net_pen ?? stats.month_total_pen) : (stats.month_net_bob ?? stats.month_total_bob), activeCurrency) }}
+              </div>
+              <div
+                v-if="(activeCurrency === 'PEN' ? stats.month_warranty_service_pen : stats.month_warranty_service_bob) !== 0"
+                class="text-caption text-info"
+              >
+                Serv. Técnico: {{ formatMoney(activeCurrency === 'PEN' ? stats.month_warranty_service_pen : stats.month_warranty_service_bob, activeCurrency) }}
               </div>
             </VCardText>
           </VCard>
@@ -1266,7 +1319,7 @@ onMounted(async () => {
             </VCol>
           </VRow>
           <div
-            v-if="(activeCurrency === 'PEN' ? stats.today_refund_pen : stats.today_refund_bob) > 0 || (activeCurrency === 'PEN' ? stats.today_credit_note_pen : stats.today_credit_note_bob) > 0"
+            v-if="(activeCurrency === 'PEN' ? stats.today_refund_pen : stats.today_refund_bob) > 0 || (activeCurrency === 'PEN' ? stats.today_credit_note_pen : stats.today_credit_note_bob) > 0 || activeTodayWarrantyService !== 0"
             class="d-flex flex-wrap align-center justify-space-between gap-2 mt-2 pt-2 border-t text-caption"
           >
             <span v-if="(activeCurrency === 'PEN' ? stats.today_credit_note_pen : stats.today_credit_note_bob) > 0" class="text-primary font-weight-bold">
@@ -1276,7 +1329,23 @@ onMounted(async () => {
               Devoluciones hoy: -{{ formatMoney(activeCurrency === 'PEN' ? stats.today_refund_pen : stats.today_refund_bob) }}
             </span>
             <span class="text-success font-weight-bold">
-              Neto en caja hoy: {{ formatMoney(activeCurrency === 'PEN' ? stats.today_net_pen : stats.today_net_bob) }}
+              Neto Ventas hoy: {{ formatMoney(activeCurrency === 'PEN' ? stats.today_net_pen : stats.today_net_bob) }}
+            </span>
+          </div>
+          <div
+            v-if="activeTodayWarrantyService !== 0"
+            class="d-flex flex-wrap align-center justify-space-between gap-2 mt-2 pt-2 border-t text-caption"
+          >
+            <div class="d-flex flex-wrap align-center gap-2">
+              <span class="text-info font-weight-bold">
+                Servicio Técnico / Garantías hoy: {{ formatMoney(activeTodayWarrantyService) }}
+              </span>
+              <span v-if="activeTodayWarrantyMethods.length > 0" class="text-medium-emphasis">
+                ({{ activeTodayWarrantyMethods.map(m => `${m.label}: ${formatMoney(m.amount)}`).join(' • ') }})
+              </span>
+            </div>
+            <span class="text-high-emphasis font-weight-bold">
+              Total General Caja Hoy: {{ formatMoney(activeTodayCashGrandTotal) }}
             </span>
           </div>
         </VCardText>
@@ -1556,9 +1625,11 @@ onMounted(async () => {
               </VChip>
             </div>
           </template>
+          <VAlert v-else-if="isCreditNoteDowngrade" type="error" variant="tonal" density="compact" class="mb-3">
+            El total de la nueva venta (<strong>{{ formatMoney(cartTotal) }}</strong>) no puede ser menor al monto de la Nota de Crédito (<strong>{{ formatMoney(selectedCreditNote.refund_amount) }}</strong>). Para devoluciones parciales de efectivo usa el módulo de Devoluciones.
+          </VAlert>
           <VAlert v-else-if="selectedCreditNote" type="success" variant="tonal" density="compact" class="mb-3">
             Cubierto 100% por Nota de Crédito {{ selectedCreditNote.code }}.
-            <span v-if="creditNoteExcess > 0"> Saldo a favor: <strong>{{ formatMoney(creditNoteExcess) }}</strong>.</span>
           </VAlert>
 
           <VTextField
@@ -1696,7 +1767,7 @@ onMounted(async () => {
             size="large"
             prepend-icon="ri-check-double-line"
             :loading="isSubmittingSale"
-            :disabled="cart.length === 0 || !canSell"
+            :disabled="cart.length === 0 || !canSell || isCreditNoteDowngrade"
             @click="submitSale"
           >
             Confirmar • {{ formatMoney(netCashToPay) }}

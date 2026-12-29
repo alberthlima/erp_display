@@ -183,7 +183,7 @@ class UserManagementTest extends TestCase
 
     private function ensurePermissionsSeeded(): void
     {
-        if (Permission::query()->exists()) {
+        if (Permission::query()->where('name', 'registrar_usuario')->exists()) {
             return;
         }
 

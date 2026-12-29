@@ -8,6 +8,7 @@ use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\SaleReturn;
 use App\Models\User;
+use App\Models\WarrantyClaim;
 use App\Services\StockMovementService;
 use App\Support\Code128Barcode;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -270,7 +271,7 @@ class SaleController extends Controller
         $monthStart = Carbon::createFromFormat('Y-m-d', $targetDate)->startOfMonth()->toDateString();
 
         $baseQuery = Sale::query()
-            ->whereIn('status', ['COMPLETADO', 'DEVOLUCION_PARCIAL'])
+            ->whereIn('status', ['COMPLETADO', 'DEVOLUCION_PARCIAL', 'DEVUELTO'])
             ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId));
 
         $todaySales = (clone $baseQuery)
@@ -280,7 +281,7 @@ class SaleController extends Controller
 
         $monthSales = (clone $baseQuery)
             ->whereRaw('COALESCE(sale_date, DATE(created_at)) >= ?', [$monthStart])
-            ->get(['id', 'currency', 'total']);
+            ->get(['id', 'currency', 'total', 'credit_note_amount']);
 
         $methodsTemplate = [
             'EFECTIVO' => ['bob' => 0.0, 'pen' => 0.0],
@@ -318,9 +319,54 @@ class SaleController extends Controller
             ->where('status', 'COMPLETADO')
             ->where('source_type', 'SALE')
             ->where('refund_method', '!=', 'NOTA_CREDITO')
-            ->where('return_date', $targetDate)
+            ->whereDate('return_date', $targetDate)
             ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId))
             ->get(['currency', 'refund_amount']);
+
+        $monthReturns = SaleReturn::query()
+            ->where('status', 'COMPLETADO')
+            ->where('source_type', 'SALE')
+            ->where('refund_method', '!=', 'NOTA_CREDITO')
+            ->whereDate('return_date', '>=', $monthStart)
+            ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId))
+            ->get(['currency', 'refund_amount']);
+
+        $warrantyCashStatuses = ['ENTREGADO_CON_COSTO', 'CAMBIO_EQUIPO', 'RECHAZADO_ENTREGADO'];
+
+        $todayWarrantyClaims = WarrantyClaim::query()
+            ->whereIn('status', $warrantyCashStatuses)
+            ->where('service_cost', '!=', 0)
+            ->whereDate('delivered_date', $targetDate)
+            ->when(! empty($branchId), fn ($q) => $q->where('current_branch_id', $branchId))
+            ->get(['currency', 'service_cost', 'payment_method']);
+
+        $monthWarrantyClaims = WarrantyClaim::query()
+            ->whereIn('status', $warrantyCashStatuses)
+            ->where('service_cost', '!=', 0)
+            ->whereDate('delivered_date', '>=', $monthStart)
+            ->when(! empty($branchId), fn ($q) => $q->where('current_branch_id', $branchId))
+            ->get(['currency', 'service_cost']);
+
+        $warrantyMethodsTemplate = [
+            'EFECTIVO' => ['bob' => 0.0, 'pen' => 0.0],
+            'QR' => ['bob' => 0.0, 'pen' => 0.0],
+            'TRANSFERENCIA' => ['bob' => 0.0, 'pen' => 0.0],
+            'TARJETA' => ['bob' => 0.0, 'pen' => 0.0],
+        ];
+
+        foreach ($todayWarrantyClaims as $wc) {
+            $currKey = strtoupper((string) ($wc->currency ?: 'BOB')) === 'PEN' ? 'pen' : 'bob';
+            $m = strtoupper((string) ($wc->payment_method ?: 'EFECTIVO'));
+            if (! isset($warrantyMethodsTemplate[$m])) {
+                $m = 'EFECTIVO';
+            }
+            $warrantyMethodsTemplate[$m][$currKey] += (float) $wc->service_cost;
+        }
+
+        foreach ($warrantyMethodsTemplate as $k => $vals) {
+            $warrantyMethodsTemplate[$k]['bob'] = round($vals['bob'], 2);
+            $warrantyMethodsTemplate[$k]['pen'] = round($vals['pen'], 2);
+        }
 
         $todayGrossBob = round((float) $todaySales->where('currency', 'BOB')->sum('total'), 2);
         $todayGrossPen = round((float) $todaySales->where('currency', 'PEN')->sum('total'), 2);
@@ -328,6 +374,23 @@ class SaleController extends Controller
         $todayCreditPen = $methodsTemplate['NOTA_CREDITO']['pen'];
         $todayRefundBob = round((float) $todayReturns->where('currency', 'BOB')->sum('refund_amount'), 2);
         $todayRefundPen = round((float) $todayReturns->where('currency', 'PEN')->sum('refund_amount'), 2);
+        $todayNetBob = round($todayGrossBob - $todayCreditBob - $todayRefundBob, 2);
+        $todayNetPen = round($todayGrossPen - $todayCreditPen - $todayRefundPen, 2);
+
+        $todayWarrantyBob = round((float) $todayWarrantyClaims->filter(fn ($w) => strtoupper((string) ($w->currency ?: 'BOB')) !== 'PEN')->sum('service_cost'), 2);
+        $todayWarrantyPen = round((float) $todayWarrantyClaims->filter(fn ($w) => strtoupper((string) ($w->currency ?: 'BOB')) === 'PEN')->sum('service_cost'), 2);
+
+        $monthGrossBob = round((float) $monthSales->where('currency', 'BOB')->sum('total'), 2);
+        $monthGrossPen = round((float) $monthSales->where('currency', 'PEN')->sum('total'), 2);
+        $monthCreditBob = round((float) $monthSales->where('currency', 'BOB')->sum('credit_note_amount'), 2);
+        $monthCreditPen = round((float) $monthSales->where('currency', 'PEN')->sum('credit_note_amount'), 2);
+        $monthRefundBob = round((float) $monthReturns->where('currency', 'BOB')->sum('refund_amount'), 2);
+        $monthRefundPen = round((float) $monthReturns->where('currency', 'PEN')->sum('refund_amount'), 2);
+        $monthNetBob = round($monthGrossBob - $monthCreditBob - $monthRefundBob, 2);
+        $monthNetPen = round($monthGrossPen - $monthCreditPen - $monthRefundPen, 2);
+
+        $monthWarrantyBob = round((float) $monthWarrantyClaims->filter(fn ($w) => strtoupper((string) ($w->currency ?: 'BOB')) !== 'PEN')->sum('service_cost'), 2);
+        $monthWarrantyPen = round((float) $monthWarrantyClaims->filter(fn ($w) => strtoupper((string) ($w->currency ?: 'BOB')) === 'PEN')->sum('service_cost'), 2);
 
         return response()->json([
             'data' => [
@@ -340,12 +403,27 @@ class SaleController extends Controller
                 'today_credit_note_pen' => $todayCreditPen,
                 'today_refund_bob' => $todayRefundBob,
                 'today_refund_pen' => $todayRefundPen,
-                'today_net_bob' => round($todayGrossBob - $todayCreditBob - $todayRefundBob, 2),
-                'today_net_pen' => round($todayGrossPen - $todayCreditPen - $todayRefundPen, 2),
+                'today_net_bob' => $todayNetBob,
+                'today_net_pen' => $todayNetPen,
+                'today_warranty_service_bob' => $todayWarrantyBob,
+                'today_warranty_service_pen' => $todayWarrantyPen,
+                'today_warranty_by_method' => $warrantyMethodsTemplate,
+                'today_cash_grand_total_bob' => round($todayNetBob + $todayWarrantyBob, 2),
+                'today_cash_grand_total_pen' => round($todayNetPen + $todayWarrantyPen, 2),
                 'today_by_method' => $methodsTemplate,
                 'month_count' => $monthSales->count(),
-                'month_total_bob' => round((float) $monthSales->where('currency', 'BOB')->sum('total'), 2),
-                'month_total_pen' => round((float) $monthSales->where('currency', 'PEN')->sum('total'), 2),
+                'month_gross_bob' => $monthGrossBob,
+                'month_gross_pen' => $monthGrossPen,
+                'month_credit_note_bob' => $monthCreditBob,
+                'month_credit_note_pen' => $monthCreditPen,
+                'month_refund_bob' => $monthRefundBob,
+                'month_refund_pen' => $monthRefundPen,
+                'month_net_bob' => $monthNetBob,
+                'month_net_pen' => $monthNetPen,
+                'month_total_bob' => $monthNetBob,
+                'month_total_pen' => $monthNetPen,
+                'month_warranty_service_bob' => $monthWarrantyBob,
+                'month_warranty_service_pen' => $monthWarrantyPen,
             ],
         ]);
     }
@@ -623,15 +701,14 @@ class SaleController extends Controller
             $notes = $sale->notes;
 
             if ($sourceReturn !== null) {
-                $appliedCredit = round(min($creditNoteAmount, $total), 2);
-                $diffToPay = round($total - $appliedCredit, 2);
-                $excessCredit = round($creditNoteAmount - $appliedCredit, 2);
-
-                if ($excessCredit > 0.01) {
-                    $sym = $currency === 'PEN' ? 'S/' : 'Bs.';
-                    $excessMsg = "Saldo a favor del cliente por Nota de Crédito {$sourceReturn->code}: {$sym} {$excessCredit}";
-                    $notes = $notes ? "{$notes} | {$excessMsg}" : $excessMsg;
+                if ($total + 0.001 < $creditNoteAmount) {
+                    throw ValidationException::withMessages([
+                        'source_return_id' => "El total de la nueva venta ({$total}) no puede ser menor al monto de la Nota de Crédito ({$creditNoteAmount}). Para devoluciones parciales de efectivo usa el módulo de Devoluciones.",
+                    ]);
                 }
+
+                $appliedCredit = $creditNoteAmount;
+                $diffToPay = round($total - $appliedCredit, 2);
 
                 if ($diffToPay <= 0.01) {
                     $finalPaymentMethod = 'NOTA_CREDITO';
