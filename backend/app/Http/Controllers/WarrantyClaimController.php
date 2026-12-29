@@ -346,9 +346,12 @@ class WarrantyClaimController extends Controller
                 'inventoryExit:id,code',
             ]);
 
+            $payload = $claim->toArray();
+            $payload['original_sale_price'] = $this->resolveOriginalUnitPrice($claim);
+
             return response()->json([
                 'message' => "Caso de garantía {$claim->code} registrado. Equipo en custodia (EN_GARANTIA).",
-                'data' => $claim,
+                'data' => $payload,
             ], 201);
         });
     }
@@ -427,22 +430,26 @@ class WarrantyClaimController extends Controller
                 );
             }
 
+            $freshClaim = $warranty_claim->fresh([
+                'inventoryUnit.product.brand',
+                'inventoryUnit.variant',
+                'replacementUnit.product.brand',
+                'receivedBranch',
+                'currentBranch',
+                'receiver:id,name,surname,email',
+                'technician:id,name,surname,email',
+                'deliverer:id,name,surname,email',
+                'sale:id,code',
+                'inventoryExit:id,code',
+                'saleReturn:id,code,warranty_claim_id,refund_amount,currency,consumed_by_sale_id',
+                'saleReturn.consumedBySale:id,code',
+            ]);
+            $payload = $freshClaim->toArray();
+            $payload['original_sale_price'] = $this->resolveOriginalUnitPrice($freshClaim);
+
             return response()->json([
                 'message' => "Avance guardado en {$warranty_claim->code}.",
-                'data' => $warranty_claim->fresh([
-                    'inventoryUnit.product.brand',
-                    'inventoryUnit.variant',
-                    'replacementUnit.product.brand',
-                    'receivedBranch',
-                    'currentBranch',
-                    'receiver:id,name,surname,email',
-                    'technician:id,name,surname,email',
-                    'deliverer:id,name,surname,email',
-                    'sale:id,code',
-                    'inventoryExit:id,code',
-                    'saleReturn:id,code,warranty_claim_id,refund_amount,currency,consumed_by_sale_id',
-                    'saleReturn.consumedBySale:id,code',
-                ]),
+                'data' => $payload,
             ]);
         });
     }
