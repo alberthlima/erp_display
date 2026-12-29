@@ -2,9 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Branch;
+use App\Models\InventoryExit;
 use App\Models\InventoryExitUnit;
 use App\Models\InventoryUnit;
+use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\SaleReturn;
+use App\Models\SaleReturnItem;
 use App\Models\WarrantyClaim;
 use App\Services\StockMovementService;
 use Illuminate\Http\JsonResponse;
@@ -18,6 +23,7 @@ class WarrantyClaimController extends Controller
     private const OPEN_STATUSES = [
         'RECIBIDO',
         'EN_DIAGNOSTICO',
+        'ESPERA_APROBACION',
         'EN_REPARACION',
         'ESPERA_REPUESTO',
         'LISTO_PARA_ENTREGA',
@@ -25,7 +31,9 @@ class WarrantyClaimController extends Controller
 
     private const CLOSED_STATUSES = [
         'ENTREGADO_REPARADO',
+        'ENTREGADO_CON_COSTO',
         'CAMBIO_EQUIPO',
+        'APROBADO_UPGRADE',
         'RECHAZADO_ENTREGADO',
         'CANCELADO',
     ];
@@ -108,16 +116,21 @@ class WarrantyClaimController extends Controller
                     ->orWhere('received_branch_id', $branchId);
             }));
 
+        $closedMonthQuery = (clone $base)
+            ->whereIn('status', ['ENTREGADO_REPARADO', 'ENTREGADO_CON_COSTO', 'CAMBIO_EQUIPO', 'APROBADO_UPGRADE', 'RECHAZADO_ENTREGADO'])
+            ->where('delivered_date', '>=', $monthStart);
+
         return response()->json([
             'data' => [
                 'open_total' => (clone $base)->whereIn('status', self::OPEN_STATUSES)->count(),
                 'recibido' => (clone $base)->where('status', 'RECIBIDO')->count(),
-                'en_taller' => (clone $base)->whereIn('status', ['EN_DIAGNOSTICO', 'EN_REPARACION', 'ESPERA_REPUESTO'])->count(),
+                'en_taller' => (clone $base)->whereIn('status', ['EN_DIAGNOSTICO', 'ESPERA_APROBACION', 'EN_REPARACION', 'ESPERA_REPUESTO'])->count(),
                 'listo_para_entrega' => (clone $base)->where('status', 'LISTO_PARA_ENTREGA')->count(),
-                'closed_month' => (clone $base)->whereIn('status', ['ENTREGADO_REPARADO', 'CAMBIO_EQUIPO', 'RECHAZADO_ENTREGADO'])
-                    ->where('delivered_date', '>=', $monthStart)->count(),
+                'closed_month' => (clone $closedMonthQuery)->count(),
                 'replacements_month' => (clone $base)->where('status', 'CAMBIO_EQUIPO')
                     ->where('delivered_date', '>=', $monthStart)->count(),
+                'service_revenue_month_bob' => round((float) (clone $closedMonthQuery)->where('service_cost', '>', 0)->where('currency', 'BOB')->sum('service_cost'), 2),
+                'service_revenue_month_pen' => round((float) (clone $closedMonthQuery)->where('service_cost', '>', 0)->where('currency', 'PEN')->sum('service_cost'), 2),
             ],
         ]);
     }
@@ -147,6 +160,7 @@ class WarrantyClaimController extends Controller
                 'deliverer:id,name,surname',
                 'sale:id,code',
                 'inventoryExit:id,code',
+                'saleReturn:id,code,warranty_claim_id,refund_amount,currency,consumed_by_sale_id',
             ])
             ->when(! empty($filters['search']), function ($q) use ($filters) {
                 $term = trim($filters['search']);
@@ -192,10 +206,18 @@ class WarrantyClaimController extends Controller
             'receiver:id,name,surname,email',
             'technician:id,name,surname,email',
             'deliverer:id,name,surname,email',
+            'saleReturn:id,code,warranty_claim_id,refund_amount,currency,consumed_by_sale_id',
+            'saleReturn.consumedBySale:id,code',
+            'upgradeSale:id,code,warranty_claim_id',
         ]);
 
+        // Precio original pagado por el equipo (útil para prellenar APROBADO_UPGRADE)
+        $originalSalePrice = $this->resolveOriginalUnitPrice($warranty_claim);
+        $payload = $warranty_claim->toArray();
+        $payload['original_sale_price'] = $originalSalePrice;
+
         return response()->json([
-            'data' => $warranty_claim,
+            'data' => $payload,
         ]);
     }
 
@@ -264,6 +286,9 @@ class WarrantyClaimController extends Controller
                 $code = sprintf('GAR-%s-%04d', $year, $nextNumber);
             }
 
+            $receivedBranch = Branch::find($data['received_branch_id']);
+            $currency = strtoupper((string) ($receivedBranch?->currency ?: 'BOB'));
+
             $claim = WarrantyClaim::create([
                 'code' => $code,
                 'inventory_unit_id' => $unit->id,
@@ -287,6 +312,7 @@ class WarrantyClaimController extends Controller
                 'accessories_received' => isset($data['accessories_received']) && trim((string) $data['accessories_received']) !== '' ? trim((string) $data['accessories_received']) : null,
                 'physical_condition' => isset($data['physical_condition']) && trim((string) $data['physical_condition']) !== '' ? trim((string) $data['physical_condition']) : null,
                 'status' => 'RECIBIDO',
+                'currency' => $currency,
             ]);
 
             $prevStatus = $unit->status;
@@ -414,6 +440,8 @@ class WarrantyClaimController extends Controller
                     'deliverer:id,name,surname,email',
                     'sale:id,code',
                     'inventoryExit:id,code',
+                    'saleReturn:id,code,warranty_claim_id,refund_amount,currency,consumed_by_sale_id',
+                    'saleReturn.consumedBySale:id,code',
                 ]),
             ]);
         });
@@ -431,12 +459,17 @@ class WarrantyClaimController extends Controller
         }
 
         $data = $request->validate([
-            'resolution' => ['required', 'string', 'in:ENTREGADO_REPARADO,CAMBIO_EQUIPO,RECHAZADO_ENTREGADO'],
+            'resolution' => ['required', 'string', 'in:ENTREGADO_REPARADO,ENTREGADO_CON_COSTO,CAMBIO_EQUIPO,APROBADO_UPGRADE,RECHAZADO_ENTREGADO'],
             'delivered_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'resolution_notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'service_cost' => ['sometimes', 'nullable', 'numeric'],
+            'payment_method' => ['sometimes', 'nullable', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA'],
+            'payment_reference' => ['sometimes', 'nullable', 'string', 'max:120'],
             'replacement_unit_id' => ['required_if:resolution,CAMBIO_EQUIPO', 'nullable', 'integer', 'exists:inventory_units,id'],
             'defective_unit_final_status' => ['required_if:resolution,CAMBIO_EQUIPO', 'nullable', 'string', 'in:EN_REPARACION,PARA_REPUESTO,SIN_SOLUCION'],
             'defective_unit_branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
+            'upgrade_return_branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
+            'upgrade_credit_amount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
         ]);
 
         $deliveredDate = $data['delivered_date'] ?? now()->toDateString();
@@ -451,13 +484,125 @@ class WarrantyClaimController extends Controller
             $unit = InventoryUnit::lockForUpdate()->findOrFail($warranty_claim->inventory_unit_id);
             $movementService = app(StockMovementService::class);
             $resolution = $data['resolution'];
+            $currency = strtoupper((string) ($warranty_claim->currency ?: $warranty_claim->currentBranch?->currency ?: 'BOB'));
+            $sym = $currency === 'PEN' ? 'S/' : 'Bs.';
+            $serviceCost = match ($resolution) {
+                'ENTREGADO_REPARADO' => 0.0,
+                'ENTREGADO_CON_COSTO', 'RECHAZADO_ENTREGADO' => max(0.0, round((float) ($data['service_cost'] ?? 0), 2)),
+                'CAMBIO_EQUIPO' => round((float) ($data['service_cost'] ?? 0), 2),
+                default => 0.0,
+            };
             $notesSuffix = ($deliveredDate !== now()->toDateString() ? " [Fecha real: {$deliveredDate}]" : '')
                 . (! empty($data['resolution_notes']) ? " — {$data['resolution_notes']}" : '');
 
             $replacementId = null;
             $defectiveFinalStatus = null;
 
-            if ($resolution === 'CAMBIO_EQUIPO') {
+            if ($resolution === 'APROBADO_UPGRADE') {
+                $returnBranchId = (int) ($data['upgrade_return_branch_id'] ?? $warranty_claim->current_branch_id);
+                $originalPrice = $this->resolveOriginalUnitPrice($warranty_claim);
+                $creditAmount = array_key_exists('upgrade_credit_amount', $data) && $data['upgrade_credit_amount'] !== null
+                    ? round((float) $data['upgrade_credit_amount'], 2)
+                    : round((float) ($originalPrice ?? 0), 2);
+
+                if ($creditAmount <= 0) {
+                    throw ValidationException::withMessages([
+                        'upgrade_credit_amount' => 'Ingresa el monto de Nota de Crédito mayor a 0 para aprobar el upgrade.',
+                    ]);
+                }
+
+                $year = Carbon::createFromFormat('Y-m-d', $deliveredDate)->format('Y');
+                $nextNum = (SaleReturn::withTrashed()->where('code', 'like', "DEV-{$year}-%")->count()) + 1;
+                $devCode = sprintf('DEV-%s-%04d', $year, $nextNum);
+                while (SaleReturn::withTrashed()->where('code', $devCode)->exists()) {
+                    $nextNum++;
+                    $devCode = sprintf('DEV-%s-%04d', $year, $nextNum);
+                }
+
+                $sourceType = in_array($warranty_claim->source_type, ['SALE', 'EXIT'], true)
+                    ? $warranty_claim->source_type
+                    : 'MANUAL';
+
+                $saleReturn = SaleReturn::create([
+                    'code' => $devCode,
+                    'source_type' => $sourceType,
+                    'sale_id' => $sourceType === 'SALE' ? $warranty_claim->sale_id : null,
+                    'inventory_exit_id' => $sourceType === 'EXIT' ? $warranty_claim->inventory_exit_id : null,
+                    'warranty_claim_id' => $warranty_claim->id,
+                    'branch_id' => $returnBranchId,
+                    'user_id' => auth()->id(),
+                    'return_date' => $deliveredDate,
+                    'currency' => $currency,
+                    'customer_name' => $warranty_claim->customer_name,
+                    'customer_document' => $warranty_claim->customer_document,
+                    'customer_phone' => $warranty_claim->customer_phone,
+                    'refund_method' => 'NOTA_CREDITO',
+                    'refund_reference' => $warranty_claim->code,
+                    'refund_amount' => $creditAmount,
+                    'reason' => "Upgrade / Cambio comercial aprobado ({$warranty_claim->code})",
+                    'notes' => $data['resolution_notes'] ?? null,
+                    'status' => 'COMPLETADO',
+                ]);
+
+                $saleItemId = null;
+                $exitUnitId = null;
+                if ($sourceType === 'SALE' && $warranty_claim->sale_id) {
+                    $saleItemId = SaleItem::where('sale_id', $warranty_claim->sale_id)
+                        ->where('inventory_unit_id', $unit->id)
+                        ->value('id');
+                } elseif ($sourceType === 'EXIT' && $warranty_claim->inventory_exit_id) {
+                    $exitUnitId = InventoryExitUnit::where('exit_id', $warranty_claim->inventory_exit_id)
+                        ->where('inventory_unit_id', $unit->id)
+                        ->value('id');
+                }
+
+                SaleReturnItem::create([
+                    'sale_return_id' => $saleReturn->id,
+                    'inventory_unit_id' => $unit->id,
+                    'sale_item_id' => $saleItemId,
+                    'inventory_exit_unit_id' => $exitUnitId,
+                    'original_sale_price' => $originalPrice ?? $creditAmount,
+                    'refund_amount' => $creditAmount,
+                    'return_branch_id' => $returnBranchId,
+                    'reentry_status' => 'EN_TESTEO',
+                    'notes' => "Reingreso por upgrade aprobado ({$warranty_claim->code})",
+                ]);
+
+                $unit->update([
+                    'status' => 'EN_TESTEO',
+                    'branch_id' => $returnBranchId,
+                    'is_approved' => false,
+                ]);
+
+                $movementService->recordMovement(
+                    unit: $unit,
+                    movementType: 'GARANTIA_APROBADO_UPGRADE',
+                    toStatus: 'EN_TESTEO',
+                    fromStatus: 'EN_GARANTIA',
+                    fromBranchId: $warranty_claim->current_branch_id,
+                    toBranchId: $returnBranchId,
+                    userId: auth()->id(),
+                    reference: $saleReturn,
+                    notes: "Upgrade aprobado {$warranty_claim->code} → Nota de Crédito {$saleReturn->code} ({$sym} {$creditAmount}, salida caja {$sym} 0){$notesSuffix}"
+                );
+
+                // Actualizar estado de la venta o salida original (DEVOLUCION_PARCIAL si 2+ equipos, DEVUELTO si 1)
+                if ($sourceType === 'SALE' && $warranty_claim->sale_id) {
+                    $origSale = Sale::with('items')->find($warranty_claim->sale_id);
+                    if ($origSale && ! in_array($origSale->status, ['ANULADO', 'DEVUELTO'], true)) {
+                        $totalItems = $origSale->items->count();
+                        $returnedCount = SaleReturnItem::whereIn('sale_item_id', $origSale->items->pluck('id')->all())->count();
+                        $origSale->update(['status' => $returnedCount >= $totalItems ? 'DEVUELTO' : 'DEVOLUCION_PARCIAL']);
+                    }
+                } elseif ($sourceType === 'EXIT' && $warranty_claim->inventory_exit_id) {
+                    $origExit = InventoryExit::with('items')->find($warranty_claim->inventory_exit_id);
+                    if ($origExit && ! in_array($origExit->status, ['ANULADO', 'DEVUELTO'], true)) {
+                        $totalItems = $origExit->items->count();
+                        $returnedCount = SaleReturnItem::whereIn('inventory_exit_unit_id', $origExit->items->pluck('id')->all())->count();
+                        $origExit->update(['status' => $returnedCount >= $totalItems ? 'DEVUELTO' : 'DEVOLUCION_PARCIAL']);
+                    }
+                }
+            } elseif ($resolution === 'CAMBIO_EQUIPO') {
                 $replacement = InventoryUnit::lockForUpdate()->findOrFail($data['replacement_unit_id']);
 
                 if ($replacement->id === $unit->id) {
@@ -475,6 +620,7 @@ class WarrantyClaimController extends Controller
                 $defectiveFinalStatus = $data['defective_unit_final_status'];
                 $defectiveBranchId = (int) ($data['defective_unit_branch_id'] ?? $warranty_claim->current_branch_id);
                 $replacementId = $replacement->id;
+                $adjustmentNote = $serviceCost != 0.0 ? " (Ajuste: {$sym} {$serviceCost})" : '';
 
                 $unit->update([
                     'status' => $defectiveFinalStatus,
@@ -491,7 +637,7 @@ class WarrantyClaimController extends Controller
                     toBranchId: $defectiveBranchId,
                     userId: auth()->id(),
                     reference: $warranty_claim,
-                    notes: "Retenido por cambio en garantía {$warranty_claim->code} (reemplazado por {$replacement->serial}){$notesSuffix}"
+                    notes: "Retenido por cambio en garantía {$warranty_claim->code} (reemplazado por {$replacement->serial}){$adjustmentNote}{$notesSuffix}"
                 );
 
                 $repPrevStatus = $replacement->status;
@@ -506,18 +652,22 @@ class WarrantyClaimController extends Controller
                     toBranchId: $replacement->branch_id,
                     userId: auth()->id(),
                     reference: $warranty_claim,
-                    notes: "Ejecución de garantía {$warranty_claim->code} (sin costo de venta) — Reemplaza a S/N {$unit->serial}{$notesSuffix}"
+                    notes: "Ejecución de garantía {$warranty_claim->code} (sin costo de venta) — Reemplaza a S/N {$unit->serial}{$adjustmentNote}{$notesSuffix}"
                 );
             } else {
                 $unit->update(['status' => 'VENDIDO']);
 
-                $movementType = $resolution === 'ENTREGADO_REPARADO'
-                    ? 'GARANTIA_ENTREGA'
-                    : 'GARANTIA_RECHAZADA';
+                $movementType = match ($resolution) {
+                    'ENTREGADO_REPARADO' => 'GARANTIA_ENTREGA',
+                    'ENTREGADO_CON_COSTO' => 'GARANTIA_REPARADO_CON_COSTO',
+                    default => 'GARANTIA_RECHAZADA',
+                };
 
-                $label = $resolution === 'ENTREGADO_REPARADO'
-                    ? 'Salida por garantía reparado (sin costo de venta)'
-                    : 'Devuelto sin reparación / fuera de cobertura';
+                $label = match ($resolution) {
+                    'ENTREGADO_REPARADO' => 'Salida por garantía reparado (sin costo de venta)',
+                    'ENTREGADO_CON_COSTO' => "Reparado con costo / servicio técnico ({$sym} {$serviceCost})",
+                    default => 'Devuelto sin reparación / fuera de cobertura' . ($serviceCost > 0 ? " (Diagnóstico: {$sym} {$serviceCost})" : ''),
+                };
 
                 $movementService->recordMovement(
                     unit: $unit,
@@ -538,6 +688,10 @@ class WarrantyClaimController extends Controller
                 'delivered_date' => $deliveredDate,
                 'delivered_at' => now(),
                 'resolution_notes' => $data['resolution_notes'] ?? $warranty_claim->resolution_notes,
+                'service_cost' => $serviceCost,
+                'currency' => $currency,
+                'payment_method' => $serviceCost != 0.0 ? ($data['payment_method'] ?? null) : null,
+                'payment_reference' => $serviceCost != 0.0 ? (isset($data['payment_reference']) && trim((string) $data['payment_reference']) !== '' ? trim((string) $data['payment_reference']) : null) : null,
                 'replacement_unit_id' => $replacementId,
                 'defective_unit_final_status' => $defectiveFinalStatus,
             ]);
@@ -556,9 +710,37 @@ class WarrantyClaimController extends Controller
                     'deliverer:id,name,surname,email',
                     'sale:id,code',
                     'inventoryExit:id,code',
+                    'saleReturn:id,code,warranty_claim_id,refund_amount,currency,consumed_by_sale_id',
+                    'saleReturn.consumedBySale:id,code',
                 ]),
             ]);
         });
+    }
+
+    /**
+     * Obtiene el precio original de venta del equipo del caso (para prellenar Nota de Crédito en Upgrade).
+     */
+    private function resolveOriginalUnitPrice(WarrantyClaim $claim): ?float
+    {
+        if ($claim->source_type === 'SALE' && $claim->sale_id) {
+            $price = SaleItem::where('sale_id', $claim->sale_id)
+                ->where('inventory_unit_id', $claim->inventory_unit_id)
+                ->value('sale_price');
+            if ($price !== null) {
+                return (float) $price;
+            }
+        }
+
+        if ($claim->source_type === 'EXIT' && $claim->inventory_exit_id) {
+            $price = InventoryExitUnit::where('exit_id', $claim->inventory_exit_id)
+                ->where('inventory_unit_id', $claim->inventory_unit_id)
+                ->value('sale_price');
+            if ($price !== null) {
+                return (float) $price;
+            }
+        }
+
+        return $claim->inventoryUnit?->effectivePrice();
     }
 
     /**

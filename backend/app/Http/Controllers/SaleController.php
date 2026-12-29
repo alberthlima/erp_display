@@ -7,9 +7,13 @@ use App\Models\InventoryUnit;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\SaleReturn;
+use App\Models\User;
 use App\Services\StockMovementService;
+use App\Support\Code128Barcode;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -169,6 +173,89 @@ class SaleController extends Controller
     }
 
     /**
+     * Lista liviana de vendedores activos para selector de comisiones en POS.
+     */
+    public function sellers(): JsonResponse
+    {
+        $users = User::query()
+            ->where('state', 1)
+            ->orderBy('name')
+            ->get(['id', 'name', 'surname', 'branch_id'])
+            ->map(fn (User $u) => [
+                'id' => $u->id,
+                'full_name' => trim($u->name . ' ' . ($u->surname ?? '')),
+                'branch_id' => $u->branch_id,
+            ])
+            ->values();
+
+        return response()->json([
+            'data' => $users,
+        ]);
+    }
+
+    /**
+     * Notas de Crédito (DEV-XXXX) disponibles y aún no canjeadas en ninguna venta activa.
+     */
+    public function availableCreditNotes(Request $request): JsonResponse
+    {
+        $q = trim((string) $request->query('q', ''));
+        $currency = $request->query('currency') ? strtoupper((string) $request->query('currency')) : null;
+
+        $returns = SaleReturn::query()
+            ->with([
+                'sale:id,code,user_id,seller_id',
+                'sale.seller:id,name,surname',
+                'sale.user:id,name,surname',
+                'inventoryExit:id,code,user_id',
+                'inventoryExit.user:id,name,surname',
+                'warrantyClaim:id,code',
+                'items.inventoryUnit:id,serial',
+            ])
+            ->where('refund_method', 'NOTA_CREDITO')
+            ->where('status', 'COMPLETADO')
+            ->whereNull('consumed_by_sale_id')
+            ->when($currency, fn ($query) => $query->where('currency', $currency))
+            ->when($q !== '', function ($query) use ($q) {
+                $query->where(function ($sq) use ($q) {
+                    $sq->where('code', 'ilike', "%{$q}%")
+                        ->orWhere('customer_name', 'ilike', "%{$q}%")
+                        ->orWhere('customer_document', 'ilike', "%{$q}%")
+                        ->orWhereHas('warrantyClaim', fn ($w) => $w->where('code', 'ilike', "%{$q}%"))
+                        ->orWhereHas('items.inventoryUnit', fn ($u) => $u->where('serial', 'ilike', "%{$q}%"));
+                });
+            })
+            ->latest('id')
+            ->take(30)
+            ->get();
+
+        $data = $returns->map(function (SaleReturn $ret) {
+            $origSeller = $ret->sale?->seller ?? $ret->sale?->user ?? $ret->inventoryExit?->user;
+            $serials = $ret->items->map(fn ($i) => $i->inventoryUnit?->serial)->filter()->values()->all();
+
+            return [
+                'id' => $ret->id,
+                'code' => $ret->code,
+                'return_date' => $ret->return_date?->format('Y-m-d'),
+                'currency' => strtoupper((string) ($ret->currency ?: 'BOB')),
+                'refund_amount' => (float) $ret->refund_amount,
+                'customer_name' => $ret->customer_name,
+                'customer_document' => $ret->customer_document,
+                'customer_phone' => $ret->customer_phone,
+                'warranty_claim_id' => $ret->warranty_claim_id,
+                'warranty_claim_code' => $ret->warrantyClaim?->code,
+                'origin_code' => $ret->sale?->code ?? $ret->inventoryExit?->code,
+                'returned_serials' => $serials,
+                'original_seller_id' => $origSeller?->id,
+                'original_seller_name' => $origSeller ? trim($origSeller->name . ' ' . ($origSeller->surname ?? '')) : null,
+            ];
+        })->values();
+
+        return response()->json([
+            'data' => $data,
+        ]);
+    }
+
+    /**
      * Resumen diario y mensual de ventas para el POS (incluye arqueo por método de pago).
      */
     public function stats(Request $request): JsonResponse
@@ -200,6 +287,7 @@ class SaleController extends Controller
             'QR' => ['bob' => 0.0, 'pen' => 0.0],
             'TRANSFERENCIA' => ['bob' => 0.0, 'pen' => 0.0],
             'TARJETA' => ['bob' => 0.0, 'pen' => 0.0],
+            'NOTA_CREDITO' => ['bob' => 0.0, 'pen' => 0.0],
         ];
 
         foreach ($todaySales as $s) {
@@ -229,12 +317,15 @@ class SaleController extends Controller
         $todayReturns = SaleReturn::query()
             ->where('status', 'COMPLETADO')
             ->where('source_type', 'SALE')
+            ->where('refund_method', '!=', 'NOTA_CREDITO')
             ->where('return_date', $targetDate)
             ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId))
             ->get(['currency', 'refund_amount']);
 
         $todayGrossBob = round((float) $todaySales->where('currency', 'BOB')->sum('total'), 2);
         $todayGrossPen = round((float) $todaySales->where('currency', 'PEN')->sum('total'), 2);
+        $todayCreditBob = $methodsTemplate['NOTA_CREDITO']['bob'];
+        $todayCreditPen = $methodsTemplate['NOTA_CREDITO']['pen'];
         $todayRefundBob = round((float) $todayReturns->where('currency', 'BOB')->sum('refund_amount'), 2);
         $todayRefundPen = round((float) $todayReturns->where('currency', 'PEN')->sum('refund_amount'), 2);
 
@@ -245,10 +336,12 @@ class SaleController extends Controller
                 'today_units' => $todayUnits,
                 'today_total_bob' => $todayGrossBob,
                 'today_total_pen' => $todayGrossPen,
+                'today_credit_note_bob' => $todayCreditBob,
+                'today_credit_note_pen' => $todayCreditPen,
                 'today_refund_bob' => $todayRefundBob,
                 'today_refund_pen' => $todayRefundPen,
-                'today_net_bob' => round($todayGrossBob - $todayRefundBob, 2),
-                'today_net_pen' => round($todayGrossPen - $todayRefundPen, 2),
+                'today_net_bob' => round($todayGrossBob - $todayCreditBob - $todayRefundBob, 2),
+                'today_net_pen' => round($todayGrossPen - $todayCreditPen - $todayRefundPen, 2),
                 'today_by_method' => $methodsTemplate,
                 'month_count' => $monthSales->count(),
                 'month_total_bob' => round((float) $monthSales->where('currency', 'BOB')->sum('total'), 2),
@@ -266,7 +359,7 @@ class SaleController extends Controller
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
             'status' => ['sometimes', 'nullable', 'string', 'in:COMPLETADO,ANULADO,DEVOLUCION_PARCIAL,DEVUELTO'],
-            'payment_method' => ['sometimes', 'nullable', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO'],
+            'payment_method' => ['sometimes', 'nullable', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO,NOTA_CREDITO'],
             'date_from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'date_to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
@@ -278,6 +371,9 @@ class SaleController extends Controller
             ->with([
                 'branch',
                 'user:id,name,surname,email',
+                'seller:id,name,surname,email',
+                'sourceReturn:id,code,refund_amount,currency',
+                'warrantyClaim:id,code',
                 'items.inventoryUnit.product.brand',
                 'items.inventoryUnit.variant',
             ])
@@ -315,13 +411,15 @@ class SaleController extends Controller
         $data = $request->validate([
             'branch_id' => ['required', 'integer', 'exists:branches,id'],
             'sale_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'seller_id' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
+            'source_return_id' => ['sometimes', 'nullable', 'integer', 'exists:sale_returns,id'],
             'customer_name' => ['sometimes', 'nullable', 'string', 'max:150'],
             'customer_document' => ['sometimes', 'nullable', 'string', 'max:50'],
             'customer_phone' => ['sometimes', 'nullable', 'string', 'max:50'],
-            'payment_method' => ['required', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO'],
+            'payment_method' => ['required', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO,NOTA_CREDITO'],
             'payment_reference' => ['sometimes', 'nullable', 'string', 'max:120'],
             'payment_breakdown' => ['sometimes', 'nullable', 'array'],
-            'payment_breakdown.*.method' => ['required_with:payment_breakdown', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA'],
+            'payment_breakdown.*.method' => ['required_with:payment_breakdown', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,NOTA_CREDITO'],
             'payment_breakdown.*.amount' => ['required_with:payment_breakdown', 'numeric', 'min:0.01'],
             'payment_breakdown.*.reference' => ['sometimes', 'nullable', 'string', 'max:120'],
             'discount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
@@ -359,6 +457,47 @@ class SaleController extends Controller
                 $code = sprintf('VTA-%s-%04d', $year, $nextNumber);
             }
 
+            $sourceReturn = null;
+            $warrantyClaimId = null;
+            $creditNoteAmount = 0.0;
+            $sellerId = $data['seller_id'] ?? null;
+
+            if (! empty($data['source_return_id'])) {
+                $sourceReturn = SaleReturn::with(['sale', 'inventoryExit'])
+                    ->lockForUpdate()
+                    ->findOrFail($data['source_return_id']);
+
+                if ($sourceReturn->refund_method !== 'NOTA_CREDITO' || $sourceReturn->status !== 'COMPLETADO') {
+                    throw ValidationException::withMessages([
+                        'source_return_id' => "La devolución {$sourceReturn->code} no es una Nota de Crédito válida.",
+                    ]);
+                }
+
+                if ($sourceReturn->consumed_by_sale_id !== null) {
+                    throw ValidationException::withMessages([
+                        'source_return_id' => "La Nota de Crédito {$sourceReturn->code} ya fue utilizada en otra venta.",
+                    ]);
+                }
+
+                $retCurrency = strtoupper((string) ($sourceReturn->currency ?: 'BOB'));
+                if ($retCurrency !== $currency) {
+                    throw ValidationException::withMessages([
+                        'source_return_id' => "La Nota de Crédito {$sourceReturn->code} ({$retCurrency}) no coincide con la moneda de esta sucursal ({$currency}).",
+                    ]);
+                }
+
+                $warrantyClaimId = $sourceReturn->warranty_claim_id;
+                $creditNoteAmount = round((float) $sourceReturn->refund_amount, 2);
+
+                if (! $sellerId) {
+                    $sellerId = $sourceReturn->sale?->seller_id
+                        ?? $sourceReturn->sale?->user_id
+                        ?? $sourceReturn->inventoryExit?->user_id;
+                }
+            }
+
+            $sellerId = $sellerId ?? auth()->id();
+
             $paymentBreakdown = null;
             if ($data['payment_method'] === 'MIXTO' && ! empty($data['payment_breakdown'])) {
                 $paymentBreakdown = array_values(array_map(fn ($row) => [
@@ -374,16 +513,20 @@ class SaleController extends Controller
                 'code' => $code,
                 'branch_id' => $branch->id,
                 'user_id' => auth()->id(),
+                'seller_id' => $sellerId,
+                'source_return_id' => $sourceReturn?->id,
+                'warranty_claim_id' => $warrantyClaimId,
                 'sale_date' => $saleDate,
                 'currency' => $currency,
-                'customer_name' => $data['customer_name'] ?? null,
-                'customer_document' => $data['customer_document'] ?? null,
-                'customer_phone' => $data['customer_phone'] ?? null,
+                'customer_name' => $data['customer_name'] ?? $sourceReturn?->customer_name,
+                'customer_document' => $data['customer_document'] ?? $sourceReturn?->customer_document,
+                'customer_phone' => $data['customer_phone'] ?? $sourceReturn?->customer_phone,
                 'payment_method' => $data['payment_method'],
                 'payment_reference' => $data['payment_reference'] ?? null,
                 'payment_breakdown' => $paymentBreakdown,
                 'subtotal' => 0,
                 'discount' => 0,
+                'credit_note_amount' => 0,
                 'total' => 0,
                 'status' => 'COMPLETADO',
                 'notes' => isset($data['notes']) && trim((string) $data['notes']) !== '' ? trim((string) $data['notes']) : null,
@@ -474,9 +617,68 @@ class SaleController extends Controller
             }
 
             $total = round($subtotal - $discount, 2);
+            $finalPaymentMethod = $data['payment_method'];
+            $finalPaymentBreakdown = $paymentBreakdown;
+            $appliedCredit = 0.0;
+            $notes = $sale->notes;
 
-            if ($paymentBreakdown !== null) {
-                $breakdownSum = round(array_sum(array_column($paymentBreakdown, 'amount')), 2);
+            if ($sourceReturn !== null) {
+                $appliedCredit = round(min($creditNoteAmount, $total), 2);
+                $diffToPay = round($total - $appliedCredit, 2);
+                $excessCredit = round($creditNoteAmount - $appliedCredit, 2);
+
+                if ($excessCredit > 0.01) {
+                    $sym = $currency === 'PEN' ? 'S/' : 'Bs.';
+                    $excessMsg = "Saldo a favor del cliente por Nota de Crédito {$sourceReturn->code}: {$sym} {$excessCredit}";
+                    $notes = $notes ? "{$notes} | {$excessMsg}" : $excessMsg;
+                }
+
+                if ($diffToPay <= 0.01) {
+                    $finalPaymentMethod = 'NOTA_CREDITO';
+                    $finalPaymentBreakdown = [[
+                        'method' => 'NOTA_CREDITO',
+                        'amount' => $appliedCredit,
+                        'reference' => $sourceReturn->code,
+                    ]];
+                } elseif ($finalPaymentMethod === 'MIXTO' && $finalPaymentBreakdown !== null) {
+                    // Asegurar que el desglose incluya la NOTA_CREDITO y sume el total exacto
+                    $hasCreditRow = collect($finalPaymentBreakdown)->contains(fn ($r) => $r['method'] === 'NOTA_CREDITO');
+                    if (! $hasCreditRow) {
+                        array_unshift($finalPaymentBreakdown, [
+                            'method' => 'NOTA_CREDITO',
+                            'amount' => $appliedCredit,
+                            'reference' => $sourceReturn->code,
+                        ]);
+                    }
+                    $breakdownSum = round(array_sum(array_column($finalPaymentBreakdown, 'amount')), 2);
+                    if (abs($breakdownSum - $total) > 0.01) {
+                        throw ValidationException::withMessages([
+                            'payment_breakdown' => "La suma del desglose ({$breakdownSum}) debe coincidir con el total ({$total}).",
+                        ]);
+                    }
+                } else {
+                    // Pago único de la diferencia (ej. EFECTIVO o QR) -> se guarda como MIXTO con NOTA_CREDITO + diferencia real
+                    $diffMethod = in_array($finalPaymentMethod, ['EFECTIVO', 'QR', 'TRANSFERENCIA', 'TARJETA'], true)
+                        ? $finalPaymentMethod
+                        : 'EFECTIVO';
+                    $finalPaymentMethod = 'MIXTO';
+                    $finalPaymentBreakdown = [
+                        [
+                            'method' => 'NOTA_CREDITO',
+                            'amount' => $appliedCredit,
+                            'reference' => $sourceReturn->code,
+                        ],
+                        [
+                            'method' => $diffMethod,
+                            'amount' => $diffToPay,
+                            'reference' => $data['payment_reference'] ?? null,
+                        ],
+                    ];
+                }
+
+                $sourceReturn->update(['consumed_by_sale_id' => $sale->id]);
+            } elseif ($finalPaymentBreakdown !== null) {
+                $breakdownSum = round(array_sum(array_column($finalPaymentBreakdown, 'amount')), 2);
                 if (abs($breakdownSum - $total) > 0.01) {
                     throw ValidationException::withMessages([
                         'payment_breakdown' => "La suma del desglose de pago mixto ({$breakdownSum}) debe coincidir con el total ({$total}).",
@@ -485,14 +687,21 @@ class SaleController extends Controller
             }
 
             $sale->update([
+                'payment_method' => $finalPaymentMethod,
+                'payment_breakdown' => $finalPaymentBreakdown,
                 'subtotal' => round($subtotal, 2),
                 'discount' => $discount,
+                'credit_note_amount' => $appliedCredit,
                 'total' => $total,
+                'notes' => $notes,
             ]);
 
             $sale->load([
                 'branch',
                 'user:id,name,surname,email',
+                'seller:id,name,surname,email',
+                'sourceReturn:id,code,refund_amount,currency',
+                'warrantyClaim:id,code',
                 'items.inventoryUnit.product.brand',
                 'items.inventoryUnit.product.category',
                 'items.inventoryUnit.variant',
@@ -518,6 +727,9 @@ class SaleController extends Controller
         $sale->load([
             'branch',
             'user:id,name,surname,email',
+            'seller:id,name,surname,email',
+            'sourceReturn:id,code,refund_amount,currency',
+            'warrantyClaim:id,code',
             'cancelledBy:id,name,surname,email',
             'items.inventoryUnit.product.brand',
             'items.inventoryUnit.product.category',
@@ -526,6 +738,129 @@ class SaleController extends Controller
 
         return response()->json([
             'data' => $sale,
+        ]);
+    }
+
+    /**
+     * Generar Boleta de Venta y Garantía en formato PDF (inline o descarga).
+     */
+    public function pdf(Request $request, Sale $sale): Response
+    {
+        $restrictedBranchId = $this->restrictedBranchId();
+        if ($restrictedBranchId !== null && (int) $sale->branch_id !== $restrictedBranchId) {
+            abort(403, 'No tienes permiso para ver ventas de otra sucursal.');
+        }
+
+        $sale->load([
+            'branch',
+            'user:id,name,surname,email',
+            'seller:id,name,surname,email',
+            'sourceReturn:id,code,refund_amount,currency',
+            'warrantyClaim:id,code',
+            'items.inventoryUnit.product.brand',
+            'items.inventoryUnit.product.category',
+            'items.inventoryUnit.variant',
+        ]);
+
+        $currencyCode = strtoupper((string) ($sale->currency ?: ($sale->branch?->currency ?: 'BOB')));
+        $currencySymbol = $currencyCode === 'PEN' ? 'S/' : 'Bs.';
+
+        $paymentLabels = [
+            'EFECTIVO' => 'Efectivo',
+            'QR' => 'Pago QR',
+            'TRANSFERENCIA' => 'Transferencia',
+            'TARJETA' => 'Tarjeta',
+            'MIXTO' => 'Pago Mixto',
+            'NOTA_CREDITO' => 'Nota de Crédito',
+        ];
+
+        $sellerUser = $sale->seller ?? $sale->user;
+        $sellerName = $sellerUser ? trim($sellerUser->name . ' ' . ($sellerUser->surname ?? '')) : '—';
+        $cashierName = $sale->user ? trim($sale->user->name . ' ' . ($sale->user->surname ?? '')) : null;
+
+        $formattedSaleDate = $sale->sale_date
+            ? $sale->sale_date->format('d/m/Y')
+            : ($sale->created_at ? $sale->created_at->format('d/m/Y') : now()->format('d/m/Y'));
+
+        $items = $sale->items->map(function (SaleItem $item) {
+            $unit = $item->inventoryUnit;
+            $product = $unit?->product;
+            $variant = $unit?->variant;
+
+            $brand = $product?->brand?->name ? trim($product->brand->name) : '';
+            $model = $product?->model_name ? trim($product->model_name) : 'Equipo';
+            $title = trim($brand . ' ' . $model);
+
+            $ram = $variant?->ram_gb ? "{$variant->ram_gb}GB RAM" : null;
+            $storage = $variant
+                ? trim(implode(' ', array_filter([$variant->storage_capacity, $variant->storage_type])))
+                : null;
+            $specs = implode(' • ', array_filter([
+                $variant?->cpu,
+                $ram,
+                $storage ?: null,
+                $variant?->gpu,
+            ]));
+
+            $expires = $item->warranty_expires_at
+                ? Carbon::parse($item->warranty_expires_at)->format('d/m/Y')
+                : null;
+
+            return [
+                'title' => $title,
+                'serial' => $unit?->serial ?: '—',
+                'grade' => $unit?->condition_grade ?: '—',
+                'specs' => $specs,
+                'notes' => $item->notes,
+                'warranty_months' => (int) ($item->warranty_months ?? 0),
+                'battery_warranty_months' => (int) ($item->battery_warranty_months ?? 0),
+                'warranty_expires' => $expires,
+                'sale_price' => (float) $item->sale_price,
+            ];
+        })->values()->all();
+
+        $paymentBreakdown = collect(is_array($sale->payment_breakdown) ? $sale->payment_breakdown : [])
+            ->map(function ($entry) use ($paymentLabels) {
+                $m = strtoupper((string) ($entry['method'] ?? 'EFECTIVO'));
+
+                return [
+                    'method' => $m,
+                    'label' => $paymentLabels[$m] ?? $m,
+                    'amount' => (float) ($entry['amount'] ?? 0),
+                    'reference' => $entry['reference'] ?? null,
+                ];
+            })
+            ->values()
+            ->all();
+
+        $logoSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">'
+            . '<g transform="translate(1.6 42.5) scale(0.042 -0.042)">'
+            . '<path fill="#00a0f0" d="M844.613 343.752c-186.757-147.823-435.317-147.823-622.052 0-17.565 14.782-20.934 38.304-8.695 50.586v0c12.282 12.282 33.825 10.435 49.108-2.435 163.714-128.258 377.427-128.258 541.162 0 15.217 12.869 36.804 14.717 49.086 2.435v0c12.326-12.282 8.956-35.804-8.609-50.586zM340.515 751.526v0c-82.193 0-148.823-66.63-148.823-148.823v0 0c0-82.193 66.63-148.823 148.823-148.823v0 0c82.193 0 148.823 66.63 148.823 148.823v0 0c0 82.193-66.63 148.823-148.823 148.823v0zM340.515 625.572c-64.955 1.152-75.238-64.412-75.238-22.869 0 41.553 33.685 75.238 75.238 75.238s75.238-33.685 75.238-75.238v0c0-41.543-10.304 21.695-75.238 22.869zM726.68 751.526v0c-82.188-0.012-148.811-66.635-148.823-148.822v-0.001c0.012-82.195 66.648-148.823 148.845-148.823v0c82.193 0 148.823 66.63 148.823 148.823v0 0c0 82.193-66.63 148.823-148.823 148.823-0.008 0-0.015 0-0.023 0h0.001zM726.68 625.572c-64.955 1.152-75.238-64.412-75.238-22.869 0 41.553 33.685 75.238 75.238 75.238s75.238-33.685 75.238-75.238v0c0-41.543-10.304 21.695-75.238 22.869zM1012.479 960h-957.784c-30.192-0.037-54.657-24.502-54.694-54.691v-796.313c0.086-30.155 24.533-54.571 54.691-54.608h440.885v-52.412h-326.732c-0.252 0.007-0.549 0.011-0.846 0.011-18.201 0-32.956-14.755-32.956-32.956s14.755-32.956 32.956-32.956c0.298 0 0.594 0.004 0.89 0.012l-0.044-0.001h729.506c0.252-0.007 0.549-0.011 0.846-0.011 18.201 0 32.956 14.755 32.956 32.956s-14.755 32.956-32.956 32.956c-0.298 0-0.594-0.004-0.89-0.012l0.044 0.001h-326.732v52.412h440.86c30.192 0.037 54.657 24.502 54.694 54.691v796.226c-0.037 30.192-24.502 54.657-54.691 54.694h-0.004zM1023.696 108.996c0-6.195-5.022-11.217-11.217-11.217v0h-957.784c-6.19 0.012-11.205 5.027-11.217 11.216v796.31c0.012 6.19 5.027 11.205 11.216 11.217h957.785c6.195 0 11.217-5.022 11.217-11.217v0z"/>'
+            . '</g></svg>';
+
+        $pdf = Pdf::loadView('pdf.sale-warranty-receipt', [
+            'sale' => $sale,
+            'currencyCode' => $currencyCode,
+            'currencySymbol' => $currencySymbol,
+            'paymentMethodLabel' => $paymentLabels[$sale->payment_method] ?? $sale->payment_method,
+            'sellerName' => $sellerName,
+            'cashierName' => $cashierName,
+            'formattedSaleDate' => $formattedSaleDate,
+            'items' => $items,
+            'paymentBreakdown' => $paymentBreakdown,
+            'logoDataUri' => 'data:image/svg+xml;base64,' . base64_encode($logoSvg),
+            'barcodeDataUri' => Code128Barcode::toDataUri($sale->code, 34, '#0f172a'),
+            'generatedAt' => now()->timezone('America/La_Paz')->format('d/m/Y H:i'),
+        ])->setPaper('a4', 'portrait');
+
+        $safeCode = preg_replace('/[^A-Za-z0-9_-]/', '-', $sale->code) ?: ('venta-' . $sale->id);
+        $filename = "Boleta-Garantia-{$safeCode}.pdf";
+        $disposition = $request->boolean('download') ? 'attachment' : 'inline';
+
+        return response($pdf->output(), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => "{$disposition}; filename=\"{$filename}\"",
+            'Cache-Control' => 'no-store, no-cache, must-revalidate',
         ]);
     }
 
@@ -555,6 +890,12 @@ class SaleController extends Controller
                 'cancelled_by' => auth()->id(),
                 'cancel_reason' => $data['cancel_reason'] ?? 'Anulación manual de venta POS',
             ]);
+
+            if ($sale->source_return_id) {
+                SaleReturn::where('id', $sale->source_return_id)
+                    ->where('consumed_by_sale_id', $sale->id)
+                    ->update(['consumed_by_sale_id' => null]);
+            }
 
             $movementService = app(StockMovementService::class);
 

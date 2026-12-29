@@ -16,6 +16,9 @@ class Sale extends Model
         'code',
         'branch_id',
         'user_id',
+        'seller_id',
+        'source_return_id',
+        'warranty_claim_id',
         'sale_date',
         'currency',
         'customer_name',
@@ -26,6 +29,7 @@ class Sale extends Model
         'payment_breakdown',
         'subtotal',
         'discount',
+        'credit_note_amount',
         'total',
         'status',
         'notes',
@@ -41,6 +45,7 @@ class Sale extends Model
             'payment_breakdown' => 'array',
             'subtotal' => 'float',
             'discount' => 'float',
+            'credit_note_amount' => 'float',
             'total' => 'float',
             'cancelled_at' => 'datetime',
         ];
@@ -54,6 +59,21 @@ class Sale extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function seller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'seller_id');
+    }
+
+    public function sourceReturn(): BelongsTo
+    {
+        return $this->belongsTo(SaleReturn::class, 'source_return_id');
+    }
+
+    public function warrantyClaim(): BelongsTo
+    {
+        return $this->belongsTo(WarrantyClaim::class, 'warranty_claim_id');
     }
 
     public function cancelledBy(): BelongsTo

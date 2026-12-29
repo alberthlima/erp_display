@@ -690,7 +690,7 @@ const submitTest = async () => {
   } catch (error) {
     console.error(error);
     toast.showError(
-      error?._data?.message || "Error al procesar testeo",
+      error?.data?.message || error?._data?.message || "Error al procesar testeo",
       "Error",
     );
   } finally {

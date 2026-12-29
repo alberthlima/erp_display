@@ -15,6 +15,7 @@ const emit = defineEmits(['update:isDialogVisible', 'openAddSerials', 'updated']
 const toast = useMaterializeToast()
 const isLoading = ref(false)
 const isFinalizing = ref(false)
+const isExportingExcel = ref(false)
 const batchDetail = ref(null)
 const reconciliation = ref(null)
 const showDiscrepancies = ref(false)
@@ -98,6 +99,34 @@ const finalizeBatch = async () => {
     toast.showError(error?._data?.message || 'No se pudo finalizar el lote', 'Error')
   } finally {
     isFinalizing.value = false
+  }
+}
+
+const exportBatchExcel = async () => {
+  if (!batchDetail.value) return
+  try {
+    isExportingExcel.value = true
+    const blob = await $api(`/inventory-batches/${batchDetail.value.id}/export-excel`, {
+      method: 'GET',
+      responseType: 'blob',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `lote_${batchDetail.value.code}_${new Date().toISOString().slice(0, 10)}.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    toast.showSuccess(`Excel del lote ${batchDetail.value.code} descargado`, 'Reportes')
+  } catch (error) {
+    console.error('Error exportando lote a Excel:', error)
+    toast.showError(
+      error?.data?.message || error?._data?.message || 'No se pudo exportar el detalle del lote a Excel',
+      'Error',
+    )
+  } finally {
+    isExportingExcel.value = false
   }
 }
 
@@ -351,7 +380,17 @@ const close = () => {
           </VTable>
         </VCard>
 
-        <div class="d-flex justify-end mt-4">
+        <div class="d-flex flex-wrap justify-space-between align-center gap-2 mt-4">
+          <VBtn
+            color="success"
+            variant="tonal"
+            prepend-icon="ri-file-excel-2-line"
+            :loading="isExportingExcel"
+            @click="exportBatchExcel"
+          >
+            Descargar Excel
+          </VBtn>
+
           <VBtn color="secondary" variant="outlined" @click="close">
             Cerrar
           </VBtn>

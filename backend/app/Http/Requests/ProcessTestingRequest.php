@@ -19,6 +19,12 @@ class ProcessTestingRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         $this->decodeJsonInputs(['variant_attrs']);
+
+        if ($this->filled('battery_health') && is_numeric($this->input('battery_health'))) {
+            $this->merge([
+                'battery_health' => (int) round((float) $this->input('battery_health')),
+            ]);
+        }
     }
 
     public function rules(): array

@@ -153,6 +153,7 @@ Route::middleware('auth:api')->group(function () {
     Route::post('inventory-batches/import-preview', [InventoryBatchController::class, 'importPreview'])->middleware('permission:registrar_lotes,api');
     Route::post('inventory-batches/import-commit', [InventoryBatchController::class, 'importCommit'])->middleware('permission:registrar_lotes,api');
     Route::post('inventory-batches', [InventoryBatchController::class, 'store'])->middleware('permission:registrar_lotes,api');
+    Route::get('inventory-batches/{inventory_batch}/export-excel', [InventoryBatchController::class, 'exportExcel'])->middleware('permission:listar_lotes,api');
     Route::get('inventory-batches/{inventory_batch}', [InventoryBatchController::class, 'show'])->middleware('permission:listar_lotes,api');
     Route::post('inventory-batches/{inventory_batch}/serials', [InventoryBatchController::class, 'addSerials'])->middleware('permission:registrar_lotes,api');
     Route::match(['put', 'patch'], 'inventory-batches/{inventory_batch}', [InventoryBatchController::class, 'update'])->middleware('permission:editar_lotes,api');
@@ -176,9 +177,12 @@ Route::middleware('auth:api')->group(function () {
     // Modulo de Ventas / POS Movil
     Route::get('sales/catalog', [SaleController::class, 'catalog'])->middleware('permission:listar_ventas,api');
     Route::get('sales/stats', [SaleController::class, 'stats'])->middleware('permission:listar_ventas,api');
+    Route::get('sales/sellers', [SaleController::class, 'sellers'])->middleware('permission:listar_ventas,api');
+    Route::get('sales/credit-notes', [SaleController::class, 'availableCreditNotes'])->middleware('permission:listar_ventas|registrar_ventas,api');
     Route::get('sales', [SaleController::class, 'index'])->middleware('permission:listar_ventas,api');
     Route::post('sales', [SaleController::class, 'store'])->middleware('permission:registrar_ventas,api');
     Route::get('sales/{sale}', [SaleController::class, 'show'])->middleware('permission:listar_ventas,api');
+    Route::get('sales/{sale}/pdf', [SaleController::class, 'pdf'])->middleware('permission:listar_ventas|registrar_ventas,api');
     Route::post('sales/{sale}/cancel', [SaleController::class, 'cancel'])->middleware('permission:anular_ventas,api');
 
     // Modulo de Devoluciones (Economicas + Reingreso fisico)

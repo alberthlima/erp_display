@@ -25,6 +25,8 @@ const claimStats = ref({
   listo_para_entrega: 0,
   closed_month: 0,
   replacements_month: 0,
+  service_revenue_month_bob: 0,
+  service_revenue_month_pen: 0,
 })
 const isClaimAddOpen = ref(false)
 const isClaimDetailOpen = ref(false)
@@ -44,10 +46,13 @@ const claimHeaders = [
 const claimStatusFilterOptions = [
   { value: 'RECIBIDO', title: 'Recibido' },
   { value: 'EN_DIAGNOSTICO', title: 'En Diagnóstico' },
+  { value: 'ESPERA_APROBACION', title: 'Espera Aprobación Cliente' },
   { value: 'EN_REPARACION', title: 'En Reparación' },
   { value: 'ESPERA_REPUESTO', title: 'Espera Repuesto' },
   { value: 'LISTO_PARA_ENTREGA', title: 'Listo p/ Entrega' },
   { value: 'ENTREGADO_REPARADO', title: 'Entregado Reparado' },
+  { value: 'ENTREGADO_CON_COSTO', title: 'Reparado con Costo' },
+  { value: 'APROBADO_UPGRADE', title: 'Aprobado Upgrade' },
   { value: 'CAMBIO_EQUIPO', title: 'Cambio de Equipo' },
   { value: 'RECHAZADO_ENTREGADO', title: 'Devuelto s/ Reparación' },
   { value: 'CANCELADO', title: 'Cancelado' },
@@ -56,10 +61,13 @@ const claimStatusFilterOptions = [
 const claimStatusBadge = st => ({
   RECIBIDO: { text: 'Recibido', color: 'info' },
   EN_DIAGNOSTICO: { text: 'En Diagnóstico', color: 'primary' },
+  ESPERA_APROBACION: { text: 'Espera Aprobación', color: 'warning' },
   EN_REPARACION: { text: 'En Reparación', color: 'deep-purple' },
   ESPERA_REPUESTO: { text: 'Espera Repuesto', color: 'warning' },
   LISTO_PARA_ENTREGA: { text: 'Listo p/ Entrega', color: 'success' },
   ENTREGADO_REPARADO: { text: 'Entregado Reparado', color: 'success' },
+  ENTREGADO_CON_COSTO: { text: 'Reparado c/ Costo', color: 'teal' },
+  APROBADO_UPGRADE: { text: 'Aprobado Upgrade', color: 'primary' },
   CAMBIO_EQUIPO: { text: 'Cambio Equipo', color: 'teal' },
   RECHAZADO_ENTREGADO: { text: 'No Cubierto', color: 'error' },
   CANCELADO: { text: 'Cancelado', color: 'secondary' },
@@ -335,6 +343,9 @@ definePage({
             <VCardText class="pa-3">
               <div class="text-caption">Cerrados este Mes</div>
               <div class="text-h5 font-weight-bold">{{ claimStats.closed_month }}</div>
+              <div v-if="claimStats.service_revenue_month_bob > 0" class="text-caption text-medium-emphasis">
+                Taller: Bs. {{ Number(claimStats.service_revenue_month_bob).toLocaleString('es-BO', { minimumFractionDigits: 2 }) }}
+              </div>
             </VCardText>
           </VCard>
         </VCol>
@@ -412,9 +423,14 @@ definePage({
             </VChip>
           </template>
           <template #[`item.status`]="{ item }">
-            <VChip size="small" :color="claimStatusBadge(item.status).color" variant="tonal">
-              {{ claimStatusBadge(item.status).text }}
-            </VChip>
+            <div>
+              <VChip size="small" :color="claimStatusBadge(item.status).color" variant="tonal">
+                {{ claimStatusBadge(item.status).text }}
+              </VChip>
+              <div v-if="Number(item.service_cost || 0) !== 0" class="text-caption text-medium-emphasis mt-1">
+                {{ item.currency === 'PEN' ? 'S/' : 'Bs.' }} {{ Number(item.service_cost).toLocaleString('es-BO', { minimumFractionDigits: 2 }) }}
+              </div>
+            </div>
           </template>
           <template #[`item.received_date`]="{ item }">
             <span class="text-caption">{{ formatDateOnly(item.received_date) }}</span>

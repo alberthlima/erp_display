@@ -17,6 +17,7 @@ class SaleReturn extends Model
         'source_type',
         'sale_id',
         'inventory_exit_id',
+        'warranty_claim_id',
         'branch_id',
         'user_id',
         'return_date',
@@ -30,6 +31,7 @@ class SaleReturn extends Model
         'reason',
         'notes',
         'status',
+        'consumed_by_sale_id',
     ];
 
     protected function casts(): array
@@ -48,6 +50,16 @@ class SaleReturn extends Model
     public function inventoryExit(): BelongsTo
     {
         return $this->belongsTo(InventoryExit::class);
+    }
+
+    public function warrantyClaim(): BelongsTo
+    {
+        return $this->belongsTo(WarrantyClaim::class, 'warranty_claim_id');
+    }
+
+    public function consumedBySale(): BelongsTo
+    {
+        return $this->belongsTo(Sale::class, 'consumed_by_sale_id');
     }
 
     public function branch(): BelongsTo

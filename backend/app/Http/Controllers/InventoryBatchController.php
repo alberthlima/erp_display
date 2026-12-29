@@ -5,12 +5,19 @@ namespace App\Http\Controllers;
 use App\Models\InventoryBatch;
 use App\Models\InventoryUnit;
 use App\Models\Product;
+use App\Models\StockMovement;
 use App\Services\BatchExcelImportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InventoryBatchController extends Controller
 {
@@ -402,6 +409,466 @@ class InventoryBatchController extends Controller
             'message' => "Lote {$result['batch']->code} listo: se importaron {$result['created']} equipos.",
             'data' => $result,
         ], ! empty($data['batch_id']) ? 200 : 201);
+    }
+
+    /**
+     * Exporta un Excel (.xlsx) completo del lote con 3 hojas:
+     * DETALLE_LOTE (unidad por unidad + trabajo de testers + referencia Excel),
+     * RESUMEN_AVANCE (KPIs, estados, CAT, avance por tester y sucursal actual),
+     * DIFERENCIAS_MANIFIESTO (discrepancias de seriales, modelos y reclamos).
+     */
+    public function exportExcel(InventoryBatch $inventory_batch): StreamedResponse
+    {
+        $inventory_batch->load([
+            'branch',
+            'receiver',
+            'units' => fn ($q) => $q->orderBy('id'),
+            'units.product.brand',
+            'units.product.category',
+            'units.variant',
+            'units.branch',
+            'units.tester',
+            'units.approver',
+        ]);
+
+        $units = $inventory_batch->units;
+        $unitIds = $units->pluck('id')->all();
+        $unitMap = $units->keyBy('id');
+
+        $discrepancyTypes = [
+            'CORRECCION_SERIAL_TESTEO',
+            'CORRECCION_MODELO_TESTEO',
+            'CORRECCION_SERIAL',
+            'RECLAMO_TESTEO_SUCURSAL',
+        ];
+
+        $discrepancyMovements = empty($unitIds)
+            ? collect()
+            : StockMovement::query()
+                ->whereIn('inventory_unit_id', $unitIds)
+                ->whereIn('movement_type', $discrepancyTypes)
+                ->with('user:id,name,surname')
+                ->latest('id')
+                ->get();
+
+        $discrepanciesByUnit = $discrepancyMovements->groupBy('inventory_unit_id');
+
+        $spreadsheet = new Spreadsheet();
+
+        // ============================================================
+        // HOJA 1: DETALLE_LOTE
+        // ============================================================
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('DETALLE_LOTE');
+
+        $headers = [
+            'SERIAL_ACTUAL',
+            'SERIAL_EXCEL_ORIGINAL',
+            'SERIAL_TAPA',
+            'SUCURSAL_ACTUAL',
+            'CATEGORIA',
+            'MARCA',
+            'MODELO',
+            'AVANCE_TESTEO',
+            'ESTADO_ACTUAL',
+            'APROBADO_CALIDAD',
+            'CAT',
+            'CPU',
+            'RAM_GB',
+            'DISCO',
+            'VIDEO',
+            'BATERIA_%',
+            'CICLOS_BAT',
+            'DEFECTOS',
+            'TESTER',
+            'FECHA_TESTEO',
+            'DURACION_MIN',
+            'APROBADO_POR',
+            'FECHA_APROBACION',
+            'DIFERENCIAS_MANIFIESTO',
+            'REFERENCIA_EXCEL_INICIAL',
+            'NOTAS_TESTEO',
+        ];
+
+        $sheet->fromArray($headers, null, 'A1');
+        $lastCol = Coordinate::stringFromColumnIndex(count($headers));
+        $sheet->getStyle("A1:{$lastCol}1")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => 10],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1F4E78']],
+            'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getRowDimension(1)->setRowHeight(24);
+
+        $statusColors = [
+            'DISPONIBLE' => 'E2EFDA',
+            'DISPONIBLE_CON_DETALLE' => 'FFF2CC',
+            'EN_ESPERA_REPUESTO' => 'C6EFCE',
+            'EN_TESTEO' => 'FCE4D6',
+            'EN_REPARACION' => 'E1D5E7',
+            'FALLA_SISTEMA' => 'DAE8FC',
+            'EN_GARANTIA' => 'D9E1F2',
+            'PARA_REPUESTO' => 'F8CBAD',
+            'USADO_POR_GARANTIA' => 'D9E1F2',
+            'SIN_SOLUCION' => 'FFC7CE',
+            'EN_TRANSITO' => 'E4DFEC',
+            'USO_INTERNO' => 'EDEDED',
+            'VENDIDO' => 'D9D9D9',
+        ];
+
+        $byStatus = [];
+        $byGrade = [];
+        $byBranch = [];
+        $byTester = [];
+        $testedCount = 0;
+        $approvedCount = 0;
+
+        $rowNum = 2;
+        foreach ($units as $unit) {
+            $isTested = $unit->status !== 'EN_TESTEO';
+            if ($isTested) {
+                $testedCount++;
+            }
+            if ($unit->is_approved) {
+                $approvedCount++;
+            }
+
+            $product = $unit->product;
+            $variant = $unit->variant;
+            $diskText = trim(($variant?->storage_capacity ?? '').' '.($variant?->storage_type ?? ''));
+            $testerName = trim(($unit->tester?->name ?? '').' '.($unit->tester?->surname ?? ''));
+            $approverName = trim(($unit->approver?->name ?? '').' '.($unit->approver?->surname ?? ''));
+            $defectsText = is_array($unit->defects) ? implode(', ', array_filter($unit->defects)) : '';
+
+            // Separar referencia inicial del Excel ("Ref. Excel: ...") de las notas del tester
+            [$excelRef, $testerNotes] = $this->splitExcelReferenceAndNotes($unit->details);
+
+            $unitDiffs = ($discrepanciesByUnit->get($unit->id) ?? collect())
+                ->map(fn ($m) => '['.$this->discrepancyTypeLabel($m->movement_type).'] '.($m->notes ?? ''))
+                ->implode(' | ');
+
+            $durationMin = $unit->testing_duration_seconds !== null
+                ? round($unit->testing_duration_seconds / 60, 1)
+                : '';
+
+            $sheet->fromArray([
+                $unit->serial,
+                $unit->serial_alias ?? '',
+                $unit->serial_tapa ?? '',
+                $unit->branch?->name ?? 'Sin Sucursal',
+                $product?->category?->name ?? '',
+                $product?->brand?->name ?? '',
+                $product?->model_name ?? '',
+                $isTested ? 'TESTEADO' : 'PENDIENTE',
+                $unit->status,
+                $unit->is_approved ? 'SI' : 'NO',
+                $unit->condition_grade ?? '',
+                $variant?->cpu ?? '',
+                $variant?->ram_gb ?? '',
+                $diskText,
+                $variant?->gpu ?? '',
+                $unit->battery_health ?? '',
+                $unit->battery_cycles ?? '',
+                $defectsText,
+                $testerName,
+                $unit->tested_at?->format('Y-m-d H:i') ?? '',
+                $durationMin,
+                $approverName,
+                $unit->approved_at?->format('Y-m-d H:i') ?? '',
+                $unitDiffs,
+                $excelRef,
+                $testerNotes,
+            ], null, "A{$rowNum}");
+
+            // Colorear avance y estado
+            $sheet->getStyle("H{$rowNum}")->applyFromArray([
+                'fill' => [
+                    'fillType' => Fill::FILL_SOLID,
+                    'startColor' => ['rgb' => $isTested ? 'E2EFDA' : 'FCE4D6'],
+                ],
+            ]);
+            if (isset($statusColors[$unit->status])) {
+                $sheet->getStyle("I{$rowNum}")->applyFromArray([
+                    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $statusColors[$unit->status]]],
+                ]);
+            }
+            if ($unitDiffs !== '') {
+                $sheet->getStyle("X{$rowNum}")->applyFromArray([
+                    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFF2CC']],
+                ]);
+            }
+
+            // Acumular métricas para hoja RESUMEN_AVANCE
+            $byStatus[$unit->status] = ($byStatus[$unit->status] ?? 0) + 1;
+            $gradeKey = $unit->condition_grade ? 'CAT '.$unit->condition_grade : 'Sin CAT';
+            $byGrade[$gradeKey] = ($byGrade[$gradeKey] ?? 0) + 1;
+            $branchKey = $unit->branch?->name ?? 'Sin Sucursal';
+            $byBranch[$branchKey] = ($byBranch[$branchKey] ?? 0) + 1;
+
+            if ($testerName !== '') {
+                if (! isset($byTester[$testerName])) {
+                    $byTester[$testerName] = [
+                        'total' => 0,
+                        'disponibles' => 0,
+                        'taller_falla' => 0,
+                        'aprobados' => 0,
+                        'dur_sum' => 0,
+                        'dur_count' => 0,
+                    ];
+                }
+                $byTester[$testerName]['total']++;
+                if (in_array($unit->status, ['DISPONIBLE', 'DISPONIBLE_CON_DETALLE', 'VENDIDO', 'EN_TRANSITO'], true)) {
+                    $byTester[$testerName]['disponibles']++;
+                } elseif ($unit->status !== 'EN_TESTEO') {
+                    $byTester[$testerName]['taller_falla']++;
+                }
+                if ($unit->is_approved) {
+                    $byTester[$testerName]['aprobados']++;
+                }
+                if ($unit->testing_duration_seconds !== null && $unit->testing_duration_seconds > 0) {
+                    $byTester[$testerName]['dur_sum'] += $unit->testing_duration_seconds;
+                    $byTester[$testerName]['dur_count']++;
+                }
+            }
+
+            $rowNum++;
+        }
+
+        $lastRow = max(2, $rowNum - 1);
+        $sheet->setAutoFilter("A1:{$lastCol}{$lastRow}");
+        $sheet->freezePane('A2');
+
+        foreach ([
+            'A' => 18, 'B' => 22, 'C' => 16, 'D' => 20, 'E' => 16, 'F' => 14,
+            'G' => 24, 'H' => 14, 'I' => 24, 'J' => 16, 'K' => 7,  'L' => 18,
+            'M' => 9,  'N' => 18, 'O' => 20, 'P' => 11, 'Q' => 11, 'R' => 28,
+            'S' => 24, 'T' => 18, 'U' => 13, 'V' => 22, 'W' => 18, 'X' => 38,
+            'Y' => 45, 'Z' => 45,
+        ] as $col => $width) {
+            $sheet->getColumnDimension($col)->setWidth($width);
+        }
+
+        // ============================================================
+        // HOJA 2: RESUMEN_AVANCE
+        // ============================================================
+        $summary = $spreadsheet->createSheet();
+        $summary->setTitle('RESUMEN_AVANCE');
+
+        $totalUnits = $units->count();
+        $expected = $inventory_batch->expected_quantity ?: $totalUnits;
+        $pendingCount = $totalUnits - $testedCount;
+        $progressPct = $totalUnits > 0 ? round(($testedCount / $totalUnits) * 100, 1) : 0.0;
+        $modelDiffCount = $discrepancyMovements->where('movement_type', 'CORRECCION_MODELO_TESTEO')->count();
+        $serialDiffCount = $discrepancyMovements->whereIn('movement_type', ['CORRECCION_SERIAL_TESTEO', 'CORRECCION_SERIAL'])->count();
+        $branchClaimCount = $discrepancyMovements->where('movement_type', 'RECLAMO_TESTEO_SUCURSAL')->count();
+        $receiverName = trim(($inventory_batch->receiver?->name ?? '').' '.($inventory_batch->receiver?->surname ?? '')) ?: '—';
+
+        $summary->setCellValue('A1', "REPORTE DE AVANCE Y CONCILIACIÓN — LOTE {$inventory_batch->code}");
+        $summary->mergeCells('A1:F1');
+        $summary->getStyle('A1:F1')->applyFromArray([
+            'font' => ['bold' => true, 'size' => 13, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1F4E78']],
+            'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $summary->getRowDimension(1)->setRowHeight(28);
+
+        $metaRows = [
+            ['Código de Lote', $inventory_batch->code, 'Estado del Lote', $inventory_batch->status],
+            ['Referencia / Manifiesto', $inventory_batch->supplier ?: 'Sin referencia', 'Almacén de Ingreso', $inventory_batch->branch?->name ?? '—'],
+            ['Fecha de Recepción', $inventory_batch->received_at?->format('Y-m-d H:i') ?? '—', 'Recibido por', $receiverName],
+            ['Esperados (Excel)', $expected, 'Unidades Registradas', $totalUnits],
+            ['Equipos Testeados', $testedCount, 'Pendientes de Testeo', $pendingCount],
+            ['Avance de Testeo (%)', $progressPct.'%', 'Aprobados Calidad', $approvedCount],
+            ['Seriales Corregidos', $serialDiffCount, 'Modelos Corregidos', $modelDiffCount],
+            ['Reclamos Sucursal', $branchClaimCount, 'Fecha de Exportación', now()->format('Y-m-d H:i')],
+        ];
+
+        $r = 3;
+        foreach ($metaRows as $mr) {
+            $summary->fromArray($mr, null, "A{$r}");
+            $summary->getStyle("A{$r}")->getFont()->setBold(true);
+            $summary->getStyle("C{$r}")->getFont()->setBold(true);
+            $r++;
+        }
+
+        // Tabla: Desglose por Estado Actual
+        $r += 1;
+        $summary->fromArray(['ESTADO ACTUAL', 'CANTIDAD', '% DEL LOTE'], null, "A{$r}");
+        $summary->getStyle("A{$r}:C{$r}")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '2F5597']],
+        ]);
+        $r++;
+        arsort($byStatus);
+        foreach ($byStatus as $st => $cnt) {
+            $pct = $totalUnits > 0 ? round(($cnt / $totalUnits) * 100, 1).'%' : '0%';
+            $summary->fromArray([$st, $cnt, $pct], null, "A{$r}");
+            $r++;
+        }
+
+        // Tabla: Productividad / Trabajo por Tester
+        $r += 1;
+        $summary->fromArray([
+            'TESTER',
+            'EQUIPOS TESTEADOS',
+            'DISPONIBLES / OPERATIVOS',
+            'TALLER / REPUESTO / FALLA',
+            'APROBADOS CALIDAD',
+            'TIEMPO PROM. (MIN)',
+        ], null, "A{$r}");
+        $summary->getStyle("A{$r}:F{$r}")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '385723']],
+        ]);
+        $r++;
+        uasort($byTester, fn ($a, $b) => $b['total'] <=> $a['total']);
+        if (empty($byTester)) {
+            $summary->setCellValue("A{$r}", 'Sin testeos registrados aún');
+            $r++;
+        } else {
+            foreach ($byTester as $tName => $tStats) {
+                $avgMin = $tStats['dur_count'] > 0
+                    ? round(($tStats['dur_sum'] / $tStats['dur_count']) / 60, 1)
+                    : '—';
+                $summary->fromArray([
+                    $tName,
+                    $tStats['total'],
+                    $tStats['disponibles'],
+                    $tStats['taller_falla'],
+                    $tStats['aprobados'],
+                    $avgMin,
+                ], null, "A{$r}");
+                $r++;
+            }
+        }
+
+        // Tabla: Condición CAT y Ubicación Actual
+        $r += 1;
+        $summary->fromArray(['CONDICIÓN (CAT)', 'CANTIDAD', '', 'UBICACIÓN ACTUAL', 'CANTIDAD'], null, "A{$r}");
+        $summary->getStyle("A{$r}:B{$r}")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '595959']],
+        ]);
+        $summary->getStyle("D{$r}:E{$r}")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '595959']],
+        ]);
+        $r++;
+        ksort($byGrade);
+        arsort($byBranch);
+        $gradeEntries = array_map(fn ($k, $v) => [$k, $v], array_keys($byGrade), $byGrade);
+        $branchEntries = array_map(fn ($k, $v) => [$k, $v], array_keys($byBranch), $byBranch);
+        $maxSideRows = max(count($gradeEntries), count($branchEntries));
+        for ($i = 0; $i < $maxSideRows; $i++) {
+            if (isset($gradeEntries[$i])) {
+                $summary->fromArray($gradeEntries[$i], null, "A{$r}");
+            }
+            if (isset($branchEntries[$i])) {
+                $summary->fromArray($branchEntries[$i], null, "D{$r}");
+            }
+            $r++;
+        }
+
+        foreach (['A' => 28, 'B' => 24, 'C' => 24, 'D' => 26, 'E' => 20, 'F' => 20] as $col => $width) {
+            $summary->getColumnDimension($col)->setWidth($width);
+        }
+
+        // ============================================================
+        // HOJA 3: DIFERENCIAS_MANIFIESTO
+        // ============================================================
+        $diffSheet = $spreadsheet->createSheet();
+        $diffSheet->setTitle('DIFERENCIAS_MANIFIESTO');
+
+        $diffHeaders = [
+            'TIPO_DIFERENCIA',
+            'SERIAL_ACTUAL',
+            'SERIAL_ORIGINAL_EXCEL',
+            'MODELO_ACTUAL',
+            'DETALLE_DEL_CAMBIO',
+            'RESPONSABLE_TESTER',
+            'FECHA',
+        ];
+        $diffSheet->fromArray($diffHeaders, null, 'A1');
+        $diffSheet->getStyle('A1:G1')->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => 10],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'C00000']],
+            'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $diffSheet->getRowDimension(1)->setRowHeight(24);
+
+        $dr = 2;
+        foreach ($discrepancyMovements as $m) {
+            $u = $unitMap->get($m->inventory_unit_id);
+            $diffSheet->fromArray([
+                $this->discrepancyTypeLabel($m->movement_type),
+                $u?->serial ?? '',
+                $u?->serial_alias ?? '',
+                trim(($u?->product?->brand?->name ?? '').' '.($u?->product?->model_name ?? '')),
+                $m->notes ?? '',
+                trim(($m->user?->name ?? '').' '.($m->user?->surname ?? '')) ?: 'Sistema',
+                $m->created_at?->format('Y-m-d H:i') ?? '',
+            ], null, "A{$dr}");
+            $dr++;
+        }
+        if ($dr === 2) {
+            $diffSheet->setCellValue('A2', 'No se registraron diferencias respecto al manifiesto inicial.');
+        }
+
+        $diffSheet->freezePane('A2');
+        foreach (['A' => 24, 'B' => 18, 'C' => 22, 'D' => 26, 'E' => 52, 'F' => 24, 'G' => 18] as $col => $width) {
+            $diffSheet->getColumnDimension($col)->setWidth($width);
+        }
+
+        $spreadsheet->setActiveSheetIndex(0);
+
+        $safeCode = preg_replace('/[^A-Za-z0-9_-]+/', '_', $inventory_batch->code) ?: 'lote';
+        $filename = "lote_{$safeCode}_".now()->format('Y-m-d').'.xlsx';
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            $writer = new Xlsx($spreadsheet);
+            $writer->save('php://output');
+        }, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    /**
+     * Separa la línea "Ref. Excel: ..." cargada inicialmente del resto de notas agregadas en testeo.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function splitExcelReferenceAndNotes(?string $details): array
+    {
+        if (! $details) {
+            return ['', ''];
+        }
+
+        $lines = preg_split('/\r\n|\r|\n/', trim($details)) ?: [];
+        $excelLines = [];
+        $noteLines = [];
+
+        foreach ($lines as $line) {
+            if (stripos(ltrim($line), 'Ref. Excel:') === 0) {
+                $excelLines[] = trim($line);
+            } else {
+                $noteLines[] = $line;
+            }
+        }
+
+        return [
+            implode(' | ', $excelLines),
+            trim(implode("\n", $noteLines)),
+        ];
+    }
+
+    private function discrepancyTypeLabel(string $movementType): string
+    {
+        return match ($movementType) {
+            'CORRECCION_SERIAL_TESTEO' => 'Serial corregido en testeo',
+            'CORRECCION_SERIAL' => 'Serial corregido (auditado)',
+            'CORRECCION_MODELO_TESTEO' => 'Modelo corregido en testeo',
+            'RECLAMO_TESTEO_SUCURSAL' => 'Reclamo desde sucursal',
+            default => $movementType,
+        };
     }
 
     /**

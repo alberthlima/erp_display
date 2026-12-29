@@ -56,6 +56,16 @@ const availableUnits = computed(() => {
   return branchUnits.value.filter(u => !terminalStatuses.includes(u.status))
 })
 
+const selectedBranch = computed(() =>
+  props.branches.find(b => b.id === branchId.value) || null,
+)
+const activeCurrency = computed(() =>
+  String(selectedBranch.value?.currency || 'BOB').toUpperCase(),
+)
+const currencySymbol = computed(() =>
+  activeCurrency.value === 'PEN' ? 'S/' : 'Bs.',
+)
+
 // Opciones enriquecidas para buscador inteligente (filtra por serial, modelo o marca y excluye ya agregados)
 const selectableUnits = computed(() => {
   const selectedIds = new Set(selectedUnits.value.map(u => u.id))
@@ -67,7 +77,7 @@ const selectableUnits = computed(() => {
       const brand = u.product?.brand?.name ? ` (${u.product.brand.name})` : ''
       const grade = u.condition_grade ? ` • CAT ${u.condition_grade}` : ''
       const cpu = u.variant?.cpu ? ` • ${u.variant.cpu}` : ''
-      const price = u.price ? ` • ${Number(u.price).toLocaleString('es-BO')} Bs.` : ''
+      const price = u.price ? ` • ${currencySymbol.value} ${Number(u.price).toLocaleString('es-BO')}` : ''
 
       return {
         ...u,
@@ -383,14 +393,24 @@ const storeExit = async () => {
           <!-- Pistoleo de Seriales -->
           <VCol cols="12">
             <VCard variant="outlined" class="pa-3">
-              <div class="d-flex align-center justify-space-between mb-2">
+              <div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-2">
                 <span class="text-subtitle-2 font-weight-bold d-flex align-center">
                   <VIcon icon="ri-qr-scan-2-line" class="me-1 text-primary" />
                   Pistolear Equipos a Egresar ({{ availableUnits.length }} disponibles en sucursal)
                 </span>
-                <span v-if="type === 'VENTA'" class="text-subtitle-2 font-weight-bold text-primary">
-                  Total Venta: {{ totalSaleAmount.toLocaleString('es-BO') }} Bs.
-                </span>
+                <div v-if="type === 'VENTA'" class="d-flex align-center gap-2">
+                  <VChip
+                    size="x-small"
+                    :color="activeCurrency === 'PEN' ? 'warning' : 'success'"
+                    variant="tonal"
+                    class="font-weight-bold"
+                  >
+                    {{ activeCurrency === 'PEN' ? 'Perú (S/)' : 'Bolivia (Bs.)' }}
+                  </VChip>
+                  <span class="text-subtitle-2 font-weight-bold text-primary">
+                    Total Venta: {{ currencySymbol }} {{ totalSaleAmount.toLocaleString('es-BO') }}
+                  </span>
+                </div>
               </div>
 
               <VTextField
@@ -434,7 +454,7 @@ const storeExit = async () => {
                     <th>Serial</th>
                     <th>Modelo</th>
                     <th>CAT</th>
-                    <th v-if="type === 'VENTA'" style="width: 140px;">Precio (Bs.)</th>
+                    <th v-if="type === 'VENTA'" style="width: 155px;">Precio ({{ currencySymbol }})</th>
                     <th v-if="type === 'VENTA'" style="width: 130px;">Garantía</th>
                     <th style="width: 50px;"></th>
                   </tr>
@@ -448,6 +468,7 @@ const storeExit = async () => {
                       <VTextField
                         v-model.number="u.sale_price"
                         type="number"
+                        :prefix="currencySymbol"
                         density="compact"
                         hide-details
                       />

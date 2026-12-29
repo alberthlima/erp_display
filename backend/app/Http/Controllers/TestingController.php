@@ -18,7 +18,7 @@ class TestingController extends Controller
     /**
      * Estados terminales: un serial en estos estados no puede volver a testearse.
      */
-    private const RE_TEST_BLOCKED_STATUSES = ['VENDIDO', 'EN_GARANTIA', 'EN_TRANSITO', 'SIN_SOLUCION', 'USO_INTERNO', 'USADO_POR_GARANTIA'];
+    private const RE_TEST_BLOCKED_STATUSES = ['VENDIDO', 'EN_GARANTIA', 'EN_TRANSITO', 'USO_INTERNO', 'USADO_POR_GARANTIA'];
 
     public function __construct(private readonly VariantService $variants)
     {
@@ -163,14 +163,10 @@ class TestingController extends Controller
             $previousGrade = $unit ? $unit->condition_grade : null;
             $previousBranchId = $unit ? $unit->branch_id : null;
 
-            if ($unit && $previousBranchId && (int) $previousBranchId !== (int) $branchId && $previousStatus === 'EN_TESTEO') {
-                $oldBranch = Branch::find($previousBranchId);
-                $newBranch = Branch::find($branchId);
-                $claimedFromBranch = [
-                    'from_id' => $previousBranchId,
-                    'from_label' => $oldBranch?->code ?? $oldBranch?->name ?? "ID {$previousBranchId}",
-                    'to_label' => $newBranch?->code ?? $newBranch?->name ?? "ID {$branchId}",
-                ];
+            // Un equipo ya existente en inventario SIEMPRE conserva su sucursal/almacén actual durante testeo/retesteo.
+            // Para trasladar equipos entre tiendas y depósitos se utiliza exclusivamente el módulo de Traspasos.
+            if ($unit && $previousBranchId) {
+                $branchId = (int) $previousBranchId;
             }
 
             $unit?->loadMissing('variant');

@@ -7,6 +7,7 @@ definePage({
   },
 })
 
+const route = useRoute()
 const toast = useMaterializeToast()
 const { hasPermission } = usePermissions()
 
@@ -48,6 +49,9 @@ const activeTab = ref('pos')
 // Dependencias
 const branches = ref([])
 const categories = ref([])
+const sellersList = ref([])
+const availableCreditNotes = ref([])
+const selectedCreditNoteId = ref(null)
 const selectedBranchId = ref(null)
 const currentBranchInfo = ref(null)
 
@@ -69,6 +73,7 @@ const isSubmittingSale = ref(false)
 // Formulario de cobro
 const checkoutForm = ref({
   sale_date: getTodayLocalDate(),
+  seller_id: null,
   customer_name: '',
   customer_document: '',
   customer_phone: '',
@@ -104,6 +109,8 @@ const stats = ref({
   today_units: 0,
   today_total_bob: 0,
   today_total_pen: 0,
+  today_credit_note_bob: 0,
+  today_credit_note_pen: 0,
   today_refund_bob: 0,
   today_refund_pen: 0,
   today_net_bob: 0,
@@ -113,6 +120,7 @@ const stats = ref({
     QR: { bob: 0, pen: 0 },
     TRANSFERENCIA: { bob: 0, pen: 0 },
     TARJETA: { bob: 0, pen: 0 },
+    NOTA_CREDITO: { bob: 0, pen: 0 },
   },
   month_count: 0,
   month_total_bob: 0,
@@ -181,6 +189,7 @@ const paymentLabel = method => {
     TRANSFERENCIA: 'Transferencia',
     TARJETA: 'Tarjeta',
     MIXTO: 'Mixto',
+    NOTA_CREDITO: 'Nota de Crédito',
   }
   return map[method] || method
 }
@@ -193,6 +202,39 @@ const cartSubtotal = computed(() =>
 const cartDiscount = computed(() => Math.max(0, Number(checkoutForm.value.discount || 0)))
 const cartTotal = computed(() => Math.max(0, cartSubtotal.value - cartDiscount.value))
 
+const selectedCreditNote = computed(() =>
+  availableCreditNotes.value.find(c => c.id === selectedCreditNoteId.value) || null,
+)
+const appliedCreditAmount = computed(() =>
+  selectedCreditNote.value ? Math.min(Number(selectedCreditNote.value.refund_amount || 0), cartTotal.value) : 0,
+)
+const netCashToPay = computed(() =>
+  Math.max(0, Math.round((cartTotal.value - appliedCreditAmount.value) * 100) / 100),
+)
+const creditNoteExcess = computed(() =>
+  selectedCreditNote.value
+    ? Math.max(0, Math.round((Number(selectedCreditNote.value.refund_amount || 0) - cartTotal.value) * 100) / 100)
+    : 0,
+)
+
+const creditNoteOptions = computed(() =>
+  availableCreditNotes.value
+    .filter(c => c.currency === activeCurrency.value)
+    .map(c => ({
+      ...c,
+      label: `${c.code} • ${formatMoney(c.refund_amount, c.currency)} — ${c.customer_name || 'Cliente'}${c.warranty_claim_code ? ` (${c.warranty_claim_code})` : ''}`,
+    })),
+)
+
+watch(selectedCreditNoteId, newId => {
+  const note = availableCreditNotes.value.find(c => c.id === newId)
+  if (!note) return
+  if (!checkoutForm.value.customer_name && note.customer_name) checkoutForm.value.customer_name = note.customer_name
+  if (!checkoutForm.value.customer_document && note.customer_document) checkoutForm.value.customer_document = note.customer_document
+  if (!checkoutForm.value.customer_phone && note.customer_phone) checkoutForm.value.customer_phone = note.customer_phone
+  if (note.original_seller_id) checkoutForm.value.seller_id = note.original_seller_id
+})
+
 // Detecta si se aplicó descuento o se bajó el precio respecto al tarifario (requiere nota de autorización)
 const needsDiscountAuth = computed(() => {
   if (cartDiscount.value > 0) return true
@@ -204,7 +246,7 @@ const mixedBreakdownTotal = computed(() =>
 )
 
 const mixedBreakdownDiff = computed(() =>
-  Math.round((cartTotal.value - mixedBreakdownTotal.value) * 100) / 100,
+  Math.round((netCashToPay.value - mixedBreakdownTotal.value) * 100) / 100,
 )
 
 const addBreakdownRow = () => {
@@ -221,19 +263,35 @@ const removeBreakdownRow = idx => {
 
 watch(() => checkoutForm.value.payment_method, method => {
   if (method === 'MIXTO' && checkoutForm.value.payment_breakdown.length === 0) {
+    const target = netCashToPay.value
     checkoutForm.value.payment_breakdown = [
-      { method: 'EFECTIVO', amount: cartTotal.value > 0 ? Math.floor(cartTotal.value / 2) : 0, reference: '' },
-      { method: 'QR', amount: cartTotal.value > 0 ? Math.ceil(cartTotal.value / 2) : 0, reference: '' },
+      { method: 'EFECTIVO', amount: target > 0 ? Math.floor(target / 2) : 0, reference: '' },
+      { method: 'QR', amount: target > 0 ? Math.ceil(target / 2) : 0, reference: '' },
     ]
   }
 })
 
 // Carga inicial
+const fetchCreditNotes = async () => {
+  try {
+    const res = await $api('/sales/credit-notes', { method: 'GET' })
+    availableCreditNotes.value = Array.isArray(res?.data) ? res.data : []
+    const qCode = typeof route.query?.credit_note === 'string' ? route.query.credit_note.trim().toUpperCase() : ''
+    if (qCode && !selectedCreditNoteId.value) {
+      const match = availableCreditNotes.value.find(c => c.code?.toUpperCase() === qCode)
+      if (match) selectedCreditNoteId.value = match.id
+    }
+  } catch (err) {
+    console.error('Error cargando notas de crédito:', err)
+  }
+}
+
 const loadDependencies = async () => {
   try {
-    const [branchRes, catRes] = await Promise.all([
+    const [branchRes, catRes, sellersRes] = await Promise.all([
       $api('/branches?per_page=100', { method: 'GET' }),
       $api('/categories?per_page=100', { method: 'GET' }),
+      $api('/sales/sellers', { method: 'GET' }),
     ])
 
     const rawBranches = branchRes.data
@@ -246,6 +304,13 @@ const loadDependencies = async () => {
     categories.value = (rawCats && Array.isArray(rawCats.data))
       ? rawCats.data
       : (Array.isArray(rawCats) ? rawCats : [])
+
+    sellersList.value = Array.isArray(sellersRes?.data) ? sellersRes.data : []
+    if (!checkoutForm.value.seller_id && currentUser.value?.id) {
+      checkoutForm.value.seller_id = Number(currentUser.value.id)
+    }
+
+    await fetchCreditNotes()
 
     if (restrictedBranchId.value) {
       selectedBranchId.value = restrictedBranchId.value
@@ -350,8 +415,10 @@ const removeFromCart = id => {
 const clearCart = () => {
   todayDate.value = getTodayLocalDate()
   cart.value = []
+  selectedCreditNoteId.value = null
   checkoutForm.value = {
     sale_date: todayDate.value,
+    seller_id: currentUser.value?.id ? Number(currentUser.value.id) : null,
     customer_name: '',
     customer_document: '',
     customer_phone: '',
@@ -405,29 +472,36 @@ const submitSale = async () => {
     toast.warning('Indica en Observaciones quién autorizó el descuento o ajuste de precio (ej: Autorizado por Gerencia)')
     return
   }
-  if (checkoutForm.value.payment_method === 'MIXTO') {
+  if (checkoutForm.value.payment_method === 'MIXTO' && netCashToPay.value > 0) {
     const validRows = (checkoutForm.value.payment_breakdown || []).filter(r => Number(r.amount || 0) > 0)
     if (validRows.length < 2) {
       toast.warning('En pago mixto debes ingresar al menos 2 métodos con monto mayor a 0')
       return
     }
     if (Math.abs(mixedBreakdownDiff.value) > 0.01) {
-      toast.error(`El desglose de pago mixto debe sumar exactamente ${formatMoney(cartTotal.value)}`)
+      toast.error(`El desglose de pago mixto debe sumar exactamente ${formatMoney(netCashToPay.value)}`)
       return
     }
   }
 
   try {
     isSubmittingSale.value = true
+    const hasCreditNote = Boolean(selectedCreditNote.value)
+    const effectiveMethod = hasCreditNote && netCashToPay.value <= 0.01
+      ? 'NOTA_CREDITO'
+      : checkoutForm.value.payment_method
+
     const payload = {
       branch_id: selectedBranchId.value,
       sale_date: checkoutForm.value.sale_date || todayDate.value,
+      seller_id: checkoutForm.value.seller_id || null,
+      source_return_id: selectedCreditNoteId.value || null,
       customer_name: checkoutForm.value.customer_name.trim() || null,
       customer_document: checkoutForm.value.customer_document.trim() || null,
       customer_phone: checkoutForm.value.customer_phone.trim() || null,
-      payment_method: checkoutForm.value.payment_method,
+      payment_method: effectiveMethod,
       payment_reference: checkoutForm.value.payment_reference.trim() || null,
-      payment_breakdown: checkoutForm.value.payment_method === 'MIXTO'
+      payment_breakdown: effectiveMethod === 'MIXTO'
         ? checkoutForm.value.payment_breakdown
           .filter(r => Number(r.amount || 0) > 0)
           .map(r => ({
@@ -460,6 +534,7 @@ const submitSale = async () => {
       fetchCatalog(1),
       fetchStats(),
       fetchHistory(1),
+      fetchCreditNotes(),
     ])
   } catch (err) {
     toast.error(err?._data?.message || err?.data?.message || 'No se pudo registrar la venta')
@@ -484,6 +559,7 @@ const onSaleCancelled = async () => {
     fetchCatalog(catalogPage.value),
     fetchStats(),
     fetchHistory(historyPage.value),
+    fetchCreditNotes(),
   ])
 }
 
@@ -904,21 +980,58 @@ onMounted(async () => {
 
                 <VDivider class="my-3" />
 
-                <!-- Método de pago -->
-                <div class="text-caption font-weight-bold mb-1">Método de pago</div>
-                <div class="d-flex flex-wrap gap-1 mb-3">
-                  <VChip
-                    v-for="pm in paymentMethods"
-                    :key="pm.value"
-                    :color="checkoutForm.payment_method === pm.value ? pm.color : 'default'"
-                    :variant="checkoutForm.payment_method === pm.value ? 'elevated' : 'tonal'"
-                    size="small"
-                    :prepend-icon="pm.icon"
-                    @click="checkoutForm.payment_method = pm.value"
-                  >
-                    {{ pm.label }}
-                  </VChip>
-                </div>
+                <!-- Nota de Crédito (Upgrade / DEV-XXXX) -->
+                <VAutocomplete
+                  v-if="creditNoteOptions.length > 0"
+                  v-model="selectedCreditNoteId"
+                  :items="creditNoteOptions"
+                  item-title="label"
+                  item-value="id"
+                  label="Aplicar Nota de Crédito (Upgrade)"
+                  prepend-inner-icon="ri-coupon-3-line"
+                  clearable
+                  density="compact"
+                  hide-details
+                  class="mb-2"
+                />
+
+                <!-- Vendedor (Comisión) -->
+                <VSelect
+                  v-if="sellersList.length > 0"
+                  v-model="checkoutForm.seller_id"
+                  :items="sellersList"
+                  item-title="full_name"
+                  item-value="id"
+                  label="Vendedor (Comisión)"
+                  prepend-inner-icon="ri-user-star-line"
+                  density="compact"
+                  hide-details
+                  class="mb-2"
+                />
+
+                <!-- Método de pago (si queda diferencia > 0) -->
+                <template v-if="netCashToPay > 0">
+                  <div class="text-caption font-weight-bold mb-1">
+                    {{ selectedCreditNote ? 'Método de pago (Diferencia)' : 'Método de pago' }}
+                  </div>
+                  <div class="d-flex flex-wrap gap-1 mb-3">
+                    <VChip
+                      v-for="pm in paymentMethods"
+                      :key="pm.value"
+                      :color="checkoutForm.payment_method === pm.value ? pm.color : 'default'"
+                      :variant="checkoutForm.payment_method === pm.value ? 'elevated' : 'tonal'"
+                      size="small"
+                      :prepend-icon="pm.icon"
+                      @click="checkoutForm.payment_method = pm.value"
+                    >
+                      {{ pm.label }}
+                    </VChip>
+                  </div>
+                </template>
+                <VAlert v-else-if="selectedCreditNote" type="success" variant="tonal" density="compact" class="mb-2">
+                  Cubierto 100% por Nota de Crédito {{ selectedCreditNote.code }} ({{ currencySymbol }} 0 en caja).
+                  <span v-if="creditNoteExcess > 0"> Saldo a favor del cliente: <strong>{{ formatMoney(creditNoteExcess) }}</strong>.</span>
+                </VAlert>
 
                 <VTextField
                   v-if="checkoutForm.payment_method !== 'EFECTIVO' && checkoutForm.payment_method !== 'MIXTO'"
@@ -1043,9 +1156,13 @@ onMounted(async () => {
                     <span>Descuento</span>
                     <span>-{{ formatMoney(cartDiscount) }}</span>
                   </div>
+                  <div v-if="selectedCreditNote" class="d-flex justify-space-between text-caption text-primary mb-1">
+                    <span>Nota de Crédito ({{ selectedCreditNote.code }})</span>
+                    <span>-{{ formatMoney(appliedCreditAmount) }}</span>
+                  </div>
                   <div class="d-flex justify-space-between text-subtitle-1 font-weight-bold">
-                    <span>TOTAL</span>
-                    <span class="text-success">{{ formatMoney(cartTotal) }}</span>
+                    <span>{{ selectedCreditNote ? 'DIFERENCIA A COBRAR' : 'TOTAL' }}</span>
+                    <span class="text-success">{{ formatMoney(netCashToPay) }}</span>
                   </div>
                 </VSheet>
 
@@ -1149,10 +1266,13 @@ onMounted(async () => {
             </VCol>
           </VRow>
           <div
-            v-if="(activeCurrency === 'PEN' ? stats.today_refund_pen : stats.today_refund_bob) > 0"
+            v-if="(activeCurrency === 'PEN' ? stats.today_refund_pen : stats.today_refund_bob) > 0 || (activeCurrency === 'PEN' ? stats.today_credit_note_pen : stats.today_credit_note_bob) > 0"
             class="d-flex flex-wrap align-center justify-space-between gap-2 mt-2 pt-2 border-t text-caption"
           >
-            <span class="text-error font-weight-bold">
+            <span v-if="(activeCurrency === 'PEN' ? stats.today_credit_note_pen : stats.today_credit_note_bob) > 0" class="text-primary font-weight-bold">
+              Canje Nota de Crédito: {{ formatMoney(activeCurrency === 'PEN' ? stats.today_credit_note_pen : stats.today_credit_note_bob) }}
+            </span>
+            <span v-if="(activeCurrency === 'PEN' ? stats.today_refund_pen : stats.today_refund_bob) > 0" class="text-error font-weight-bold">
               Devoluciones hoy: -{{ formatMoney(activeCurrency === 'PEN' ? stats.today_refund_pen : stats.today_refund_bob) }}
             </span>
             <span class="text-success font-weight-bold">
@@ -1269,7 +1389,9 @@ onMounted(async () => {
                 </div>
                 <div class="text-caption text-medium-emphasis">
                   {{ formatSaleDate(sale.sale_date, sale.created_at) }}
-                  <span v-if="sale.user"> • Vendedor: {{ sale.user.name }}</span>
+                  <span v-if="sale.seller"> • Vendedor: {{ sale.seller.name }}</span>
+                  <span v-else-if="sale.user"> • Vendedor: {{ sale.user.name }}</span>
+                  <span v-if="sale.source_return"> • NC: {{ sale.source_return.code }}</span>
                 </div>
               </div>
 
@@ -1388,21 +1510,56 @@ onMounted(async () => {
             </VSheet>
           </div>
 
+          <!-- Nota de Crédito (Móvil) -->
+          <VAutocomplete
+            v-if="creditNoteOptions.length > 0"
+            v-model="selectedCreditNoteId"
+            :items="creditNoteOptions"
+            item-title="label"
+            item-value="id"
+            label="Aplicar Nota de Crédito (Upgrade)"
+            prepend-inner-icon="ri-coupon-3-line"
+            clearable
+            density="comfortable"
+            class="mb-2"
+          />
+
+          <!-- Vendedor Comisión (Móvil) -->
+          <VSelect
+            v-if="sellersList.length > 0"
+            v-model="checkoutForm.seller_id"
+            :items="sellersList"
+            item-title="full_name"
+            item-value="id"
+            label="Vendedor (Comisión)"
+            prepend-inner-icon="ri-user-star-line"
+            density="comfortable"
+            class="mb-2"
+          />
+
           <!-- Método de pago -->
-          <div class="text-subtitle-2 font-weight-bold mb-2">Método de pago</div>
-          <div class="d-flex flex-wrap gap-2 mb-3">
-            <VChip
-              v-for="pm in paymentMethods"
-              :key="pm.value"
-              :color="checkoutForm.payment_method === pm.value ? pm.color : 'default'"
-              :variant="checkoutForm.payment_method === pm.value ? 'elevated' : 'tonal'"
-              size="large"
-              :prepend-icon="pm.icon"
-              @click="checkoutForm.payment_method = pm.value"
-            >
-              {{ pm.label }}
-            </VChip>
-          </div>
+          <template v-if="netCashToPay > 0">
+            <div class="text-subtitle-2 font-weight-bold mb-2">
+              {{ selectedCreditNote ? 'Método de pago (Diferencia)' : 'Método de pago' }}
+            </div>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+              <VChip
+                v-for="pm in paymentMethods"
+                :key="pm.value"
+                :color="checkoutForm.payment_method === pm.value ? pm.color : 'default'"
+                :variant="checkoutForm.payment_method === pm.value ? 'elevated' : 'tonal'"
+                size="large"
+                :prepend-icon="pm.icon"
+                @click="checkoutForm.payment_method = pm.value"
+              >
+                {{ pm.label }}
+              </VChip>
+            </div>
+          </template>
+          <VAlert v-else-if="selectedCreditNote" type="success" variant="tonal" density="compact" class="mb-3">
+            Cubierto 100% por Nota de Crédito {{ selectedCreditNote.code }}.
+            <span v-if="creditNoteExcess > 0"> Saldo a favor: <strong>{{ formatMoney(creditNoteExcess) }}</strong>.</span>
+          </VAlert>
 
           <VTextField
             v-if="checkoutForm.payment_method !== 'EFECTIVO' && checkoutForm.payment_method !== 'MIXTO'"
@@ -1519,10 +1676,14 @@ onMounted(async () => {
               <span>Descuento</span>
               <span>-{{ formatMoney(cartDiscount) }}</span>
             </div>
+            <div v-if="selectedCreditNote" class="d-flex justify-space-between text-body-2 text-primary mb-1">
+              <span>Nota de Crédito ({{ selectedCreditNote.code }})</span>
+              <span>-{{ formatMoney(appliedCreditAmount) }}</span>
+            </div>
             <VDivider class="my-2" />
             <div class="d-flex justify-space-between text-h6 font-weight-bold">
-              <span>TOTAL A COBRAR</span>
-              <span class="text-success">{{ formatMoney(cartTotal) }}</span>
+              <span>{{ selectedCreditNote ? 'DIFERENCIA A COBRAR' : 'TOTAL A COBRAR' }}</span>
+              <span class="text-success">{{ formatMoney(netCashToPay) }}</span>
             </div>
           </VSheet>
         </VCardText>
@@ -1538,7 +1699,7 @@ onMounted(async () => {
             :disabled="cart.length === 0 || !canSell"
             @click="submitSale"
           >
-            Confirmar • {{ formatMoney(cartTotal) }}
+            Confirmar • {{ formatMoney(netCashToPay) }}
           </VBtn>
         </VCardActions>
       </VCard>
