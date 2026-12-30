@@ -22,6 +22,7 @@ declare module 'vue-router/auto-routes' {
     '$error': RouteRecordInfo<'$error', '/:error(.*)', { error: ParamValue<true> }, { error: ParamValue<false> }>,
     'almacenes': RouteRecordInfo<'almacenes', '/almacenes', Record<never, never>, Record<never, never>>,
     'categorias': RouteRecordInfo<'categorias', '/categorias', Record<never, never>, Record<never, never>>,
+    'clientes': RouteRecordInfo<'clientes', '/clientes', Record<never, never>, Record<never, never>>,
     'correcciones': RouteRecordInfo<'correcciones', '/correcciones', Record<never, never>, Record<never, never>>,
     'dashboard': RouteRecordInfo<'dashboard', '/dashboard', Record<never, never>, Record<never, never>>,
     'devoluciones': RouteRecordInfo<'devoluciones', '/devoluciones', Record<never, never>, Record<never, never>>,

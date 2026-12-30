@@ -438,6 +438,27 @@
               <td class="kv-label">Ciudad / Sucursal:</td>
               <td class="kv-val">{{ $sale->branch?->city ?: ($sale->branch?->name ?? '—') }}</td>
             </tr>
+            @if($sale->requires_invoice)
+              <tr>
+                <td colspan="2" style="padding-top: 5px; border-top: 1px dashed #cbd5e1;">
+                  <span style="font-size: 7.8px; font-weight: bold; color: #00a0f0; text-transform: uppercase; letter-spacing: 0.5px;">Datos de Facturación</span>
+                </td>
+              </tr>
+              <tr>
+                <td class="kv-label">{{ $currencyCode === 'PEN' ? 'RUC:' : 'NIT / CI Factura:' }}</td>
+                <td class="kv-val">{{ $sale->invoice_tax_id ?: '—' }}</td>
+              </tr>
+              <tr>
+                <td class="kv-label">Razón Social:</td>
+                <td class="kv-val">{{ $sale->invoice_business_name ?: '—' }}</td>
+              </tr>
+              @if($sale->invoice_email)
+                <tr>
+                  <td class="kv-label">Correo Factura:</td>
+                  <td class="kv-val">{{ $sale->invoice_email }}</td>
+                </tr>
+              @endif
+            @endif
           </table>
         </div>
       </td>

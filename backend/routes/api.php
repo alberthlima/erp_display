@@ -5,6 +5,7 @@ use App\Http\Controllers\BranchController;
 use App\Http\Controllers\BrandController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CorrectionRequestController;
+use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\InventoryBatchController;
 use App\Http\Controllers\InventoryExitController;
@@ -62,7 +63,7 @@ Route::middleware('auth:api')->group(function () {
     Route::delete('user/{id}', [UserController::class, 'destroy'])->middleware('permission:eliminar_usuario,api');
 
     // Marcas
-    Route::get('brands', [BrandController::class, 'index'])->middleware('permission:listar_marca,api');
+    Route::get('brands', [BrandController::class, 'index'])->middleware('permission:listar_marca|listar_ficha_tecnica|listar_inventario|listar_ventas|listar_testing|listar_garantias,api');
     Route::post('brands', [BrandController::class, 'store'])->middleware('permission:registrar_marca,api');
     Route::get('brands/{brand}', [BrandController::class, 'show'])->middleware('permission:listar_marca,api');
     Route::post('brands/{brand}', [BrandController::class, 'update'])->middleware('permission:editar_marca,api');
@@ -78,7 +79,7 @@ Route::middleware('auth:api')->group(function () {
     Route::delete('branches/{branch}', [BranchController::class, 'destroy'])->middleware('permission:eliminar_sucursal|eliminar_almacen,api');
 
     // Categorias / tipos de producto
-    Route::get('categories', [CategoryController::class, 'index'])->middleware('permission:listar_categoria,api');
+    Route::get('categories', [CategoryController::class, 'index'])->middleware('permission:listar_categoria|listar_ficha_tecnica|listar_inventario|listar_ventas|listar_testing|listar_garantias,api');
     Route::post('categories', [CategoryController::class, 'store'])->middleware('permission:registrar_categoria,api');
     Route::get('categories/{category}', [CategoryController::class, 'show'])->middleware('permission:listar_categoria,api');
     Route::post('categories/{category}', [CategoryController::class, 'update'])->middleware('permission:editar_categoria,api');
@@ -175,6 +176,13 @@ Route::middleware('auth:api')->group(function () {
     Route::post('inventory-exits/{inventory_exit}/cancel', [InventoryExitController::class, 'cancel'])->middleware('permission:registrar_salidas,api');
 
     // Modulo de Ventas / POS Movil
+    Route::get('customers/lookup', [CustomerController::class, 'lookup'])->middleware('permission:listar_clientes|listar_ventas|registrar_ventas,api');
+    Route::get('customers', [CustomerController::class, 'index'])->middleware('permission:listar_clientes,api');
+    Route::post('customers', [CustomerController::class, 'store'])->middleware('permission:registrar_clientes,api');
+    Route::get('customers/{customer}', [CustomerController::class, 'show'])->middleware('permission:listar_clientes,api');
+    Route::match(['put', 'patch'], 'customers/{customer}', [CustomerController::class, 'update'])->middleware('permission:editar_clientes,api');
+    Route::delete('customers/{customer}', [CustomerController::class, 'destroy'])->middleware('permission:eliminar_clientes,api');
+
     Route::get('sales/catalog', [SaleController::class, 'catalog'])->middleware('permission:listar_ventas,api');
     Route::get('sales/stats', [SaleController::class, 'stats'])->middleware('permission:listar_ventas,api');
     Route::get('sales/sellers', [SaleController::class, 'sellers'])->middleware('permission:listar_ventas,api');

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Branch;
+use App\Models\Customer;
 use App\Models\InventoryUnit;
 use App\Models\Sale;
 use App\Models\SaleItem;
@@ -452,6 +453,7 @@ class SaleController extends Controller
                 'seller:id,name,surname,email',
                 'sourceReturn:id,code,refund_amount,currency',
                 'warrantyClaim:id,code',
+                'customer:id,document_type,document_number,document_complement,document_extension,full_name,phone,requires_invoice,tax_id,business_name',
                 'items.inventoryUnit.product.brand',
                 'items.inventoryUnit.variant',
             ])
@@ -491,9 +493,18 @@ class SaleController extends Controller
             'sale_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'seller_id' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
             'source_return_id' => ['sometimes', 'nullable', 'integer', 'exists:sale_returns,id'],
+            'customer_id' => ['sometimes', 'nullable', 'integer', 'exists:customers,id'],
             'customer_name' => ['sometimes', 'nullable', 'string', 'max:150'],
             'customer_document' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'customer_document_type' => ['sometimes', 'nullable', 'string', 'in:CI,NIT,DNI,RUC,PASAPORTE,CEX'],
+            'customer_document_complement' => ['sometimes', 'nullable', 'string', 'max:10'],
+            'customer_document_extension' => ['sometimes', 'nullable', 'string', 'in:LP,CB,SC,OR,PT,TJ,CH,BE,PD'],
             'customer_phone' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'customer_email' => ['sometimes', 'nullable', 'email', 'max:150'],
+            'requires_invoice' => ['sometimes', 'boolean'],
+            'invoice_tax_id' => ['required_if:requires_invoice,true,1', 'nullable', 'string', 'max:40'],
+            'invoice_business_name' => ['required_if:requires_invoice,true,1', 'nullable', 'string', 'max:180'],
+            'invoice_email' => ['sometimes', 'nullable', 'email', 'max:150'],
             'payment_method' => ['required', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO,NOTA_CREDITO'],
             'payment_reference' => ['sometimes', 'nullable', 'string', 'max:120'],
             'payment_breakdown' => ['sometimes', 'nullable', 'array'],
@@ -587,6 +598,123 @@ class SaleController extends Controller
                 ], $data['payment_breakdown']));
             }
 
+            // Resolución, sincronización o auto-registro transparente de Cliente + snapshot de facturación
+            $requiresInvoice = (bool) ($data['requires_invoice'] ?? false);
+            $invoiceTaxId = isset($data['invoice_tax_id']) && trim((string) $data['invoice_tax_id']) !== '' ? trim((string) $data['invoice_tax_id']) : null;
+            $invoiceBusinessName = isset($data['invoice_business_name']) && trim((string) $data['invoice_business_name']) !== '' ? trim((string) $data['invoice_business_name']) : null;
+            $invoiceEmail = isset($data['invoice_email']) && trim((string) $data['invoice_email']) !== '' ? trim((string) $data['invoice_email']) : null;
+
+            $rawName = isset($data['customer_name']) && trim((string) $data['customer_name']) !== ''
+                ? trim((string) $data['customer_name'])
+                : ($sourceReturn?->customer_name ?: null);
+            $rawDoc = isset($data['customer_document']) && trim((string) $data['customer_document']) !== ''
+                ? trim((string) $data['customer_document'])
+                : ($sourceReturn?->customer_document ?: null);
+            $rawPhone = isset($data['customer_phone']) && trim((string) $data['customer_phone']) !== ''
+                ? trim((string) $data['customer_phone'])
+                : ($sourceReturn?->customer_phone ?: null);
+            $rawEmail = isset($data['customer_email']) && trim((string) $data['customer_email']) !== ''
+                ? trim((string) $data['customer_email'])
+                : null;
+
+            $normDoc = Customer::normalizeDocumentNumber($rawDoc);
+            $normComp = Customer::normalizeComplement($data['customer_document_complement'] ?? null);
+            $normExt = Customer::normalizeExtension($data['customer_document_extension'] ?? null);
+
+            $customer = null;
+            if (! empty($data['customer_id'])) {
+                $customer = Customer::find($data['customer_id']);
+                if ($customer) {
+                    $customerUpdates = [];
+                    if ($rawPhone && $rawPhone !== $customer->phone) {
+                        $customerUpdates['phone'] = $rawPhone;
+                    }
+                    if ($rawEmail && $rawEmail !== $customer->email) {
+                        $customerUpdates['email'] = $rawEmail;
+                    }
+                    if ($normComp && ! $customer->document_complement) {
+                        $customerUpdates['document_complement'] = $normComp;
+                    }
+                    if ($normExt && ! $customer->document_extension) {
+                        $customerUpdates['document_extension'] = $normExt;
+                    }
+                    if ($requiresInvoice) {
+                        $customerUpdates['requires_invoice'] = true;
+                        if ($invoiceTaxId) {
+                            $customerUpdates['tax_id'] = $invoiceTaxId;
+                        }
+                        if ($invoiceBusinessName) {
+                            $customerUpdates['business_name'] = $invoiceBusinessName;
+                        }
+                        if ($invoiceEmail) {
+                            $customerUpdates['tax_email'] = $invoiceEmail;
+                        }
+                    }
+                    if (! empty($customerUpdates)) {
+                        $customer->update($customerUpdates);
+                    }
+                }
+            } elseif ($normDoc !== '') {
+                $customer = Customer::query()
+                    ->whereRaw('LOWER(document_number) = ?', [strtolower($normDoc)])
+                    ->whereRaw("COALESCE(LOWER(document_complement), '') = ?", [strtolower((string) ($normComp ?? ''))])
+                    ->first();
+
+                if ($customer) {
+                    $customerUpdates = [];
+                    if ($rawPhone && ! $customer->phone) {
+                        $customerUpdates['phone'] = $rawPhone;
+                    }
+                    if ($rawEmail && ! $customer->email) {
+                        $customerUpdates['email'] = $rawEmail;
+                    }
+                    if ($requiresInvoice) {
+                        $customerUpdates['requires_invoice'] = true;
+                        if ($invoiceTaxId) {
+                            $customerUpdates['tax_id'] = $invoiceTaxId;
+                        }
+                        if ($invoiceBusinessName) {
+                            $customerUpdates['business_name'] = $invoiceBusinessName;
+                        }
+                        if ($invoiceEmail) {
+                            $customerUpdates['tax_email'] = $invoiceEmail;
+                        }
+                    }
+                    if (! empty($customerUpdates)) {
+                        $customer->update($customerUpdates);
+                    }
+                } elseif ($rawName) {
+                    $customer = Customer::create([
+                        'document_type' => strtoupper((string) ($data['customer_document_type'] ?? ($currency === 'PEN' ? 'DNI' : 'CI'))),
+                        'document_number' => $normDoc,
+                        'document_complement' => $normComp,
+                        'document_extension' => $normExt,
+                        'full_name' => $rawName,
+                        'phone' => $rawPhone,
+                        'email' => $rawEmail,
+                        'country' => $currency === 'PEN' ? 'PE' : 'BO',
+                        'city' => $branch->city,
+                        'customer_type' => 'PERSONA',
+                        'requires_invoice' => $requiresInvoice,
+                        'tax_id' => $invoiceTaxId,
+                        'business_name' => $invoiceBusinessName,
+                        'tax_email' => $invoiceEmail,
+                        'is_active' => true,
+                        'created_by' => auth()->id(),
+                    ]);
+                }
+            }
+
+            $snapshotName = $rawName ?: $customer?->full_name;
+            $snapshotPhone = $rawPhone ?: $customer?->phone;
+            if ($normDoc !== '') {
+                $snapshotDoc = $normDoc
+                    . ($normComp ? "-{$normComp}" : '')
+                    . ($normExt ? " {$normExt}" : '');
+            } else {
+                $snapshotDoc = $customer?->formatted_document ?: $rawDoc;
+            }
+
             $sale = Sale::create([
                 'code' => $code,
                 'branch_id' => $branch->id,
@@ -594,11 +722,16 @@ class SaleController extends Controller
                 'seller_id' => $sellerId,
                 'source_return_id' => $sourceReturn?->id,
                 'warranty_claim_id' => $warrantyClaimId,
+                'customer_id' => $customer?->id,
                 'sale_date' => $saleDate,
                 'currency' => $currency,
-                'customer_name' => $data['customer_name'] ?? $sourceReturn?->customer_name,
-                'customer_document' => $data['customer_document'] ?? $sourceReturn?->customer_document,
-                'customer_phone' => $data['customer_phone'] ?? $sourceReturn?->customer_phone,
+                'customer_name' => $snapshotName,
+                'customer_document' => $snapshotDoc,
+                'customer_phone' => $snapshotPhone,
+                'requires_invoice' => $requiresInvoice,
+                'invoice_tax_id' => $requiresInvoice ? $invoiceTaxId : null,
+                'invoice_business_name' => $requiresInvoice ? $invoiceBusinessName : null,
+                'invoice_email' => $requiresInvoice ? $invoiceEmail : null,
                 'payment_method' => $data['payment_method'],
                 'payment_reference' => $data['payment_reference'] ?? null,
                 'payment_breakdown' => $paymentBreakdown,
@@ -779,6 +912,7 @@ class SaleController extends Controller
                 'seller:id,name,surname,email',
                 'sourceReturn:id,code,refund_amount,currency',
                 'warrantyClaim:id,code',
+                'customer:id,document_type,document_number,document_complement,document_extension,full_name,phone,requires_invoice,tax_id,business_name',
                 'items.inventoryUnit.product.brand',
                 'items.inventoryUnit.product.category',
                 'items.inventoryUnit.variant',

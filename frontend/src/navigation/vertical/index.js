@@ -11,13 +11,19 @@ export default [
   // ==========================================
   {
     heading: 'Ventas',
-    permissions: ['listar_ventas', 'listar_devoluciones'],
+    permissions: ['listar_ventas', 'listar_clientes', 'listar_devoluciones'],
   },
   {
     title: 'Punto de Venta (POS)',
     to: { name: 'ventas' },
     permission: 'listar_ventas',
     icon: { icon: 'ri-shopping-bag-3-line' },
+  },
+  {
+    title: 'Clientes',
+    to: { name: 'clientes' },
+    permission: 'listar_clientes',
+    icon: { icon: 'ri-contacts-book-2-line' },
   },
   {
     title: 'Devoluciones',

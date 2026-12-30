@@ -214,7 +214,8 @@ const buildWhatsappText = () => {
     `Fecha: ${formatDateOnly(s.sale_date, s.created_at)}`,
     `Sucursal: ${s.branch?.name || '—'}`,
     s.customer_name ? `Cliente: ${s.customer_name}` : null,
-    s.customer_document ? `CI/NIT: ${s.customer_document}` : null,
+    s.customer_document ? `CI/Doc: ${s.customer_document}` : null,
+    s.requires_invoice ? `*Factura:* ${s.currency === 'PEN' ? 'RUC' : 'NIT'} ${s.invoice_tax_id || '—'} • ${s.invoice_business_name || '—'}${s.invoice_email ? ` (${s.invoice_email})` : ''}` : null,
     `Vendedor: ${sellerDisplay.value}`,
     `Pago: ${paymentLabel(s.payment_method)}${s.payment_reference ? ` (${s.payment_reference})` : ''}`,
     ...(Array.isArray(s.payment_breakdown) && s.payment_breakdown.length > 0
@@ -500,7 +501,10 @@ const confirmCancelSale = async () => {
                     {{ sale.customer_name || 'Cliente Mostrador' }}
                   </div>
                   <div v-if="sale.customer_document" class="text-caption text-medium-emphasis">
-                    CI/NIT: {{ sale.customer_document }}
+                    CI/Doc: {{ sale.customer_document }}
+                  </div>
+                  <div v-if="sale.requires_invoice" class="text-caption text-primary font-weight-medium mt-1">
+                    Factura: {{ sale.currency === 'PEN' ? 'RUC' : 'NIT' }} {{ sale.invoice_tax_id }} • {{ sale.invoice_business_name }}
                   </div>
                 </VCol>
                 <VCol cols="6">

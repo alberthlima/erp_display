@@ -105,7 +105,7 @@ const store = async() => {
     branch_id.value = null;
     avatar.value = null;
     previewUrl.value = null;
-    formRef.value?.reset();
+    formRef.value?.resetValidation();
     
     // Cerrar diálogo
     emit('update:isDialogVisible', false);

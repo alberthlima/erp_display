@@ -74,15 +74,82 @@ const isSubmittingSale = ref(false)
 const checkoutForm = ref({
   sale_date: getTodayLocalDate(),
   seller_id: null,
+  customer_id: null,
   customer_name: '',
   customer_document: '',
+  customer_document_complement: '',
+  customer_document_extension: null,
   customer_phone: '',
+  customer_email: '',
+  requires_invoice: false,
+  invoice_tax_id: '',
+  invoice_business_name: '',
+  invoice_email: '',
   payment_method: 'EFECTIVO',
   payment_reference: '',
   payment_breakdown: [],
   discount: 0,
   notes: '',
 })
+
+const boliviaExtensions = ['LP', 'CB', 'SC', 'OR', 'PT', 'TJ', 'CH', 'BE', 'PD']
+const customerLookupItems = ref([])
+const customerLookupSearch = ref('')
+const isSearchingCustomers = ref(false)
+let customerLookupTimer = null
+
+const fetchCustomerLookup = async term => {
+  const q = String(term || '').trim()
+  if (q.length < 2) {
+    customerLookupItems.value = []
+    return
+  }
+  try {
+    isSearchingCustomers.value = true
+    const res = await $api(`/customers/lookup?q=${encodeURIComponent(q)}`, { method: 'GET' })
+    const rows = Array.isArray(res.data) ? res.data : []
+    customerLookupItems.value = rows.map(c => ({
+      ...c,
+      lookupLabel: `${c.formatted_document || c.document_number} — ${c.full_name}${c.tax_id ? ` (NIT: ${c.tax_id})` : ''}`,
+    }))
+  } catch (err) {
+    console.error('Error buscando clientes:', err)
+  } finally {
+    isSearchingCustomers.value = false
+  }
+}
+
+watch(customerLookupSearch, val => {
+  clearTimeout(customerLookupTimer)
+  customerLookupTimer = setTimeout(() => fetchCustomerLookup(val), 280)
+})
+
+const onSelectCustomerLookup = customerId => {
+  checkoutForm.value.customer_id = customerId || null
+  if (!customerId) return
+  const c = customerLookupItems.value.find(item => item.id === customerId)
+  if (!c) return
+  checkoutForm.value.customer_document = c.document_number || ''
+  checkoutForm.value.customer_document_complement = c.document_complement || ''
+  checkoutForm.value.customer_document_extension = c.document_extension || null
+  checkoutForm.value.customer_name = c.full_name || ''
+  checkoutForm.value.customer_phone = c.phone || ''
+  checkoutForm.value.customer_email = c.email || ''
+  checkoutForm.value.requires_invoice = Boolean(c.requires_invoice)
+  checkoutForm.value.invoice_tax_id = c.tax_id || ''
+  checkoutForm.value.invoice_business_name = c.business_name || ''
+  checkoutForm.value.invoice_email = c.tax_email || c.email || ''
+}
+
+const copyIdentityToInvoice = () => {
+  const doc = String(checkoutForm.value.customer_document || '').trim()
+  const comp = String(checkoutForm.value.customer_document_complement || '').trim()
+  checkoutForm.value.invoice_tax_id = doc ? (comp ? `${doc}-${comp}` : doc) : ''
+  checkoutForm.value.invoice_business_name = String(checkoutForm.value.customer_name || '').trim()
+  if (!checkoutForm.value.invoice_email && checkoutForm.value.customer_email) {
+    checkoutForm.value.invoice_email = checkoutForm.value.customer_email
+  }
+}
 
 const breakdownMethods = [
   { value: 'EFECTIVO', title: 'Efectivo' },
@@ -267,13 +334,27 @@ const creditNoteOptions = computed(() =>
     })),
 )
 
-watch(selectedCreditNoteId, newId => {
+watch(selectedCreditNoteId, async newId => {
   const note = availableCreditNotes.value.find(c => c.id === newId)
   if (!note) return
   if (!checkoutForm.value.customer_name && note.customer_name) checkoutForm.value.customer_name = note.customer_name
   if (!checkoutForm.value.customer_document && note.customer_document) checkoutForm.value.customer_document = note.customer_document
   if (!checkoutForm.value.customer_phone && note.customer_phone) checkoutForm.value.customer_phone = note.customer_phone
   if (note.original_seller_id) checkoutForm.value.seller_id = note.original_seller_id
+
+  if (note.customer_document && !checkoutForm.value.customer_id) {
+    const baseDoc = String(note.customer_document).trim().split(/[\s-]/)[0]
+    if (baseDoc.length >= 2) {
+      await fetchCustomerLookup(baseDoc)
+      const exact = customerLookupItems.value.find(
+        c => String(c.document_number || '').toLowerCase() === baseDoc.toLowerCase()
+          || String(c.formatted_document || '').toLowerCase() === String(note.customer_document).trim().toLowerCase(),
+      )
+      if (exact) {
+        onSelectCustomerLookup(exact.id)
+      }
+    }
+  }
 })
 
 // Detecta si se aplicó descuento o se bajó el precio respecto al tarifario (requiere nota de autorización)
@@ -457,12 +538,22 @@ const clearCart = () => {
   todayDate.value = getTodayLocalDate()
   cart.value = []
   selectedCreditNoteId.value = null
+  customerLookupSearch.value = ''
+  customerLookupItems.value = []
   checkoutForm.value = {
     sale_date: todayDate.value,
     seller_id: currentUser.value?.id ? Number(currentUser.value.id) : null,
+    customer_id: null,
     customer_name: '',
     customer_document: '',
+    customer_document_complement: '',
+    customer_document_extension: null,
     customer_phone: '',
+    customer_email: '',
+    requires_invoice: false,
+    invoice_tax_id: '',
+    invoice_business_name: '',
+    invoice_email: '',
     payment_method: 'EFECTIVO',
     payment_reference: '',
     payment_breakdown: [],
@@ -517,6 +608,12 @@ const submitSale = async () => {
     toast.warning('Indica en Observaciones quién autorizó el descuento o ajuste de precio (ej: Autorizado por Gerencia)')
     return
   }
+  if (checkoutForm.value.requires_invoice) {
+    if (!checkoutForm.value.invoice_tax_id.trim() || !checkoutForm.value.invoice_business_name.trim()) {
+      toast.warning(`Para emitir con factura debes ingresar ${activeCurrency.value === 'PEN' ? 'RUC' : 'NIT'} y Razón Social`)
+      return
+    }
+  }
   if (checkoutForm.value.payment_method === 'MIXTO' && netCashToPay.value > 0) {
     const validRows = (checkoutForm.value.payment_breakdown || []).filter(r => Number(r.amount || 0) > 0)
     if (validRows.length < 2) {
@@ -541,9 +638,17 @@ const submitSale = async () => {
       sale_date: checkoutForm.value.sale_date || todayDate.value,
       seller_id: checkoutForm.value.seller_id || null,
       source_return_id: selectedCreditNoteId.value || null,
+      customer_id: checkoutForm.value.customer_id || null,
       customer_name: checkoutForm.value.customer_name.trim() || null,
       customer_document: checkoutForm.value.customer_document.trim() || null,
+      customer_document_complement: checkoutForm.value.customer_document_complement.trim() || null,
+      customer_document_extension: checkoutForm.value.customer_document_extension || null,
       customer_phone: checkoutForm.value.customer_phone.trim() || null,
+      customer_email: checkoutForm.value.customer_email.trim() || null,
+      requires_invoice: Boolean(checkoutForm.value.requires_invoice),
+      invoice_tax_id: checkoutForm.value.requires_invoice ? (checkoutForm.value.invoice_tax_id.trim() || null) : null,
+      invoice_business_name: checkoutForm.value.requires_invoice ? (checkoutForm.value.invoice_business_name.trim() || null) : null,
+      invoice_email: checkoutForm.value.requires_invoice ? (checkoutForm.value.invoice_email.trim() || null) : null,
       payment_method: effectiveMethod,
       payment_reference: checkoutForm.value.payment_reference.trim() || null,
       payment_breakdown: effectiveMethod === 'MIXTO'
@@ -1141,34 +1246,117 @@ onMounted(async () => {
                   class="mb-2"
                 />
 
-                <!-- Cliente -->
-                <VTextField
-                  v-model="checkoutForm.customer_name"
-                  label="Cliente (opcional)"
-                  placeholder="Nombre del comprador"
+                <!-- Cliente + Buscador CI/NIT + Facturación (Desktop) -->
+                <VAutocomplete
+                  :model-value="checkoutForm.customer_id"
+                  v-model:search="customerLookupSearch"
+                  :items="customerLookupItems"
+                  :loading="isSearchingCustomers"
+                  item-title="lookupLabel"
+                  item-value="id"
+                  no-filter
+                  clearable
+                  label="Buscar cliente por CI / NIT / Nombre"
+                  placeholder="Escribe al menos 2 caracteres..."
+                  prepend-inner-icon="ri-user-search-line"
                   density="compact"
                   hide-details
                   class="mb-2"
+                  @update:model-value="onSelectCustomerLookup"
                 />
+
                 <VRow dense class="mb-2">
-                  <VCol cols="6">
+                  <VCol :cols="activeCurrency === 'PEN' ? 12 : 6">
                     <VTextField
                       v-model="checkoutForm.customer_document"
-                      label="CI / NIT"
+                      :label="activeCurrency === 'PEN' ? 'DNI / RUC' : 'CI / Documento'"
                       density="compact"
                       hide-details
                     />
                   </VCol>
-                  <VCol cols="6">
+                  <VCol v-if="activeCurrency !== 'PEN'" cols="3">
                     <VTextField
-                      v-model="checkoutForm.customer_phone"
-                      label="WhatsApp"
-                      placeholder="591..."
+                      v-model="checkoutForm.customer_document_complement"
+                      label="Comp."
+                      placeholder="1A"
+                      density="compact"
+                      hide-details
+                    />
+                  </VCol>
+                  <VCol v-if="activeCurrency !== 'PEN'" cols="3">
+                    <VSelect
+                      v-model="checkoutForm.customer_document_extension"
+                      :items="boliviaExtensions"
+                      label="Ext."
+                      clearable
                       density="compact"
                       hide-details
                     />
                   </VCol>
                 </VRow>
+
+                <VTextField
+                  v-model="checkoutForm.customer_name"
+                  label="Nombre completo (opcional)"
+                  placeholder="Nombre del comprador"
+                  density="compact"
+                  hide-details
+                  class="mb-2"
+                />
+                <VTextField
+                  v-model="checkoutForm.customer_phone"
+                  label="WhatsApp"
+                  placeholder="591..."
+                  prepend-inner-icon="ri-whatsapp-line"
+                  density="compact"
+                  hide-details
+                  class="mb-2"
+                />
+
+                <!-- Switch Facturación (Desktop) -->
+                <VSheet class="pa-2 rounded-lg mb-2" color="surface" border>
+                  <div class="d-flex align-center justify-space-between">
+                    <VSwitch
+                      v-model="checkoutForm.requires_invoice"
+                      label="¿Requiere Factura?"
+                      color="primary"
+                      density="compact"
+                      hide-details
+                    />
+                    <VBtn
+                      v-if="checkoutForm.requires_invoice"
+                      size="x-small"
+                      variant="tonal"
+                      color="primary"
+                      @click="copyIdentityToInvoice"
+                    >
+                      Usar mismo CI y Nombre
+                    </VBtn>
+                  </div>
+                  <VExpandTransition>
+                    <div v-if="checkoutForm.requires_invoice" class="mt-2 d-flex flex-column gap-2">
+                      <VTextField
+                        v-model="checkoutForm.invoice_tax_id"
+                        :label="activeCurrency === 'PEN' ? 'RUC *' : 'NIT / CI Factura *'"
+                        density="compact"
+                        hide-details
+                      />
+                      <VTextField
+                        v-model="checkoutForm.invoice_business_name"
+                        label="Razón Social *"
+                        density="compact"
+                        hide-details
+                      />
+                      <VTextField
+                        v-model="checkoutForm.invoice_email"
+                        label="Correo factura (opcional)"
+                        type="email"
+                        density="compact"
+                        hide-details
+                      />
+                    </div>
+                  </VExpandTransition>
+                </VSheet>
 
                 <VTextField
                   v-model.number="checkoutForm.discount"
@@ -1691,31 +1879,107 @@ onMounted(async () => {
             class="mb-2"
           />
 
-          <!-- Datos cliente -->
+          <!-- Datos cliente + Buscador + Facturación (Móvil) -->
           <div class="text-subtitle-2 font-weight-bold mb-2 mt-2">Datos del cliente (opcional)</div>
-          <VTextField
-            v-model="checkoutForm.customer_name"
-            label="Nombre del cliente"
+          <VAutocomplete
+            :model-value="checkoutForm.customer_id"
+            v-model:search="customerLookupSearch"
+            :items="customerLookupItems"
+            :loading="isSearchingCustomers"
+            item-title="lookupLabel"
+            item-value="id"
+            no-filter
+            clearable
+            label="Buscar cliente por CI / NIT / Nombre"
+            placeholder="Escribe al menos 2 caracteres..."
+            prepend-inner-icon="ri-user-search-line"
             density="comfortable"
             class="mb-2"
+            @update:model-value="onSelectCustomerLookup"
           />
+
           <VRow dense class="mb-2">
-            <VCol cols="6">
+            <VCol :cols="activeCurrency === 'PEN' ? 12 : 6">
               <VTextField
                 v-model="checkoutForm.customer_document"
-                label="CI / NIT"
+                :label="activeCurrency === 'PEN' ? 'DNI / RUC' : 'CI / Documento'"
                 density="comfortable"
               />
             </VCol>
-            <VCol cols="6">
+            <VCol v-if="activeCurrency !== 'PEN'" cols="3">
               <VTextField
-                v-model="checkoutForm.customer_phone"
-                label="WhatsApp"
-                placeholder="591..."
+                v-model="checkoutForm.customer_document_complement"
+                label="Comp."
+                placeholder="1A"
+                density="comfortable"
+              />
+            </VCol>
+            <VCol v-if="activeCurrency !== 'PEN'" cols="3">
+              <VSelect
+                v-model="checkoutForm.customer_document_extension"
+                :items="boliviaExtensions"
+                label="Ext."
+                clearable
                 density="comfortable"
               />
             </VCol>
           </VRow>
+
+          <VTextField
+            v-model="checkoutForm.customer_name"
+            label="Nombre completo"
+            density="comfortable"
+            class="mb-2"
+          />
+          <VTextField
+            v-model="checkoutForm.customer_phone"
+            label="WhatsApp"
+            placeholder="591..."
+            prepend-inner-icon="ri-whatsapp-line"
+            density="comfortable"
+            class="mb-2"
+          />
+
+          <VSheet class="pa-3 rounded-lg mb-3" color="surface" border>
+            <div class="d-flex align-center justify-space-between flex-wrap gap-2">
+              <VSwitch
+                v-model="checkoutForm.requires_invoice"
+                label="¿Requiere Factura?"
+                color="primary"
+                density="compact"
+                hide-details
+              />
+              <VBtn
+                v-if="checkoutForm.requires_invoice"
+                size="small"
+                variant="tonal"
+                color="primary"
+                @click="copyIdentityToInvoice"
+              >
+                Usar mismo CI y Nombre
+              </VBtn>
+            </div>
+            <VExpandTransition>
+              <div v-if="checkoutForm.requires_invoice" class="mt-3 d-flex flex-column gap-2">
+                <VTextField
+                  v-model="checkoutForm.invoice_tax_id"
+                  :label="activeCurrency === 'PEN' ? 'RUC *' : 'NIT / CI Factura *'"
+                  density="comfortable"
+                />
+                <VTextField
+                  v-model="checkoutForm.invoice_business_name"
+                  label="Razón Social *"
+                  density="comfortable"
+                />
+                <VTextField
+                  v-model="checkoutForm.invoice_email"
+                  label="Correo factura (opcional)"
+                  type="email"
+                  density="comfortable"
+                />
+              </div>
+            </VExpandTransition>
+          </VSheet>
 
           <VTextField
             v-model.number="checkoutForm.discount"

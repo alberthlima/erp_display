@@ -108,6 +108,15 @@ export const PERMISOS = [
     ],
   },
   {
+    name: 'Clientes',
+    permisos: [
+      { name: 'Listado', permiso: 'listar_clientes' },
+      { name: 'Registrar', permiso: 'registrar_clientes' },
+      { name: 'Editar', permiso: 'editar_clientes' },
+      { name: 'Eliminar', permiso: 'eliminar_clientes' },
+    ],
+  },
+  {
     name: 'Devoluciones',
     permisos: [
       { name: 'Listado', permiso: 'listar_devoluciones' },

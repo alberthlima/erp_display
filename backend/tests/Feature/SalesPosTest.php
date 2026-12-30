@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Branch;
 use App\Models\Brand;
 use App\Models\Category;
+use App\Models\Customer;
 use App\Models\InventoryUnit;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -478,5 +479,100 @@ class SalesPosTest extends TestCase
             ->assertJsonPath('data.today_warranty_by_method.QR.bob', 250)
             ->assertJsonPath('data.month_warranty_service_bob', 250)
             ->assertJsonPath('data.today_cash_grand_total_bob', 250);
+    }
+
+    public function test_pos_sale_with_new_customer_and_invoice_auto_creates_customer_saves_snapshot_and_renders_pdf(): void
+    {
+        [$admin, $branch, $units] = $this->createPosFixture([4200]);
+        $date = now()->toDateString();
+
+        $saleRes = $this->actingAs($admin, 'api')->postJson('/api/sales', [
+            'branch_id' => $branch->id,
+            'sale_date' => $date,
+            'customer_name' => 'Andrea Quispe',
+            'customer_document' => '8345612',
+            'customer_document_complement' => '1B',
+            'customer_document_extension' => 'LP',
+            'customer_phone' => '59177778888',
+            'requires_invoice' => true,
+            'invoice_tax_id' => '8345612015',
+            'invoice_business_name' => 'QUISPE CONSULTORES S.R.L.',
+            'invoice_email' => 'facturas@quispe.bo',
+            'payment_method' => 'QR',
+            'payment_reference' => 'QR-INV-01',
+            'items' => [['inventory_unit_id' => $units[0]->id, 'sale_price' => 4200]],
+        ]);
+
+        $saleRes->assertCreated()
+            ->assertJsonPath('data.requires_invoice', true)
+            ->assertJsonPath('data.invoice_tax_id', '8345612015')
+            ->assertJsonPath('data.invoice_business_name', 'QUISPE CONSULTORES S.R.L.')
+            ->assertJsonPath('data.customer_document', '8345612-1B LP');
+
+        $saleId = $saleRes->json('data.id');
+        $customerId = $saleRes->json('data.customer_id');
+        $this->assertNotNull($customerId);
+
+        $this->assertDatabaseHas('customers', [
+            'id' => $customerId,
+            'document_number' => '8345612',
+            'document_complement' => '1B',
+            'document_extension' => 'LP',
+            'full_name' => 'Andrea Quispe',
+            'tax_id' => '8345612015',
+            'business_name' => 'QUISPE CONSULTORES S.R.L.',
+        ]);
+
+        $pdfRes = $this->actingAs($admin, 'api')->get("/api/sales/{$saleId}/pdf");
+        $pdfRes->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+    }
+
+    public function test_pos_sale_reusing_existing_customer_and_requiring_invoice_fields(): void
+    {
+        [$admin, $branch, $units] = $this->createPosFixture([3500, 3600]);
+        $date = now()->toDateString();
+
+        $customer = Customer::create([
+            'document_type' => 'CI',
+            'document_number' => '5544332',
+            'full_name' => 'Roberto Mamani',
+            'phone' => '59171234567',
+            'country' => 'BO',
+            'is_active' => true,
+        ]);
+
+        // 1. requires_invoice = true sin NIT ni Razón Social -> 422
+        $this->actingAs($admin, 'api')->postJson('/api/sales', [
+            'branch_id' => $branch->id,
+            'sale_date' => $date,
+            'customer_id' => $customer->id,
+            'requires_invoice' => true,
+            'payment_method' => 'EFECTIVO',
+            'items' => [['inventory_unit_id' => $units[0]->id, 'sale_price' => 3500]],
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['invoice_tax_id', 'invoice_business_name']);
+
+        // 2. Reutilizando customer_id con datos fiscales completos -> 201 sin duplicar cliente
+        $okRes = $this->actingAs($admin, 'api')->postJson('/api/sales', [
+            'branch_id' => $branch->id,
+            'sale_date' => $date,
+            'customer_id' => $customer->id,
+            'customer_name' => 'Roberto Mamani',
+            'customer_document' => '5544332',
+            'requires_invoice' => true,
+            'invoice_tax_id' => '5544332018',
+            'invoice_business_name' => 'MAMANI TECH',
+            'payment_method' => 'EFECTIVO',
+            'items' => [['inventory_unit_id' => $units[0]->id, 'sale_price' => 3500]],
+        ]);
+
+        $okRes->assertCreated()
+            ->assertJsonPath('data.customer_id', $customer->id)
+            ->assertJsonPath('data.invoice_tax_id', '5544332018');
+
+        $this->assertEquals(1, Customer::where('document_number', '5544332')->count());
+        $this->assertEquals('5544332018', $customer->fresh()->tax_id);
+        $this->assertEquals('MAMANI TECH', $customer->fresh()->business_name);
     }
 }

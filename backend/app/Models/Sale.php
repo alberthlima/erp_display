@@ -19,11 +19,16 @@ class Sale extends Model
         'seller_id',
         'source_return_id',
         'warranty_claim_id',
+        'customer_id',
         'sale_date',
         'currency',
         'customer_name',
         'customer_document',
         'customer_phone',
+        'requires_invoice',
+        'invoice_tax_id',
+        'invoice_business_name',
+        'invoice_email',
         'payment_method',
         'payment_reference',
         'payment_breakdown',
@@ -42,6 +47,7 @@ class Sale extends Model
     {
         return [
             'sale_date' => 'date:Y-m-d',
+            'requires_invoice' => 'boolean',
             'payment_breakdown' => 'array',
             'subtotal' => 'float',
             'discount' => 'float',
@@ -74,6 +80,11 @@ class Sale extends Model
     public function warrantyClaim(): BelongsTo
     {
         return $this->belongsTo(WarrantyClaim::class, 'warranty_claim_id');
+    }
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class);
     }
 
     public function cancelledBy(): BelongsTo
