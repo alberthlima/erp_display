@@ -10,7 +10,7 @@ definePage({
 
 const router = useRouter()
 const toast = useMaterializeToast()
-const { hasPermission, currentUser } = usePermissions()
+const { hasPermission, user: currentUser } = usePermissions()
 
 const canCreate = computed(() => hasPermission('registrar_reservas'))
 const canCancel = computed(() => hasPermission('cancelar_reservas'))

@@ -29,7 +29,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'saved'])
 
 const toast = useMaterializeToast()
-const { currentUser } = usePermissions()
+const { user: currentUser } = usePermissions()
 
 const isOpen = computed({
   get: () => props.modelValue,

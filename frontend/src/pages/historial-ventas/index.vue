@@ -8,7 +8,7 @@ definePage({
 })
 
 const toast = useMaterializeToast()
-const { hasPermission, currentUser } = usePermissions()
+const { hasPermission, user: currentUser } = usePermissions()
 
 const canSell = computed(() => hasPermission('registrar_ventas'))
 const canCancel = computed(() => hasPermission('anular_ventas'))

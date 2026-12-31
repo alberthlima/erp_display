@@ -472,7 +472,7 @@ class SaleController extends Controller
             'branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
             'seller_id' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
             'status' => ['sometimes', 'nullable', 'string', 'in:COMPLETADO,ANULADO,DEVOLUCION_PARCIAL,DEVUELTO'],
-            'payment_method' => ['sometimes', 'nullable', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO,NOTA_CREDITO'],
+            'payment_method' => ['sometimes', 'nullable', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO,NOTA_CREDITO,ADELANTO_RESERVA'],
             'requires_invoice' => ['sometimes', 'nullable', 'in:true,false,1,0'],
             'date_from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'date_to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
