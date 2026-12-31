@@ -14,6 +14,7 @@ use App\Http\Controllers\InventoryUnitController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductImportController;
 use App\Http\Controllers\ProductVariantController;
+use App\Http\Controllers\ReservationController;
 use App\Http\Controllers\SaleController;
 use App\Http\Controllers\SaleReturnController;
 use App\Http\Controllers\WarrantyClaimController;
@@ -187,11 +188,20 @@ Route::middleware('auth:api')->group(function () {
     Route::get('sales/stats', [SaleController::class, 'stats'])->middleware('permission:listar_ventas,api');
     Route::get('sales/sellers', [SaleController::class, 'sellers'])->middleware('permission:listar_ventas,api');
     Route::get('sales/credit-notes', [SaleController::class, 'availableCreditNotes'])->middleware('permission:listar_ventas|registrar_ventas,api');
+    Route::get('sales/export-excel', [SaleController::class, 'exportExcel'])->middleware('permission:listar_ventas,api');
     Route::get('sales', [SaleController::class, 'index'])->middleware('permission:listar_ventas,api');
     Route::post('sales', [SaleController::class, 'store'])->middleware('permission:registrar_ventas,api');
     Route::get('sales/{sale}', [SaleController::class, 'show'])->middleware('permission:listar_ventas,api');
     Route::get('sales/{sale}/pdf', [SaleController::class, 'pdf'])->middleware('permission:listar_ventas|registrar_ventas,api');
     Route::post('sales/{sale}/cancel', [SaleController::class, 'cancel'])->middleware('permission:anular_ventas,api');
+
+    // Modulo de Reservas / Apartados
+    Route::get('reservations', [ReservationController::class, 'index'])->middleware('permission:listar_reservas,api');
+    Route::post('reservations', [ReservationController::class, 'store'])->middleware('permission:registrar_reservas,api');
+    Route::get('reservations/{reservation}', [ReservationController::class, 'show'])->middleware('permission:listar_reservas,api');
+    Route::get('reservations/{reservation}/pdf', [ReservationController::class, 'pdf'])->middleware('permission:listar_reservas|registrar_reservas,api');
+    Route::patch('reservations/{reservation}/extend', [ReservationController::class, 'extend'])->middleware('permission:registrar_reservas|cancelar_reservas,api');
+    Route::post('reservations/{reservation}/cancel', [ReservationController::class, 'cancel'])->middleware('permission:cancelar_reservas,api');
 
     // Modulo de Devoluciones (Economicas + Reingreso fisico)
     Route::get('sale-returns/lookup', [SaleReturnController::class, 'lookup'])->middleware('permission:listar_devoluciones|registrar_devoluciones,api');

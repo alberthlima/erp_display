@@ -622,13 +622,13 @@ const sendWhatsapp = () => {
                     :items="branches"
                     item-title="name"
                     item-value="id"
-                    label="Almacén de reingreso (entra en EN_TESTEO) *"
+                    label="Tienda / Almacén de reingreso (entra DISPONIBLE) *"
                     density="compact"
                   />
                 </VCol>
                 <VCol cols="12">
                   <VAlert type="info" variant="tonal" density="compact">
-                    Al confirmar, el equipo reingresará a <strong>EN_TESTEO</strong> (salida de efectivo {{ currencySymbol }} 0) y se emitirá la Nota de Crédito <strong>DEV-XXXX</strong> lista para aplicar en el POS manteniendo al vendedor original.
+                    Al confirmar, el equipo reingresará directamente como <strong>DISPONIBLE</strong> (listo para venta en la tienda/almacén elegido, salida de efectivo {{ currencySymbol }} 0) y se emitirá la Nota de Crédito <strong>DEV-XXXX</strong> lista para aplicar en el POS manteniendo al vendedor original.
                   </VAlert>
                 </VCol>
               </template>

@@ -108,6 +108,14 @@ export const PERMISOS = [
     ],
   },
   {
+    name: 'Reservas',
+    permisos: [
+      { name: 'Listado', permiso: 'listar_reservas' },
+      { name: 'Registrar / Extender', permiso: 'registrar_reservas' },
+      { name: 'Cancelar / Devolver Adelanto', permiso: 'cancelar_reservas' },
+    ],
+  },
+  {
     name: 'Clientes',
     permisos: [
       { name: 'Listado', permiso: 'listar_clientes' },

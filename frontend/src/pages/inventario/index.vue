@@ -91,6 +91,11 @@ const statusOptions = [
     color: "cyan",
   },
   {
+    value: "RESERVADO",
+    title: "Reservado (Apartado)",
+    color: "info",
+  },
+  {
     value: "EN_GARANTIA",
     title: "En Garantía / Custodia Taller",
     color: "indigo",

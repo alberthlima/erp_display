@@ -571,20 +571,20 @@ class WarrantyClaimController extends Controller
                     'original_sale_price' => $originalPrice ?? $creditAmount,
                     'refund_amount' => $creditAmount,
                     'return_branch_id' => $returnBranchId,
-                    'reentry_status' => 'EN_TESTEO',
+                    'reentry_status' => 'DISPONIBLE',
                     'notes' => "Reingreso por upgrade aprobado ({$warranty_claim->code})",
                 ]);
 
                 $unit->update([
-                    'status' => 'EN_TESTEO',
+                    'status' => 'DISPONIBLE',
                     'branch_id' => $returnBranchId,
-                    'is_approved' => false,
+                    'is_approved' => true,
                 ]);
 
                 $movementService->recordMovement(
                     unit: $unit,
                     movementType: 'GARANTIA_APROBADO_UPGRADE',
-                    toStatus: 'EN_TESTEO',
+                    toStatus: 'DISPONIBLE',
                     fromStatus: 'EN_GARANTIA',
                     fromBranchId: $warranty_claim->current_branch_id,
                     toBranchId: $returnBranchId,

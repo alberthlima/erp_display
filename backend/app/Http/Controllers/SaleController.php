@@ -8,6 +8,7 @@ use App\Models\InventoryUnit;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\SaleReturn;
+use App\Models\UnitReservation;
 use App\Models\User;
 use App\Models\WarrantyClaim;
 use App\Services\StockMovementService;
@@ -19,6 +20,9 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SaleController extends Controller
 {
@@ -290,6 +294,7 @@ class SaleController extends Controller
             'TRANSFERENCIA' => ['bob' => 0.0, 'pen' => 0.0],
             'TARJETA' => ['bob' => 0.0, 'pen' => 0.0],
             'NOTA_CREDITO' => ['bob' => 0.0, 'pen' => 0.0],
+            'ADELANTO_RESERVA' => ['bob' => 0.0, 'pen' => 0.0],
         ];
 
         foreach ($todaySales as $s) {
@@ -373,13 +378,35 @@ class SaleController extends Controller
         $todayGrossPen = round((float) $todaySales->where('currency', 'PEN')->sum('total'), 2);
         $todayCreditBob = $methodsTemplate['NOTA_CREDITO']['bob'];
         $todayCreditPen = $methodsTemplate['NOTA_CREDITO']['pen'];
+        $todayResAppliedBob = $methodsTemplate['ADELANTO_RESERVA']['bob'];
+        $todayResAppliedPen = $methodsTemplate['ADELANTO_RESERVA']['pen'];
         $todayRefundBob = round((float) $todayReturns->where('currency', 'BOB')->sum('refund_amount'), 2);
         $todayRefundPen = round((float) $todayReturns->where('currency', 'PEN')->sum('refund_amount'), 2);
-        $todayNetBob = round($todayGrossBob - $todayCreditBob - $todayRefundBob, 2);
-        $todayNetPen = round($todayGrossPen - $todayCreditPen - $todayRefundPen, 2);
+        $todayNetBob = round($todayGrossBob - $todayCreditBob - $todayResAppliedBob - $todayRefundBob, 2);
+        $todayNetPen = round($todayGrossPen - $todayCreditPen - $todayResAppliedPen - $todayRefundPen, 2);
 
         $todayWarrantyBob = round((float) $todayWarrantyClaims->filter(fn ($w) => strtoupper((string) ($w->currency ?: 'BOB')) !== 'PEN')->sum('service_cost'), 2);
         $todayWarrantyPen = round((float) $todayWarrantyClaims->filter(fn ($w) => strtoupper((string) ($w->currency ?: 'BOB')) === 'PEN')->sum('service_cost'), 2);
+
+        $todayResDeposits = UnitReservation::query()
+            ->whereDate('reserved_date', $targetDate)
+            ->where('deposit_amount', '>', 0)
+            ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId))
+            ->get(['currency', 'deposit_amount', 'deposit_method']);
+
+        $todayResRefunds = UnitReservation::query()
+            ->where('status', 'CANCELADA')
+            ->whereDate('refund_date', $targetDate)
+            ->where('refund_amount', '>', 0)
+            ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId))
+            ->get(['currency', 'refund_amount']);
+
+        $todayResDepBob = round((float) $todayResDeposits->filter(fn ($r) => strtoupper((string) ($r->currency ?: 'BOB')) !== 'PEN')->sum('deposit_amount'), 2);
+        $todayResDepPen = round((float) $todayResDeposits->filter(fn ($r) => strtoupper((string) ($r->currency ?: 'BOB')) === 'PEN')->sum('deposit_amount'), 2);
+        $todayResRefBob = round((float) $todayResRefunds->filter(fn ($r) => strtoupper((string) ($r->currency ?: 'BOB')) !== 'PEN')->sum('refund_amount'), 2);
+        $todayResRefPen = round((float) $todayResRefunds->filter(fn ($r) => strtoupper((string) ($r->currency ?: 'BOB')) === 'PEN')->sum('refund_amount'), 2);
+        $todayResNetBob = round($todayResDepBob - $todayResRefBob, 2);
+        $todayResNetPen = round($todayResDepPen - $todayResRefPen, 2);
 
         $monthGrossBob = round((float) $monthSales->where('currency', 'BOB')->sum('total'), 2);
         $monthGrossPen = round((float) $monthSales->where('currency', 'PEN')->sum('total'), 2);
@@ -409,8 +436,14 @@ class SaleController extends Controller
                 'today_warranty_service_bob' => $todayWarrantyBob,
                 'today_warranty_service_pen' => $todayWarrantyPen,
                 'today_warranty_by_method' => $warrantyMethodsTemplate,
-                'today_cash_grand_total_bob' => round($todayNetBob + $todayWarrantyBob, 2),
-                'today_cash_grand_total_pen' => round($todayNetPen + $todayWarrantyPen, 2),
+                'today_reservation_deposits_bob' => $todayResDepBob,
+                'today_reservation_deposits_pen' => $todayResDepPen,
+                'today_reservation_refunds_bob' => $todayResRefBob,
+                'today_reservation_refunds_pen' => $todayResRefPen,
+                'today_reservation_net_bob' => $todayResNetBob,
+                'today_reservation_net_pen' => $todayResNetPen,
+                'today_cash_grand_total_bob' => round($todayNetBob + $todayWarrantyBob + $todayResNetBob, 2),
+                'today_cash_grand_total_pen' => round($todayNetPen + $todayWarrantyPen + $todayResNetPen, 2),
                 'today_by_method' => $methodsTemplate,
                 'month_count' => $monthSales->count(),
                 'month_gross_bob' => $monthGrossBob,
@@ -430,23 +463,26 @@ class SaleController extends Controller
     }
 
     /**
-     * Historial de ventas POS.
+     * Construir query filtrada compartida entre index() y exportExcel().
      */
-    public function index(Request $request): JsonResponse
+    private function buildFilteredSalesQuery(Request $request): array
     {
         $filters = $request->validate([
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'branch_id' => ['sometimes', 'nullable', 'integer', 'exists:branches,id'],
+            'seller_id' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
             'status' => ['sometimes', 'nullable', 'string', 'in:COMPLETADO,ANULADO,DEVOLUCION_PARCIAL,DEVUELTO'],
             'payment_method' => ['sometimes', 'nullable', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO,NOTA_CREDITO'],
+            'requires_invoice' => ['sometimes', 'nullable', 'in:true,false,1,0'],
             'date_from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'date_to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
         $branchId = $this->restrictedBranchId() ?? ($filters['branch_id'] ?? null);
+        $likeOp = DB::getDriverName() === 'pgsql' ? 'ilike' : 'like';
 
-        $sales = Sale::query()
+        $query = Sale::query()
             ->with([
                 'branch',
                 'user:id,name,surname,email',
@@ -458,26 +494,132 @@ class SaleController extends Controller
                 'items.inventoryUnit.variant',
             ])
             ->withCount('items')
-            ->when(! empty($filters['search']), function ($q) use ($filters) {
+            ->when(! empty($filters['search']), function ($q) use ($filters, $likeOp) {
                 $term = trim($filters['search']);
-                $q->where(function ($sq) use ($term) {
-                    $sq->where('code', 'ilike', "%{$term}%")
-                        ->orWhere('customer_name', 'ilike', "%{$term}%")
-                        ->orWhere('customer_document', 'ilike', "%{$term}%")
-                        ->orWhere('customer_phone', 'ilike', "%{$term}%")
-                        ->orWhereHas('items.inventoryUnit', fn ($uq) => $uq->where('serial', 'ilike', "%{$term}%"));
+                $q->where(function ($sq) use ($term, $likeOp) {
+                    $sq->where('code', $likeOp, "%{$term}%")
+                        ->orWhere('customer_name', $likeOp, "%{$term}%")
+                        ->orWhere('customer_document', $likeOp, "%{$term}%")
+                        ->orWhere('customer_phone', $likeOp, "%{$term}%")
+                        ->orWhere('invoice_tax_id', $likeOp, "%{$term}%")
+                        ->orWhere('invoice_business_name', $likeOp, "%{$term}%")
+                        ->orWhereHas('items.inventoryUnit', fn ($uq) => $uq->where('serial', $likeOp, "%{$term}%"));
                 });
             })
             ->when(! empty($branchId), fn ($q) => $q->where('branch_id', $branchId))
+            ->when(! empty($filters['seller_id']), fn ($q) => $q->where('seller_id', $filters['seller_id']))
             ->when(! empty($filters['status']), fn ($q) => $q->where('status', $filters['status']))
             ->when(! empty($filters['payment_method']), fn ($q) => $q->where('payment_method', $filters['payment_method']))
+            ->when(array_key_exists('requires_invoice', $filters) && $filters['requires_invoice'] !== null && $filters['requires_invoice'] !== '', function ($q) use ($filters) {
+                $val = filter_var($filters['requires_invoice'], FILTER_VALIDATE_BOOLEAN);
+                $q->where('requires_invoice', $val);
+            })
             ->when(! empty($filters['date_from']), fn ($q) => $q->whereRaw('COALESCE(sale_date, DATE(created_at)) >= ?', [$filters['date_from']]))
             ->when(! empty($filters['date_to']), fn ($q) => $q->whereRaw('COALESCE(sale_date, DATE(created_at)) <= ?', [$filters['date_to']]))
-            ->latest('id')
-            ->paginate($filters['per_page'] ?? 20);
+            ->latest('id');
+
+        return [$query, $filters];
+    }
+
+    /**
+     * Historial de ventas POS.
+     */
+    public function index(Request $request): JsonResponse
+    {
+        [$query, $filters] = $this->buildFilteredSalesQuery($request);
 
         return response()->json([
-            'data' => $sales,
+            'data' => $query->paginate($filters['per_page'] ?? 20),
+        ]);
+    }
+
+    /**
+     * Exportar historial filtrado de ventas POS a Excel (.xlsx).
+     */
+    public function exportExcel(Request $request): StreamedResponse
+    {
+        [$query] = $this->buildFilteredSalesQuery($request);
+        $sales = $query->limit(2000)->get();
+
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Historial Ventas POS');
+
+        $headers = [
+            'Folio',
+            'Fecha',
+            'Sucursal',
+            'Vendedor (Comisión)',
+            'Cajero',
+            'Cliente',
+            'CI / Documento',
+            'WhatsApp',
+            'Factura',
+            'NIT / RUC',
+            'Razón Social',
+            'Equipos / Seriales',
+            'Cant.',
+            'Método Pago',
+            'Moneda',
+            'Subtotal',
+            'Descuento',
+            'Nota Crédito',
+            'Total',
+            'Estado',
+            'Observaciones',
+        ];
+        $sheet->fromArray($headers, null, 'A1');
+
+        $row = 2;
+        foreach ($sales as $sale) {
+            $seller = $sale->seller ?? $sale->user;
+            $sellerName = $seller ? trim($seller->name . ' ' . ($seller->surname ?? '')) : '';
+            $cashierName = $sale->user ? trim($sale->user->name . ' ' . ($sale->user->surname ?? '')) : '';
+
+            $itemsText = $sale->items->map(function ($it) {
+                $u = $it->inventoryUnit;
+                $model = trim(($u?->product?->brand?->name ?? '') . ' ' . ($u?->product?->model_name ?? 'Equipo'));
+
+                return "{$model} [S/N: " . ($u?->serial ?? '—') . ']';
+            })->implode(' | ');
+
+            $sheet->fromArray([
+                $sale->code,
+                $sale->sale_date ? $sale->sale_date->format('Y-m-d') : ($sale->created_at?->format('Y-m-d') ?? ''),
+                $sale->branch?->name ?? '',
+                $sellerName,
+                $cashierName,
+                $sale->customer_name ?: 'Cliente Mostrador',
+                $sale->customer_document ?: '',
+                $sale->customer_phone ?: '',
+                $sale->requires_invoice ? 'SI' : 'NO',
+                $sale->invoice_tax_id ?: '',
+                $sale->invoice_business_name ?: '',
+                $itemsText,
+                $sale->items->count(),
+                $sale->payment_method,
+                strtoupper((string) ($sale->currency ?: 'BOB')),
+                (float) $sale->subtotal,
+                (float) $sale->discount,
+                (float) ($sale->credit_note_amount ?? 0),
+                (float) $sale->total,
+                $sale->status,
+                $sale->notes ?: '',
+            ], null, "A{$row}");
+            $row++;
+        }
+
+        foreach (range('A', 'U') as $col) {
+            $sheet->getColumnDimension($col)->setAutoSize(true);
+        }
+
+        $filename = 'Historial-Ventas-POS-' . now()->format('Y-m-d') . '.xlsx';
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            $writer = new Xlsx($spreadsheet);
+            $writer->save('php://output');
+        }, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
     }
 
@@ -493,6 +635,7 @@ class SaleController extends Controller
             'sale_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'seller_id' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
             'source_return_id' => ['sometimes', 'nullable', 'integer', 'exists:sale_returns,id'],
+            'reservation_id' => ['sometimes', 'nullable', 'integer', 'exists:unit_reservations,id'],
             'customer_id' => ['sometimes', 'nullable', 'integer', 'exists:customers,id'],
             'customer_name' => ['sometimes', 'nullable', 'string', 'max:150'],
             'customer_document' => ['sometimes', 'nullable', 'string', 'max:50'],
@@ -505,10 +648,10 @@ class SaleController extends Controller
             'invoice_tax_id' => ['required_if:requires_invoice,true,1', 'nullable', 'string', 'max:40'],
             'invoice_business_name' => ['required_if:requires_invoice,true,1', 'nullable', 'string', 'max:180'],
             'invoice_email' => ['sometimes', 'nullable', 'email', 'max:150'],
-            'payment_method' => ['required', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO,NOTA_CREDITO'],
+            'payment_method' => ['required', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,MIXTO,NOTA_CREDITO,ADELANTO_RESERVA'],
             'payment_reference' => ['sometimes', 'nullable', 'string', 'max:120'],
             'payment_breakdown' => ['sometimes', 'nullable', 'array'],
-            'payment_breakdown.*.method' => ['required_with:payment_breakdown', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,NOTA_CREDITO'],
+            'payment_breakdown.*.method' => ['required_with:payment_breakdown', 'string', 'in:EFECTIVO,QR,TRANSFERENCIA,TARJETA,NOTA_CREDITO,ADELANTO_RESERVA'],
             'payment_breakdown.*.amount' => ['required_with:payment_breakdown', 'numeric', 'min:0.01'],
             'payment_breakdown.*.reference' => ['sometimes', 'nullable', 'string', 'max:120'],
             'discount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
@@ -547,9 +690,53 @@ class SaleController extends Controller
             }
 
             $sourceReturn = null;
+            $reservation = null;
+            $reservationUnitIds = [];
+            $reservationDepositAmount = 0.0;
             $warrantyClaimId = null;
             $creditNoteAmount = 0.0;
             $sellerId = $data['seller_id'] ?? null;
+
+            if (! empty($data['source_return_id']) && ! empty($data['reservation_id'])) {
+                throw ValidationException::withMessages([
+                    'reservation_id' => 'No se puede combinar una Nota de Crédito y una Reserva en la misma operación.',
+                ]);
+            }
+
+            if (! empty($data['reservation_id'])) {
+                $reservation = UnitReservation::with('items')
+                    ->lockForUpdate()
+                    ->findOrFail($data['reservation_id']);
+
+                if ($reservation->status !== 'ACTIVA') {
+                    throw ValidationException::withMessages([
+                        'reservation_id' => "La reserva {$reservation->code} no está activa ({$reservation->status}).",
+                    ]);
+                }
+
+                if ((int) $reservation->branch_id !== (int) $branch->id) {
+                    throw ValidationException::withMessages([
+                        'reservation_id' => "La reserva {$reservation->code} pertenece a otra sucursal.",
+                    ]);
+                }
+
+                $reservationUnitIds = $reservation->items->pluck('inventory_unit_id')->map(fn ($id) => (int) $id)->all();
+                $requestedUnitIds = array_map('intval', array_column($data['items'], 'inventory_unit_id'));
+                sort($reservationUnitIds);
+                $sortedRequested = $requestedUnitIds;
+                sort($sortedRequested);
+
+                if ($reservationUnitIds !== $sortedRequested) {
+                    throw ValidationException::withMessages([
+                        'items' => "La venta debe incluir exactamente los equipos apartados en la reserva {$reservation->code}.",
+                    ]);
+                }
+
+                $reservationDepositAmount = round((float) $reservation->deposit_amount, 2);
+                if (! $sellerId && $reservation->seller_id) {
+                    $sellerId = $reservation->seller_id;
+                }
+            }
 
             if (! empty($data['source_return_id'])) {
                 $sourceReturn = SaleReturn::with(['sale', 'inventoryExit'])
@@ -722,6 +909,7 @@ class SaleController extends Controller
                 'seller_id' => $sellerId,
                 'source_return_id' => $sourceReturn?->id,
                 'warranty_claim_id' => $warrantyClaimId,
+                'reservation_id' => $reservation?->id,
                 'customer_id' => $customer?->id,
                 'sale_date' => $saleDate,
                 'currency' => $currency,
@@ -758,7 +946,8 @@ class SaleController extends Controller
                     ]);
                 }
 
-                if (! in_array($unit->status, self::SELLABLE_STATUSES, true) || ! $unit->is_approved) {
+                $isReservedForThisSale = $reservation !== null && $unit->status === 'RESERVADO' && in_array((int) $unit->id, $reservationUnitIds, true);
+                if (! $isReservedForThisSale && (! in_array($unit->status, self::SELLABLE_STATUSES, true) || ! $unit->is_approved)) {
                     throw ValidationException::withMessages([
                         'items' => "El equipo {$unit->serial} no está disponible y aprobado para la venta.",
                     ]);
@@ -887,6 +1076,59 @@ class SaleController extends Controller
                 }
 
                 $sourceReturn->update(['consumed_by_sale_id' => $sale->id]);
+            } elseif ($reservation !== null) {
+                if ($total + 0.001 < $reservationDepositAmount) {
+                    throw ValidationException::withMessages([
+                        'reservation_id' => "El total de la venta ({$total}) no puede ser menor al adelanto de reserva ({$reservationDepositAmount}).",
+                    ]);
+                }
+
+                $diffToPay = round($total - $reservationDepositAmount, 2);
+                if ($diffToPay <= 0.01) {
+                    $finalPaymentMethod = 'ADELANTO_RESERVA';
+                    $finalPaymentBreakdown = [[
+                        'method' => 'ADELANTO_RESERVA',
+                        'amount' => $reservationDepositAmount,
+                        'reference' => $reservation->code,
+                    ]];
+                } elseif ($finalPaymentMethod === 'MIXTO' && $finalPaymentBreakdown !== null) {
+                    $hasResRow = collect($finalPaymentBreakdown)->contains(fn ($r) => $r['method'] === 'ADELANTO_RESERVA');
+                    if (! $hasResRow) {
+                        array_unshift($finalPaymentBreakdown, [
+                            'method' => 'ADELANTO_RESERVA',
+                            'amount' => $reservationDepositAmount,
+                            'reference' => $reservation->code,
+                        ]);
+                    }
+                    $breakdownSum = round(array_sum(array_column($finalPaymentBreakdown, 'amount')), 2);
+                    if (abs($breakdownSum - $total) > 0.01) {
+                        throw ValidationException::withMessages([
+                            'payment_breakdown' => "La suma del desglose ({$breakdownSum}) debe coincidir con el total ({$total}).",
+                        ]);
+                    }
+                } else {
+                    $diffMethod = in_array($finalPaymentMethod, ['EFECTIVO', 'QR', 'TRANSFERENCIA', 'TARJETA'], true)
+                        ? $finalPaymentMethod
+                        : 'EFECTIVO';
+                    $finalPaymentMethod = 'MIXTO';
+                    $finalPaymentBreakdown = [
+                        [
+                            'method' => 'ADELANTO_RESERVA',
+                            'amount' => $reservationDepositAmount,
+                            'reference' => $reservation->code,
+                        ],
+                        [
+                            'method' => $diffMethod,
+                            'amount' => $diffToPay,
+                            'reference' => $data['payment_reference'] ?? null,
+                        ],
+                    ];
+                }
+
+                $reservation->update([
+                    'status' => 'CONVERTIDA',
+                    'converted_sale_id' => $sale->id,
+                ]);
             } elseif ($finalPaymentBreakdown !== null) {
                 $breakdownSum = round(array_sum(array_column($finalPaymentBreakdown, 'amount')), 2);
                 if (abs($breakdownSum - $total) > 0.01) {
@@ -902,6 +1144,7 @@ class SaleController extends Controller
                 'subtotal' => round($subtotal, 2),
                 'discount' => $discount,
                 'credit_note_amount' => $appliedCredit,
+                'reservation_deposit_amount' => $reservationDepositAmount,
                 'total' => $total,
                 'notes' => $notes,
             ]);
@@ -983,6 +1226,7 @@ class SaleController extends Controller
             'TARJETA' => 'Tarjeta',
             'MIXTO' => 'Pago Mixto',
             'NOTA_CREDITO' => 'Nota de Crédito',
+            'ADELANTO_RESERVA' => 'Adelanto Reserva',
         ];
 
         $sellerUser = $sale->seller ?? $sale->user;
@@ -1108,6 +1352,15 @@ class SaleController extends Controller
                     ->update(['consumed_by_sale_id' => null]);
             }
 
+            if ($sale->reservation_id) {
+                UnitReservation::where('id', $sale->reservation_id)
+                    ->where('converted_sale_id', $sale->id)
+                    ->update([
+                        'status' => 'ACTIVA',
+                        'converted_sale_id' => null,
+                    ]);
+            }
+
             $movementService = app(StockMovementService::class);
 
             $sale->items()->with('inventoryUnit')->get()->each(function (SaleItem $item) use ($sale, $movementService) {
@@ -1117,9 +1370,11 @@ class SaleController extends Controller
                 }
 
                 $previousStatus = $unit->status;
-                $restoredStatus = in_array($item->previous_status, self::SELLABLE_STATUSES, true)
-                    ? $item->previous_status
-                    : 'DISPONIBLE';
+                $restoredStatus = $sale->reservation_id
+                    ? 'RESERVADO'
+                    : (in_array($item->previous_status, self::SELLABLE_STATUSES, true)
+                        ? $item->previous_status
+                        : 'DISPONIBLE');
 
                 $unit->update(['status' => $restoredStatus]);
 

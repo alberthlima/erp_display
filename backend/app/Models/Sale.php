@@ -19,6 +19,7 @@ class Sale extends Model
         'seller_id',
         'source_return_id',
         'warranty_claim_id',
+        'reservation_id',
         'customer_id',
         'sale_date',
         'currency',
@@ -35,6 +36,7 @@ class Sale extends Model
         'subtotal',
         'discount',
         'credit_note_amount',
+        'reservation_deposit_amount',
         'total',
         'status',
         'notes',
@@ -52,6 +54,7 @@ class Sale extends Model
             'subtotal' => 'float',
             'discount' => 'float',
             'credit_note_amount' => 'float',
+            'reservation_deposit_amount' => 'float',
             'total' => 'float',
             'cancelled_at' => 'datetime',
         ];
@@ -80,6 +83,11 @@ class Sale extends Model
     public function warrantyClaim(): BelongsTo
     {
         return $this->belongsTo(WarrantyClaim::class, 'warranty_claim_id');
+    }
+
+    public function reservation(): BelongsTo
+    {
+        return $this->belongsTo(UnitReservation::class, 'reservation_id');
     }
 
     public function customer(): BelongsTo

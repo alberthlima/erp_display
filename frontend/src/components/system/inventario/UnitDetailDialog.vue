@@ -202,6 +202,12 @@ const getStatusBadge = (status) => {
         color: "cyan",
         icon: "ri-error-warning-line",
       };
+    case "RESERVADO":
+      return {
+        text: "Reservado (Apartado)",
+        color: "info",
+        icon: "ri-bookmark-3-line",
+      };
     case "EN_GARANTIA":
       return {
         text: "En Garantía / Custodia Taller",

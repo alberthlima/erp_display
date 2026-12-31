@@ -1,4 +1,5 @@
 <script setup>
+import ReservationAddDialog from '@/components/system/reservas/ReservationAddDialog.vue'
 import SaleReceiptDialog from '@/components/system/ventas/SaleReceiptDialog.vue'
 
 definePage({
@@ -14,6 +15,9 @@ const { hasPermission } = usePermissions()
 // Permisos del usuario (Super-Admin y Gerencia General tienen acceso total)
 const canSell = computed(() => hasPermission('registrar_ventas'))
 const canCancelSale = computed(() => hasPermission('anular_ventas'))
+const canReserve = computed(() => hasPermission('registrar_reservas'))
+const isReservationDialogOpen = ref(false)
+const activeReservation = ref(null)
 
 // Usuario actual y restricción de sucursal para vendedores
 const currentUser = computed(() => {
@@ -295,8 +299,11 @@ const selectedCreditNote = computed(() =>
 const appliedCreditAmount = computed(() =>
   selectedCreditNote.value ? Math.min(Number(selectedCreditNote.value.refund_amount || 0), cartTotal.value) : 0,
 )
+const appliedReservationDeposit = computed(() =>
+  activeReservation.value ? Math.min(Number(activeReservation.value.deposit_amount || 0), cartTotal.value) : 0,
+)
 const netCashToPay = computed(() =>
-  Math.max(0, Math.round((cartTotal.value - appliedCreditAmount.value) * 100) / 100),
+  Math.max(0, Math.round((cartTotal.value - appliedCreditAmount.value - appliedReservationDeposit.value) * 100) / 100),
 )
 const creditNoteExcess = computed(() =>
   selectedCreditNote.value
@@ -538,6 +545,7 @@ const clearCart = () => {
   todayDate.value = getTodayLocalDate()
   cart.value = []
   selectedCreditNoteId.value = null
+  activeReservation.value = null
   customerLookupSearch.value = ''
   customerLookupItems.value = []
   checkoutForm.value = {
@@ -629,15 +637,17 @@ const submitSale = async () => {
   try {
     isSubmittingSale.value = true
     const hasCreditNote = Boolean(selectedCreditNote.value)
+    const hasReservation = Boolean(activeReservation.value)
     const effectiveMethod = hasCreditNote && netCashToPay.value <= 0.01
       ? 'NOTA_CREDITO'
-      : checkoutForm.value.payment_method
+      : (hasReservation && netCashToPay.value <= 0.01 ? 'ADELANTO_RESERVA' : checkoutForm.value.payment_method)
 
     const payload = {
       branch_id: selectedBranchId.value,
       sale_date: checkoutForm.value.sale_date || todayDate.value,
       seller_id: checkoutForm.value.seller_id || null,
       source_return_id: selectedCreditNoteId.value || null,
+      reservation_id: activeReservation.value?.id || null,
       customer_id: checkoutForm.value.customer_id || null,
       customer_name: checkoutForm.value.customer_name.trim() || null,
       customer_document: checkoutForm.value.customer_document.trim() || null,
@@ -747,9 +757,52 @@ watch(activeTab, tab => {
   }
 })
 
+const loadReservationFromQuery = async () => {
+  const resId = route.query?.reservation
+  if (!resId) return
+  try {
+    const res = await $api(`/reservations/${resId}`, { method: 'GET' })
+    const r = res.data
+    if (!r || r.status !== 'ACTIVA') {
+      toast.warning('La reserva ya no se encuentra activa')
+      return
+    }
+    activeReservation.value = r
+    if (r.branch_id && !isBranchLocked.value) {
+      selectedBranchId.value = Number(r.branch_id)
+    }
+    cart.value = (r.items || []).map(it => ({
+      id: it.inventory_unit_id,
+      serial: it.inventory_unit?.serial,
+      condition_grade: it.inventory_unit?.condition_grade,
+      effective_price: Number(it.agreed_price || 0),
+      sale_price: Number(it.agreed_price || 0),
+      product: {
+        brand: it.inventory_unit?.product?.brand?.name,
+        model_name: it.inventory_unit?.product?.model_name,
+      },
+      variant: it.inventory_unit?.variant,
+    }))
+    checkoutForm.value.customer_id = r.customer_id || null
+    checkoutForm.value.customer_name = r.customer_name || ''
+    checkoutForm.value.customer_document = r.customer_document || ''
+    checkoutForm.value.customer_phone = r.customer_phone || ''
+    if (r.seller_id) checkoutForm.value.seller_id = Number(r.seller_id)
+    toast.info(`Reserva ${r.code} cargada — Adelanto aplicado: ${formatMoney(r.deposit_amount, r.currency)}`)
+  } catch (err) {
+    toast.error('No se pudo cargar la reserva seleccionada')
+  }
+}
+
+const onReservationCreated = async () => {
+  clearCart()
+  await Promise.all([fetchCatalog(1), fetchStats()])
+}
+
 onMounted(async () => {
   await loadDependencies()
   await Promise.all([fetchCatalog(1), fetchStats(), fetchHistory(1)])
+  await loadReservationFromQuery()
 })
 </script>
 
@@ -1395,8 +1448,12 @@ onMounted(async () => {
                     <span>Nota de Crédito ({{ selectedCreditNote.code }})</span>
                     <span>-{{ formatMoney(appliedCreditAmount) }}</span>
                   </div>
+                  <div v-if="activeReservation" class="d-flex justify-space-between text-caption text-info mb-1">
+                    <span>Adelanto Reserva ({{ activeReservation.code }})</span>
+                    <span>-{{ formatMoney(appliedReservationDeposit) }}</span>
+                  </div>
                   <div class="d-flex justify-space-between text-subtitle-1 font-weight-bold">
-                    <span>{{ selectedCreditNote ? 'DIFERENCIA A COBRAR' : 'TOTAL' }}</span>
+                    <span>{{ (selectedCreditNote || activeReservation) ? 'SALDO A COBRAR' : 'TOTAL' }}</span>
                     <span class="text-success">{{ formatMoney(netCashToPay) }}</span>
                   </div>
                 </VSheet>
@@ -1411,6 +1468,18 @@ onMounted(async () => {
                   @click="submitSale"
                 >
                   Confirmar Venta
+                </VBtn>
+                <VBtn
+                  v-if="canReserve && !activeReservation && !selectedCreditNote && cart.length > 0"
+                  block
+                  color="info"
+                  variant="tonal"
+                  size="small"
+                  prepend-icon="ri-bookmark-3-line"
+                  class="mt-2"
+                  @click="isReservationDialogOpen = true"
+                >
+                  Reservar con Adelanto
                 </VBtn>
               </div>
             </VCardText>
@@ -2046,6 +2115,17 @@ onMounted(async () => {
       :sale="activeReceiptSale"
       :can-cancel="canCancelSale"
       @cancelled="onSaleCancelled"
+    />
+
+    <!-- Modal rápido para Reservar carrito actual -->
+    <ReservationAddDialog
+      v-model="isReservationDialogOpen"
+      :branches="branches"
+      :sellers="sellersList"
+      :default-branch-id="selectedBranchId"
+      :is-branch-locked="isBranchLocked"
+      :preselected-units="cart"
+      @saved="onReservationCreated"
     />
   </div>
 </template>

@@ -11,13 +11,25 @@ export default [
   // ==========================================
   {
     heading: 'Ventas',
-    permissions: ['listar_ventas', 'listar_clientes', 'listar_devoluciones'],
+    permissions: ['listar_ventas', 'listar_reservas', 'listar_clientes', 'listar_devoluciones'],
   },
   {
     title: 'Punto de Venta (POS)',
     to: { name: 'ventas' },
     permission: 'listar_ventas',
     icon: { icon: 'ri-shopping-bag-3-line' },
+  },
+  {
+    title: 'Historial de Ventas',
+    to: { name: 'historial-ventas' },
+    permission: 'listar_ventas',
+    icon: { icon: 'ri-bill-line' },
+  },
+  {
+    title: 'Reservas',
+    to: { name: 'reservas' },
+    permission: 'listar_reservas',
+    icon: { icon: 'ri-bookmark-3-line' },
   },
   {
     title: 'Clientes',
