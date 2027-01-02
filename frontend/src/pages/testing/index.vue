@@ -289,7 +289,7 @@ const commonCpus = [
   "CELERON",
   "XEON",
 ];
-const commonRams = [4, 8, 16, 32, 64];
+const commonRams = [4, 8, 12, 16, 24, 32, 64];
 const commonStorages = ["128GB", "256GB", "512GB", "1TB", "2TB"];
 const storageTypes = ["SSD NVMe", "SSD SATA", "HDD", "eMMC"];
 const commonGpus = [

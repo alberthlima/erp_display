@@ -18,7 +18,7 @@ class TestingController extends Controller
     /**
      * Estados terminales: un serial en estos estados no puede volver a testearse.
      */
-    private const RE_TEST_BLOCKED_STATUSES = ['VENDIDO', 'RESERVADO', 'EN_GARANTIA', 'EN_TRANSITO', 'USO_INTERNO', 'USADO_POR_GARANTIA'];
+    private const RE_TEST_BLOCKED_STATUSES = ['VENDIDO', 'RESERVADO', 'EN_GARANTIA', 'EN_TRANSITO', 'USADO_POR_GARANTIA'];
 
     public function __construct(private readonly VariantService $variants)
     {
